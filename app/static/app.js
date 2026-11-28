@@ -241,17 +241,22 @@ function dAcciones(c, d) {
       <div class="d-mails"><button class="btn" data-m="presupuesto" ${d.email ? '' : 'disabled'}>📧 Enviar el presupuesto por email</button>
       <button class="btn" data-m="sin_confirmar" ${d.email ? '' : 'disabled'}>🔔 Avisar: no hemos recibido confirmación (¿archivamos o cambios?)</button></div></div>`;
   }
-  if (c.estado !== 'carrito') {   // imprimir el pedido sin entrar en Odoo
+  const esPedido = c.estado === 'pedido';   // en pedidos no se imprime nada (aún no hay nada entregado)
+  if (c.estado !== 'carrito' && !esPedido) {   // imprimir el presupuesto sin entrar en Odoo
     h += `<div class="d-alb"><a class="btn" target="_blank" rel="noopener" href="${ODOO}/report/pdf/sale.report_saleorder/${c.id}${c.cid ? `?context=${encodeURIComponent(JSON.stringify({ allowed_company_ids: [c.cid] }))}` : ''}">🖨 Imprimir ${c.estado === 'presupuesto' || c.estado === 'caducado' ? 'presupuesto' : 'pedido'} ${escH(c.ref)}</a></div>`;
   }
   if (d.albaranes && d.albaranes.length) {
     const est = { draft: 'borrador', waiting: 'esperando', confirmed: 'esperando material', assigned: 'listo para servir', done: 'servido' };
-    h += `<div class="d-alb">${d.albaranes.map(a => `<a class="btn" target="_blank" rel="noopener" href="${albPdf(a.id, c.cid)}">🖨 Albarán ${escH(a.nombre)}</a>
+    h += esPedido
+      ? `<div class="d-alb"><small class="muted">${d.albaranes.map(a => `Albarán ${escH(a.nombre)} · ${est[a.estado] || a.estado}`).join(' · ')}</small></div>`
+      : `<div class="d-alb">${d.albaranes.map(a => `<a class="btn" target="_blank" rel="noopener" href="${albPdf(a.id, c.cid)}">🖨 Albarán ${escH(a.nombre)}</a>
       <small class="muted">${est[a.estado] || a.estado}</small>`).join(' ')}</div>`;
   }
   if (c.model === 'sale.order') {   // escribir al cliente sobre su pedido, con el albarán con membrete o el pedido
     const albs = (d.albaranes || []).filter(a => a.estado !== 'cancel');
     h += `<div class="d-msg" style="border:1px solid var(--line,#e4e1da);border-radius:10px;padding:10px 12px;margin:10px 0">
+      ${esPedido ? `<button class="btn" data-m="preparacion" ${d.email ? '' : 'disabled'}>📦 Avisar al cliente: su pedido se está preparando</button>
+        <small class="muted">${d.email ? `(${escH(d.email)}) · <a target="_blank" href="/ventas/${c.id}/vista?tipo=preparacion&company=${company}">ver cómo le llega</a>` : '(el cliente no tiene email)'}</small><br>` : ''}
       <button class="btn" id="m-abre">✉️ Escribir al cliente</button>
       <div id="m-form" hidden style="margin-top:8px">
         <label style="display:block;margin:4px 0">Para <input style="width:100%;box-sizing:border-box" id="m-para" value="${escH(d.email || '')}" placeholder="email del cliente (puedes poner varios separados por coma)"></label>
@@ -290,7 +295,7 @@ function dAcciones(c, d) {
     else if (d.estado === 'draft' || d.estado === 'sent') bs.push(['cancelar', '🗄️ Archivar presupuesto', `¿Archivar el presupuesto ${c.ref}? Se cancela en Odoo y queda en «Caducados y archivados» por si hay que recuperarlo.`]);
     else if (c.estado === 'pedido' && c.entrega !== 'partial') bs.push(['cancelar', '🗑 Cancelar pedido', `¿Cancelar el pedido ${c.ref}? No se ha servido nada.`]);
     if (c.estado === 'pedido' && (d.albaranes || []).some(a => !['done', 'cancel'].includes(a.estado)))
-      bs.unshift(['servir', '🚚 Servido: validar albarán y pasar a Albaranes', `¿Dar por servido TODO lo pendiente de ${c.ref}? Se valida el albarán en Odoo con las cantidades del pedido (descuenta stock) y pasa a Albaranes para facturar.`]);
+      bs.unshift(['servir', '🚚 Validar pedido y pasar a albarán', `¿Dar por servido TODO lo pendiente de ${c.ref}? Se valida el albarán en Odoo con las cantidades del pedido (descuenta stock) y pasa a Albaranes para facturar.`]);
     if (c.estado === 'pedido' && c.entrega === 'partial') bs.push(['cerrar_resto', '✂️ Dar por terminado (cancelar lo que falta)', `¿Cancelar lo que falta por servir de ${c.ref}? Lo ya servido pasará a pendiente de facturar.`]);
     if (c.estado !== 'archivado' && !c.archivo) bs.push(['ocultar', '🙈 Quitar solo del panel', `¿Quitar ${c.ref} del panel? En Odoo no se toca nada.`]);
     h += `<div class="d-del">${bs.map(x => `<button class="btn" data-ac="${x[0]}" data-q="${escH(x[2])}">${x[1]}</button>`).join('')}</div>`;
@@ -321,7 +326,9 @@ function dAcciones(c, d) {
     catch (e) { alertBox(e.message); x.disabled = false; }
   });
   A.querySelectorAll('[data-m]').forEach(m => m.onclick = async () => {
-    const txt = m.dataset.m === 'presupuesto' ? `¿Enviar el presupuesto ${c.ref} en PDF a ${d.email}?` : `¿Enviar a ${d.email} el aviso de que no hemos recibido confirmación de ${c.ref}?`;
+    const txt = m.dataset.m === 'presupuesto' ? `¿Enviar el presupuesto ${c.ref} en PDF a ${d.email}?`
+      : m.dataset.m === 'preparacion' ? `¿Avisar a ${d.email} de que su pedido ${c.ref} se está preparando?`
+      : `¿Enviar a ${d.email} el aviso de que no hemos recibido confirmación de ${c.ref}?`;
     if (!confirm(txt)) return;
     const t0 = m.textContent; m.disabled = true; m.textContent = 'Enviando…';
     try { await jpost(`/api/ventas/${c.id}/email?company=${company}`, { tipo: m.dataset.m }); m.textContent = '✅ Enviado'; alertBox(`Email enviado a ${d.email}`); load(); }

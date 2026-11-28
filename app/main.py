@@ -1286,7 +1286,8 @@ async def api_email_presu(request: Request, oid: int, company: str = "all"):
     tipo = b.get("tipo") or ""
     if tipo == "carrito":
         return guard(lambda: _email_carrito(u, oid, company))
-    if tipo not in PLANTILLAS_PRESU:
+    plantillas = {**PLANTILLAS_PRESU, "preparacion": AVISO_PREPARACION}   # preparacion: aviso de que su pedido se está preparando
+    if tipo not in plantillas:
         raise HTTPException(400, "Tipo de email no válido")
 
     def run():
@@ -1299,9 +1300,9 @@ async def api_email_presu(request: Request, oid: int, company: str = "all"):
         em = odoo.search_read("res.partner", [("id", "=", so["partner_id"][0])], ["email"], [c] + [x for x in cids if x != c])
         if not em or not em[0].get("email"):
             raise HTTPException(400, "El cliente no tiene email en su ficha")
-        tpl = odoo.search_read("mail.template", [("model", "=", "sale.order"), ("name", "=", PLANTILLAS_PRESU[tipo])], ["id"], [c], limit=1)
+        tpl = odoo.search_read("mail.template", [("model", "=", "sale.order"), ("name", "=", plantillas[tipo])], ["id"], [c], limit=1)
         if not tpl:
-            raise HTTPException(400, f"No encuentro la plantilla «{PLANTILLAS_PRESU[tipo]}» en Odoo")
+            raise HTTPException(400, f"No encuentro la plantilla «{plantillas[tipo]}» en Odoo")
         odoo.call("mail.template", "send_mail", [c], ids=[tpl[0]["id"]], res_id=oid, force_send=True, email_values={"email_from": "Folder Castellón <info@foldercastellon.es>", "reply_to": "info@foldercastellon.es"})
         if tipo == "presupuesto" and so["state"] == "draft":
             try:
