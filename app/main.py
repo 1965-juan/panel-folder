@@ -1840,6 +1840,7 @@ async def api_confirmar(request: Request, oid: int, company: str = "all"):
         if so["state"] not in ("draft", "sent"):
             raise HTTPException(400, f"{so['name']} ya no es un presupuesto")
         c = so["company_id"][0]
+        archivo = _descartar_lineas(so, c, [int(x) for x in b.get("descartar") or []])
         odoo.call("sale.order", "action_confirm", [c], ids=[oid])
         aviso = ""
         if b.get("avisar"):
@@ -1855,9 +1856,42 @@ async def api_confirmar(request: Request, oid: int, company: str = "all"):
                         odoo.call("mail.template", "send_mail", [c], ids=[tpl[0]["id"]], res_id=oid, force_send=True, email_values={"email_from": "Folder Castellón <info@foldercastellon.es>", "reply_to": "info@foldercastellon.es"})
                     except Exception as e:
                         aviso = f"no se pudo enviar el aviso: {str(e)[:150]}"
-        return {"ok": True, "pedido": so["name"], "avisado": bool(b.get("avisar")) and not aviso, "aviso": aviso}
+        return {"ok": True, "pedido": so["name"], "avisado": bool(b.get("avisar")) and not aviso, "aviso": aviso, "archivo": archivo}
 
     return guard(run)
+
+
+def _descartar_lineas(so, c, descartar):
+    """Líneas del presupuesto que el cliente no aprueba: se copian a un presupuesto nuevo que se archiva (cancelado),
+    para tener el histórico del precio que se le dio, y se quitan del presupuesto antes de pasarlo a pedido.
+    Devuelve el nombre del presupuesto archivado ('' si no hay nada que descartar)."""
+    if not descartar:
+        return ""
+    oid = so["id"]
+    ls = odoo.search_read("sale.order.line", [("order_id", "=", oid)], ["id", "display_type"], [c], order="sequence, id")
+    ids = [l["id"] for l in ls]
+    if any(x not in ids for x in descartar):
+        raise HTTPException(400, "Alguna línea marcada no es de este presupuesto: recarga y vuelve a probar")
+    if not [l for l in ls if not l.get("display_type") and l["id"] not in descartar]:
+        raise HTTPException(400, "Has marcado todas las líneas: si no aprueba nada, archiva el presupuesto")
+    nuevo = odoo.call("sale.order", "copy", [c], ids=[oid], default={"origin": f"Descartado de {so['name']}"})
+    nuevo = nuevo[0] if isinstance(nuevo, list) else nuevo
+    nl = odoo.search_read("sale.order.line", [("order_id", "=", nuevo)], ["id"], [c], order="sequence, id")
+    if len(nl) != len(ls):   # por seguridad: si la copia no cuadra línea a línea, no se toca nada
+        odoo.call("sale.order", "unlink", [c], ids=[nuevo])
+        raise HTTPException(500, "No he podido separar las líneas descartadas: no se ha cambiado nada")
+    sobran = [nl[i]["id"] for i, l in enumerate(ls) if l["id"] not in descartar]
+    if sobran:
+        odoo.call("sale.order.line", "unlink", [c], ids=sobran)
+    odoo.call("sale.order", "action_cancel", [c], ids=[nuevo], context={"disable_cancel_warning": True})
+    nom = odoo.search_read("sale.order", [("id", "=", nuevo)], ["name"], [c])[0]["name"]
+    odoo.call("sale.order.line", "unlink", [c], ids=descartar)
+    try:
+        odoo.call("sale.order", "message_post", [c], ids=[oid], body=f"Líneas no aprobadas por el cliente: se quitan y quedan archivadas en {nom}.", message_type="comment", subtype_xmlid="mail.mt_note")
+        odoo.call("sale.order", "message_post", [c], ids=[nuevo], body=f"Líneas que el cliente no aprobó del presupuesto {so['name']} (histórico de precios).", message_type="comment", subtype_xmlid="mail.mt_note")
+    except Exception:
+        pass
+    return nom
 
 
 # ---------- Aviso al administrador: encargos «recuperados» en el TPV con el albarán ya validado ----------

@@ -118,7 +118,8 @@ async function openDetail(c) {
         const bloq = (l.qty_delivered || 0) > 0 || (l.qty_invoiced || 0) > 0;
         tr.innerHTML = `<td></td><td><input class="d-ed" type="number" step="any" min="${l.qty_delivered || 0}" value="${l.product_uom_qty}" data-k="cantidad" style="width:62px"></td><td>${l.qty_delivered}</td>
           <td><input class="d-ed" type="number" step="0.0001" min="0" value="${l.price_unit}" data-k="precio" style="width:74px" ${(l.qty_invoiced || 0) > 0 ? 'disabled' : ''}>${l.discount ? `<small class="muted"> -${l.discount}%</small>` : ''}</td>
-          <td>${eur(l.price_subtotal)} ${bloq ? '' : `<a href="#" class="d-del-l" title="Quitar del pedido">✕</a>`}</td>`;
+          <td>${eur(l.price_subtotal)} ${bloq ? '' : `<a href="#" class="d-del-l" title="Quitar del pedido">✕</a>`}
+            ${d.estado === 'draft' || d.estado === 'sent' ? `<label class="d-desc-l" title="El cliente no aprueba esta línea: al aceptar se quita del pedido y queda archivada con su precio" style="display:block;font-size:12px;color:#8a1c1c;white-space:nowrap;cursor:pointer"><input type="checkbox" class="d-desc" value="${l.id}"> descartar</label>` : ''}</td>`;
         tr.querySelectorAll('.d-ed').forEach(i => i.onchange = () => dLinea(c, { accion: i.dataset.k, line_id: l.id, qty: i.value, price: i.value }));
         const x = tr.querySelector('.d-del-l'); if (x) x.onclick = e => { e.preventDefault(); if (confirm(`¿Quitar «${l.product_id ? l.product_id[1] : l.name}» del pedido?`)) dLinea(c, { accion: 'quitar', line_id: l.id }); };
       } else tr.innerHTML = `<td></td><td>${l.product_uom_qty}</td><td>${l.qty_delivered}</td><td>${eur(l.price_unit)}</td><td>${eur(l.price_subtotal)}</td>`;
@@ -349,10 +350,13 @@ function dAcciones(c, d) {
   if ($('#f-go')) { $('#f-go').onclick = () => fac(false); $('#f-bor').onclick = () => fac(true); }
   const b = $('#d-conf'); if (b) b.onclick = async () => {
     const avi = $('#d-avi').checked;
-    if (!confirm(`¿Pasar ${c.ref} a pedido${avi ? ' y avisar al cliente por email' : ''}?`)) return;
+    const desc = [...document.querySelectorAll('#d-lines .d-desc:checked')].map(x => +x.value);
+    const todas = document.querySelectorAll('#d-lines .d-desc').length;
+    if (desc.length && desc.length === todas) { alertBox('Has marcado todas las líneas para descartar. Si el cliente no aprueba nada, archiva el presupuesto.'); return; }
+    if (!confirm(`¿Pasar ${c.ref} a pedido${desc.length ? `, quitando ${desc.length} línea${desc.length > 1 ? 's' : ''} descartada${desc.length > 1 ? 's' : ''} (quedan archivadas con su precio)` : ''}${avi ? ' y avisar al cliente por email' : ''}?`)) return;
     b.disabled = true; b.textContent = 'Confirmando…';
-    try { const r = await jpost(`/api/ventas/${c.id}/confirmar?company=${company}`, { avisar: avi });
-      alertBox(`${r.pedido} ya es pedido${r.avisado ? ' · cliente avisado por email' : ''}${r.aviso ? ' · ⚠️ ' + r.aviso : ''}`);
+    try { const r = await jpost(`/api/ventas/${c.id}/confirmar?company=${company}`, { avisar: avi, descartar: desc });
+      alertBox(`${r.pedido} ya es pedido${r.archivo ? ` · líneas descartadas archivadas en ${r.archivo}` : ''}${r.avisado ? ' · cliente avisado por email' : ''}${r.aviso ? ' · ⚠️ ' + r.aviso : ''}`);
       $('#drawer').hidden = true; load();
     } catch (e) { alertBox(e.message); b.disabled = false; b.textContent = '✔ Aceptar: pasar a pedido'; }
   };
