@@ -255,8 +255,6 @@ function dAcciones(c, d) {
   if (c.model === 'sale.order') {   // escribir al cliente sobre su pedido, con el albarán con membrete o el pedido
     const albs = (d.albaranes || []).filter(a => a.estado !== 'cancel');
     h += `<div class="d-msg" style="border:1px solid var(--line,#e4e1da);border-radius:10px;padding:10px 12px;margin:10px 0">
-      ${esPedido ? `<button class="btn" data-m="preparacion" ${d.email ? '' : 'disabled'}>📦 Avisar al cliente: su pedido se está preparando</button>
-        <small class="muted">${d.email ? `(${escH(d.email)}) · <a target="_blank" href="/ventas/${c.id}/vista?tipo=preparacion&company=${company}">ver cómo le llega</a>` : '(el cliente no tiene email)'}</small><br>` : ''}
       <button class="btn" id="m-abre">✉️ Escribir al cliente</button>
       <div id="m-form" hidden style="margin-top:8px">
         <label style="display:block;margin:4px 0">Para <input style="width:100%;box-sizing:border-box" id="m-para" value="${escH(d.email || '')}" placeholder="email del cliente (puedes poner varios separados por coma)"></label>
