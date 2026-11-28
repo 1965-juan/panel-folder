@@ -130,7 +130,7 @@ async function openDetail(c) {
         t2.innerHTML = `<td colspan="5">${(l.stock || []).map(s => `<span class="${s.hay > 0 ? 'si' : 'no'}">${escH(s.donde)} <b>${+s.hay}</b></span>`).join('')}
           ${(l.pendiente || []).map(p => p.borrador
             ? `<span class="pd pd-b" title="Está en el pedido en borrador del proveedor: falta lanzarlo desde Compras">🛒 ${+p.cantidad} pedido a ${escH(p.proveedor.split(' ').slice(0, 2).join(' '))} (${escH(p.po)}, sin lanzar)</span>`
-            : `<span class="pd">🚚 ${+p.cantidad} de ${escH(p.proveedor.split(' ').slice(0, 2).join(' '))} (${escH(p.po)}${p.fecha ? ', prev. ' + fdate(p.fecha) : ''})</span>`).join('')}
+            : `<span class="pd" title="Ya está pedido a proveedor y aún no ha llegado">🚚 Pedido a proveedor: ${+p.cantidad} ud a ${escH(p.proveedor.split(' ').slice(0, 2).join(' '))} · compra ${escH(p.po)}${p.fecha ? ` · llega prev. ${fdate(p.fecha)}${p.fecha.slice(0, 10) < new Date().toISOString().slice(0, 10) ? ' <b style="color:#b00020">⚠️ retrasado</b>' : ''}` : ''}</span>`).join('')}
           ${d.estado === 'sale' && l.product_id ? '<a href="#" class="lnk d-pv-t">🛒 Pedir a proveedor</a><div class="d-pv" hidden></div>' : ''}</td>`;
         tb.appendChild(t2);
         const tg = t2.querySelector('.d-pv-t');
