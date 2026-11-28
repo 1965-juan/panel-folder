@@ -1317,7 +1317,8 @@ async def api_email_presu(request: Request, oid: int, company: str = "all"):
 
 
 PLANTILLA_MSG = {"albaran": ("Panel - Mensaje al cliente con albarán", "stock.picking", "folder_albaran_membrete.report_delivery_membrete"),
-                 "pedido": ("Panel - Mensaje al cliente con pedido", "sale.order", "sale.report_saleorder")}
+                 "pedido": ("Panel - Mensaje al cliente con pedido", "sale.order", "sale.report_saleorder"),
+                 "mandato": ("Panel - Orden SEPA para firmar", "sdd.mandate", "account_sepa_direct_debit.sdd_mandate_form_report")}
 
 
 def _plantilla_msg(tipo, c):
@@ -2558,6 +2559,11 @@ _inv.setup(app, odoo=odoo, current_user=current_user, guard=guard, es_admin=es_a
 from . import dashboard as _dash  # noqa: E402
 
 _dash.setup(app, odoo=odoo, current_user=current_user, guard=guard, es_admin=es_admin, ventas_datos=ventas_datos)
+
+# Forma de pago de los clientes: aviso en presupuestos/pedidos, completar la ficha y pedir los datos (con la orden SEPA)
+from . import pago_clientes as _pago  # noqa: E402
+_pago.setup(app, odoo=odoo, current_user=current_user, guard=guard, scope=scope, nombre_usuario=nombre_usuario,
+            plantilla_msg=lambda t, c: _plantilla_msg(t, c))
 
 
 from . import emergencia as _emerg  # noqa: E402

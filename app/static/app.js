@@ -91,6 +91,64 @@ async function load() {
   document.body.classList.remove('loading');
 }
 
+// Aviso de forma de pago incompleta del cliente: completar la ficha, pedir los datos por email (con la orden SEPA) o dejarlo para buscar.
+// q: 'company=..&pedido=..' · cb(mal) avisa si la ficha está incompleta
+async function pagoAviso(box, pid, q, cb) {
+  if (!box) return;
+  let f;
+  try { f = await api(`/api/clientes/${pid}/pago?${q}`); } catch (e) { box.innerHTML = ''; cb && cb(false); return; }
+  cb && cb(!f.ok);
+  if (f.ok) { box.innerHTML = ''; return; }
+  const finmes = new Set(f.plazos_fin_mes);
+  const pinta = () => {
+    box.innerHTML = `<div class="pago-av" style="border:2px solid #d93025;background:#fdecea;border-radius:10px;padding:10px 12px;margin:8px 0">
+      <b style="color:#a50e0e">⚠️ Datos de pago incompletos · ${escH(f.cliente)}</b>
+      <ul style="margin:6px 0 8px 18px;padding:0">${f.problemas.map(p => `<li>${escH(p)}</li>`).join('')}</ul>
+      <small class="muted">Ahora: ${f.plazo ? escH(f.plazo[1]) : 'sin plazo'} · ${escH(f.forma || 'sin forma de pago')}${f.cuentas.length ? ' · cuenta ' + escH(f.cuentas.join(', ')) : ''}${f.mandato ? ' · mandato SEPA ' + f.mandato : ''}</small>
+      <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px">
+        <button class="btn" data-pa="completar">✏️ Completar ahora</button>
+        <button class="btn" data-pa="pedir">📧 Pedir los datos al cliente</button>
+        <button class="btn ghost" data-pa="luego">Dejar para buscar</button></div>
+      <div class="pa-form" hidden><div style="margin-top:10px;display:grid;gap:8px;grid-template-columns:auto 1fr;align-items:center">
+        <label>Forma de pago</label><select class="pa-forma"><option value="">—</option>${['Contado', 'Crédito'].map(x => `<option ${f.forma === x ? 'selected' : ''}>${x}</option>`).join('')}</select>
+        <label>Plazo de pago</label><select class="pa-plazo"><option value="">—</option>${f.plazos.map(p => `<option value="${p[0]}" ${f.plazo && f.plazo[0] === p[0] ? 'selected' : ''}>${escH(p[1])}</option>`).join('')}</select>
+        <label class="pa-ib-l">IBAN</label><input class="pa-iban" placeholder="ES00 0000 0000 0000 0000 0000" autocomplete="off">
+        <span></span><div><button class="btn" data-pa="guardar">💾 Guardar en la ficha</button>
+          <small class="muted pa-sepa"> · Si paga por recibo, el mandato SEPA tiene que estar firmado: pídeselo con «Pedir los datos al cliente».</small></div></div></div>
+      <div class="pa-mail" hidden style="margin-top:10px">
+        <label>Enviar a <input class="pa-para" value="${escH(f.email)}" placeholder="email del cliente" style="min-width:260px"></label>
+        <button class="btn" data-pa="enviar">Enviar</button>
+        <small class="muted">${f.fin_mes && f.mandato !== 'activo' ? 'Le pedimos el IBAN y va adjunta la orden SEPA para que la devuelva firmada.' : 'Le pedimos los datos que faltan.'}</small></div>
+    </div>`;
+    const ib = () => { const fm = finmes.has(+box.querySelector('.pa-plazo').value); box.querySelector('.pa-iban').hidden = !fm; box.querySelector('.pa-ib-l').hidden = !fm; box.querySelector('.pa-sepa').hidden = !fm; };
+    box.querySelector('.pa-plazo').onchange = ib; ib();
+    box.onclick = async ev => {
+      const b = ev.target.closest('[data-pa]'); if (!b) return;
+      const a = b.dataset.pa;
+      if (a === 'completar') { box.querySelector('.pa-form').hidden = false; box.querySelector('.pa-mail').hidden = true; }
+      if (a === 'pedir') { box.querySelector('.pa-mail').hidden = false; box.querySelector('.pa-form').hidden = true; }
+      if (a === 'luego') { box.innerHTML = `<div style="background:#fff4e5;border:1px solid #f0b429;border-radius:8px;padding:6px 10px;margin:8px 0;font-size:13px">⚠️ Datos de pago pendientes de buscar: ${escH(f.problemas.join(' · '))}</div>`; }
+      if (a === 'guardar') {
+        b.disabled = true;
+        try {
+          f = await jpost(`/api/clientes/${pid}/pago?${q}`, { forma: box.querySelector('.pa-forma').value, plazo_id: +box.querySelector('.pa-plazo').value || 0, iban: box.querySelector('.pa-iban').value });
+          cb && cb(!f.ok);
+          if (f.ok) box.innerHTML = '<div style="background:#e6f4ea;border-radius:8px;padding:6px 10px;margin:8px 0">✅ Datos de pago completos</div>'; else pinta();
+        } catch (e) { alertBox(e.message); b.disabled = false; }
+      }
+      if (a === 'enviar') {
+        const para = box.querySelector('.pa-para').value.trim();
+        if (!confirm(`¿Enviar a ${para} el email pidiendo los datos de pago?`)) return;
+        b.disabled = true; b.textContent = 'Enviando…';
+        try { const r = await jpost(`/api/clientes/${pid}/pedir_datos?${q}`, { para });
+          box.querySelector('.pa-mail').innerHTML = `✅ Enviado a ${escH(r.para)}${r.sepa ? ' con la orden SEPA para firmar' : ''}. Queda anotado en la ficha del cliente.`;
+        } catch (e) { alertBox(e.message); b.disabled = false; b.textContent = 'Enviar'; }
+      }
+    };
+  };
+  pinta();
+}
+
 async function openDetail(c) {
   $('#d-title').textContent = `${c.ref} · ${c.cliente}`;
   $('#d-sub').textContent = `${c.empresa} · ${fdate(c.fecha)} · ${eur(c.total)}`;
@@ -109,6 +167,11 @@ async function openDetail(c) {
   try {
     const d = await api(`/api/ventas/${c.id}?company=${company}`);
     dAcciones(c, d);
+    window.__pagoMal = false;
+    if (['presupuesto', 'pedido', 'caducado'].includes(c.estado) && c.pid) {
+      $('#d-acc').insertAdjacentHTML('afterbegin', '<div id="d-pago"></div>');
+      pagoAviso($('#d-pago'), c.pid, `company=${company}&pedido=${c.id}`, mal => window.__pagoMal = mal);
+    }
     tb.innerHTML = '';
     const edita = ['draft', 'sent', 'sale'].includes(d.estado);
     d.lineas.forEach(l => {
@@ -353,6 +416,7 @@ function dAcciones(c, d) {
     const desc = [...document.querySelectorAll('#d-lines .d-desc:checked')].map(x => +x.value);
     const todas = document.querySelectorAll('#d-lines .d-desc').length;
     if (desc.length && desc.length === todas) { alertBox('Has marcado todas las líneas para descartar. Si el cliente no aprueba nada, archiva el presupuesto.'); return; }
+    if (window.__pagoMal && !confirm('⚠️ Este cliente no tiene la forma de pago completa (mira el aviso de arriba).\n\n¿Pasarlo a pedido igualmente y dejar los datos para buscar?')) return;
     if (!confirm(`¿Pasar ${c.ref} a pedido${desc.length ? `, quitando ${desc.length} línea${desc.length > 1 ? 's' : ''} descartada${desc.length > 1 ? 's' : ''} (quedan archivadas con su precio)` : ''}${avi ? ' y avisar al cliente por email' : ''}?`)) return;
     b.disabled = true; b.textContent = 'Confirmando…';
     try { const r = await jpost(`/api/ventas/${c.id}/confirmar?company=${company}`, { avisar: avi, descartar: desc });

@@ -15,7 +15,7 @@ async function peOpen() {
     const soloDis = !ADMIN || ['almacen', 'compras'].includes((window.YO || {}).usuario);
     if (soloDis && dis) { sel.value = dis.id; PE.emp = dis.id; }
     $('#pe-emp-l').hidden = soloDis;
-    sel.onchange = () => { PE.emp = sel.value; peGuarda(); };
+    sel.onchange = () => { PE.emp = sel.value; peGuarda(); pePinta(); };
   }
   $('#pe-ref').value = PE.ref || ''; $('#pe-nota').value = PE.nota || ''; $('#pe-nent').value = PE.nent || '';
   pePinta(); peDirs();
@@ -71,6 +71,10 @@ $('#pe-hist').onclick = async () => {
 function pePinta() {
   $('#pe-cli').innerHTML = PE.cli ? `<b>${escH(PE.cli.nombre)}</b>${PE.cli.nif ? ' · ' + escH(PE.cli.nif) : ''}${PE.cli.email ? `<br><small class="muted">${escH(PE.cli.email)}</small>` : ''} <a href="#" id="pe-cx" class="lnk">cambiar</a>` : '<span class="muted">Ningún cliente elegido</span>';
   const cx = $('#pe-cx'); if (cx) cx.onclick = e => { e.preventDefault(); PE.cli = null; PE.dir = null; peGuarda(); pePinta(); peDirs(); $('#pe-cq').focus(); };
+  // aviso de forma de pago incompleta (solo cuando cambia el cliente o la empresa)
+  let pb = $('#pe-pago'); if (!pb) { $('#pe-cli').insertAdjacentHTML('afterend', '<div id="pe-pago"></div>'); pb = $('#pe-pago'); }
+  const kp = PE.cli ? `${PE.cli.id}|${PE.emp || ''}` : '';
+  if (kp !== pb.dataset.k) { pb.dataset.k = kp; pb.innerHTML = ''; if (PE.cli) pagoAviso(pb, PE.cli.id, `company=${PE.emp || 'all'}`); }
   const tb = $('#pe-lin'); tb.innerHTML = '';
   PE.lin.forEach((l, i) => {
     const tr = document.createElement('tr');
