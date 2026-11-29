@@ -8,6 +8,24 @@ async function veOpen() {
   try { VE = await api(`/api/vencimientos?company=${company}&tipo=${VE_T}&hasta=${veFecha(+$('#ve-hasta').value)}&incluir_pagados=${$('#ve-pag').checked ? 1 : 0}`); }
   catch (e) { $('#ve-l').innerHTML = `<p class="err">${escH(e.message)}</p>`; return; }
   vePinta();
+  veFaltan();
+}
+// facturas de proveedor llegadas por correo (facturas, recibos, listados) que no están en Odoo
+async function veFaltan() {
+  const box = $('#ve-faltan'); if (!box) return;
+  let r; try { r = await api('/api/vencimientos/avisos'); } catch (e) { box.innerHTML = ''; return; }
+  if (!r.faltan.length || VE_T !== 'pagos') { box.innerHTML = ''; return; }
+  box.innerHTML = `<div style="border:2px solid #d93025;background:#fdecea;border-radius:10px;padding:10px 12px;margin:8px 0">
+    <b style="color:#a50e0e">⚠️ Facturas de proveedor que han llegado por correo y no están en Odoo (${r.faltan.length})</b>
+    <small class="muted"> · búscalas o pídelas al proveedor. Ya están apuntadas abajo con su vencimiento; en cuanto se metan en Odoo, este aviso se quita solo.</small>
+    <table class="tbl" style="width:100%;margin-top:6px"><thead><tr><th>Proveedor</th><th>Factura</th><th>Fecha</th><th>Vence</th><th style="text-align:right">Importe</th><th>Llegó</th><th></th></tr></thead><tbody>
+    ${r.faltan.map(f => `<tr><td>${escH(f.proveedor)}</td><td><b>${escH(f.numero)}</b></td><td>${fdate(f.fecha)}</td><td>${fdate(f.vencimiento)}</td><td style="text-align:right">${eur(f.importe)}</td>
+      <td><a href="#correo" title="${escH(f.asunto)}">${fdate(f.recibido)}</a></td>
+      <td><button class="lnk" data-av="${f.aviso}" data-n="${escH(f.numero)}">ya la tengo / quitar</button></td></tr>`).join('')}</tbody></table></div>`;
+  box.querySelectorAll('[data-av]').forEach(b => b.onclick = async () => {
+    const borrar = confirm(`¿Quitar el aviso de la factura ${b.dataset.n}?\n\nAceptar: quitar también su línea provisional de Vencimientos.\nCancelar: dejar la línea y quitar solo el aviso.`);
+    try { await jpost(`/api/vencimientos/avisos/${b.dataset.av}/descartar`, { numero: b.dataset.n, borrar_linea: borrar }); veOpen(); } catch (e) { alertBox(e.message); }
+  });
 }
 function vePinta() {
   const sueltos = VE.vencimientos.filter(v => v.origen === 'odoo' && !/invoice|refund/.test(v.tipo_doc || ''));

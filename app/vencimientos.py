@@ -4,8 +4,11 @@
   con repetición mensual si hace falta, y se marcan como pagados.
 """
 import datetime as dt
+import json
+import re
 import sqlite3
 import threading
+import time
 from pathlib import Path
 
 from fastapi import Request, HTTPException
@@ -23,7 +26,171 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard):
         c.execute("""CREATE TABLE IF NOT EXISTS manuales (id INTEGER PRIMARY KEY AUTOINCREMENT, empresa INTEGER, tipo TEXT, concepto TEXT, tercero TEXT,
                      fecha TEXT, importe REAL, pagado INTEGER DEFAULT 0, nota TEXT, grupo TEXT, usuario TEXT, creado REAL)""")
         c.execute("CREATE TABLE IF NOT EXISTS marcas (aml_id INTEGER PRIMARY KEY, nota TEXT, fecha_prevista TEXT, usuario TEXT)")
+        # avisos de proveedor que llegan por correo (facturas, recibos emitidos, listados de vencimientos)
+        c.execute("""CREATE TABLE IF NOT EXISTS avisos (id INTEGER PRIMARY KEY AUTOINCREMENT, correo_id TEXT UNIQUE, recibido REAL, proveedor TEXT, empresa INTEGER,
+                     tipo TEXT, vencimiento TEXT, importe REAL, forma TEXT, docs TEXT, asunto TEXT)""")
+        for col in ("ref_doc TEXT", "aviso_id INTEGER"):
+            try:
+                c.execute(f"ALTER TABLE manuales ADD COLUMN {col}")
+            except sqlite3.OperationalError:
+                pass
         return c
+
+    # ---------- avisos de proveedor por correo: apuntar en vencimientos y comprobar que la factura está en Odoo ----------
+    T = [1, 2, 3, 4, 5]
+
+    def _norm(s):
+        return re.sub(r"[^A-Z0-9]", "", (s or "").upper())
+
+    def _empresa(nombre, texto):
+        cos = odoo.search_read("res.company", [], ["name"], company_ids=T)
+        n = (nombre or "").upper()
+        for co in cos:
+            if co["name"].split()[0].upper() in n:
+                return co["id"]
+        for co in cos:   # si no lo dice, por el nombre que aparezca en el texto
+            if co["name"].split()[0].upper() in (texto or "").upper()[:4000]:
+                return co["id"]
+        return 1
+
+    def _buscar_factura(numero, empresa):
+        """Factura de proveedor en Odoo por su número (referencia de la factura del proveedor)."""
+        n = _norm(numero)
+        if len(n) < 3:
+            return None
+        cands = odoo.search_read("account.move", [("move_type", "in", ["in_invoice", "in_refund"]), ("state", "!=", "cancel"), ("ref", "ilike", numero.strip()[-8:])],
+                                 ["name", "ref", "state", "company_id", "partner_id", "amount_total"], company_ids=T, limit=30)
+        cands = [m for m in cands if n in _norm(m.get("ref")) or _norm(m.get("ref")) in n and len(_norm(m.get("ref"))) >= 5]
+        cands.sort(key=lambda m: m["company_id"][0] != empresa)
+        return cands[0] if cands else None
+
+    def _apuntar_en_odoo(move_id, fecha, nota):
+        """Pone la fecha del recibo y una nota en las líneas a pagar de esa factura (no toca Odoo, solo la hoja)."""
+        ls = odoo.search_read("account.move.line", [("move_id", "=", move_id), ("account_type", "=", "liability_payable"), ("reconciled", "=", False)], ["id"], company_ids=T)
+        with lock, con() as c:
+            for l in ls:
+                c.execute("INSERT OR REPLACE INTO marcas VALUES (?,?,?,?)", (l["id"], nota, fecha, "correo"))
+        return len(ls)
+
+    def procesar_aviso(correo_id, d, asunto="", texto=""):
+        """d: datos sacados del correo (proveedor, empresa_destino, documentos, vencimiento, importe_total, forma_pago).
+        Devuelve un resumen para el correo: qué se ha apuntado y qué falta en Odoo."""
+        docs = [x for x in (d.get("documentos") or []) if (x.get("numero") or "").strip()]
+        if not docs:
+            return ""
+        with con() as c:
+            if c.execute("SELECT 1 FROM avisos WHERE correo_id=?", (correo_id,)).fetchone():
+                return ""
+        prov = (d.get("proveedor") or "").strip()[:80] or "Proveedor"
+        emp = _empresa(d.get("empresa_destino"), texto)
+        venc = d.get("vencimiento") if re.fullmatch(r"\d{4}-\d{2}-\d{2}", d.get("vencimiento") or "") else ""
+        tipo = "recibo" if d.get("tipo") == "recibo" or len(docs) > 1 and venc else "factura"
+        total = d.get("importe_total")
+        try:
+            total = round(float(str(total).replace(",", ".")), 2) if total not in (None, "") else None
+        except ValueError:
+            total = None
+        nota = f"{'Recibo' if tipo == 'recibo' else 'Factura'} {prov}" + (f" {total:.2f} €".replace(".", ",") if total else "") + (f" · vto. {venc[8:10]}/{venc[5:7]}/{venc[:4]}" if venc else "")
+        faltan, hay = [], []
+        with lock, con() as c:
+            cur = c.execute("INSERT INTO avisos (correo_id, recibido, proveedor, empresa, tipo, vencimiento, importe, forma, docs, asunto) VALUES (?,?,?,?,?,?,?,?,?,?)",
+                            (correo_id, time.time(), prov, emp, tipo, venc, total, (d.get("forma_pago") or "")[:60], "[]", asunto[:200]))
+            aid = cur.lastrowid
+        for x in docs:
+            num = x["numero"].strip()[:40]
+            try:
+                imp = round(float(str(x.get("importe") or 0).replace(",", ".")), 2)
+            except ValueError:
+                imp = 0
+            m = _buscar_factura(num, emp)
+            x.update({"numero": num, "importe": imp, "move_id": m["id"] if m else None, "odoo": m["name"] if m else "", "estado_odoo": m["state"] if m else "",
+                      "empresa_odoo": m["company_id"][1] if m else ""})
+            if m:
+                hay.append(num)
+                if venc and m["state"] == "posted":
+                    _apuntar_en_odoo(m["id"], venc, nota)
+            else:
+                faltan.append(num)
+                with lock, con() as c:
+                    if venc and imp and not c.execute("SELECT 1 FROM manuales WHERE ref_doc=? AND tercero=?", (_norm(num), prov)).fetchone():
+                        c.execute("INSERT INTO manuales (empresa, tipo, concepto, tercero, fecha, importe, nota, usuario, creado, ref_doc, aviso_id) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                                  (emp, "pagos", f"Factura {num} · ⚠️ falta en Odoo", prov, venc, imp, nota + " · apuntado desde el correo", "correo", time.time(), _norm(num), aid))
+        with lock, con() as c:
+            c.execute("UPDATE avisos SET docs=? WHERE id=?", (json.dumps(docs, ensure_ascii=False), aid))
+        r = f"Apuntado en Vencimientos ({nota})."
+        if faltan:
+            r += f" ⚠️ No están en Odoo: {', '.join(faltan)}: buscarlas o pedirlas al proveedor."
+        elif hay:
+            r += " Todas las facturas están en Odoo."
+        return r
+
+    def revisar_avisos():
+        """Las que faltaban: si ya se han metido en Odoo, quita la línea provisional y apunta la fecha en la de Odoo."""
+        with con() as c:
+            avs = [dict(r) for r in c.execute("SELECT * FROM avisos WHERE recibido > ?", (time.time() - 120 * 86400,)).fetchall()]
+        for a in avs:
+            docs = json.loads(a["docs"] or "[]")
+            cambio = False
+            for x in docs:
+                if x.get("move_id") or x.get("descartado"):
+                    continue
+                m = _buscar_factura(x["numero"], a["empresa"])
+                if m:
+                    x.update({"move_id": m["id"], "odoo": m["name"], "estado_odoo": m["state"], "empresa_odoo": m["company_id"][1]})
+                    cambio = True
+                    with lock, con() as c:
+                        c.execute("DELETE FROM manuales WHERE ref_doc=? AND aviso_id=? AND pagado=0", (_norm(x["numero"]), a["id"]))
+                    if a["vencimiento"] and m["state"] == "posted":
+                        _apuntar_en_odoo(m["id"], a["vencimiento"], f"{'Recibo' if a['tipo'] == 'recibo' else 'Factura'} {a['proveedor']} · vto. {a['vencimiento'][8:10]}/{a['vencimiento'][5:7]}")
+            if cambio:
+                with lock, con() as c:
+                    c.execute("UPDATE avisos SET docs=? WHERE id=?", (json.dumps(docs, ensure_ascii=False), a["id"]))
+
+    app.state.venc_aviso = procesar_aviso
+    _rev = {"t": 0}
+
+    @app.get("/api/vencimientos/avisos")
+    def api_avisos(request: Request):
+        """Facturas de proveedor que han llegado por correo y no están en Odoo (para buscarlas o pedirlas)."""
+        u, cids = ctx(request)
+
+        def run():
+            if time.time() - _rev["t"] > 600:
+                _rev["t"] = time.time()
+                try:
+                    revisar_avisos()
+                except Exception:
+                    pass
+            out = []
+            with con() as c:
+                for a in c.execute("SELECT * FROM avisos WHERE recibido > ? ORDER BY recibido DESC", (time.time() - 120 * 86400,)).fetchall():
+                    if a["empresa"] not in cids:
+                        continue
+                    for x in json.loads(a["docs"] or "[]"):
+                        if not x.get("move_id") and not x.get("descartado"):
+                            out.append({"aviso": a["id"], "correo_id": a["correo_id"], "proveedor": a["proveedor"], "empresa": a["empresa"], "numero": x["numero"],
+                                        "fecha": x.get("fecha") or "", "importe": x.get("importe") or 0, "vencimiento": a["vencimiento"], "asunto": a["asunto"],
+                                        "recibido": time.strftime("%Y-%m-%d", time.localtime(a["recibido"]))})
+            return {"faltan": out}
+        return guard(run)
+
+    @app.post("/api/vencimientos/avisos/{aid}/descartar")
+    async def api_descartar(aid: int, request: Request):
+        """Quita el aviso de una factura (ya no hace falta buscarla); borra su línea provisional si no está pagada."""
+        u, cids = ctx(request)
+        b = await request.json()
+        with lock, con() as c:
+            a = c.execute("SELECT * FROM avisos WHERE id=?", (aid,)).fetchone()
+            if not a or a["empresa"] not in cids:
+                raise HTTPException(404)
+            docs = json.loads(a["docs"] or "[]")
+            for x in docs:
+                if x["numero"] == b.get("numero"):
+                    x["descartado"] = u
+            c.execute("UPDATE avisos SET docs=? WHERE id=?", (json.dumps(docs, ensure_ascii=False), aid))
+            if b.get("borrar_linea"):
+                c.execute("DELETE FROM manuales WHERE ref_doc=? AND aviso_id=? AND pagado=0", (_norm(b.get("numero")), aid))
+        return {"ok": True}
 
     def ctx(request, company="all"):
         u = current_user(request)

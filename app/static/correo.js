@@ -2,7 +2,7 @@
 let MA_E = 'pendientes', MA_L = [], MA_SEL = null, MA_T = null, MA_MK = new Set(), MA_F = '';
 const MA_CLASE = { pedido: ['🛒 Pedido', 'b-ok'], presupuesto: ['📝 Presupuesto', 'b-warn'], factura_proveedor: ['🧾 Factura proveedor', ''], albaran_proveedor: ['📦 Albarán proveedor', ''],
   consulta: ['❓ Consulta', ''], reclamacion: ['⚠️ Reclamación', 'b-bad'], publicidad: ['Publicidad', ''], otro: ['Otro', ''],
-  subsanacion: ['🚩 Subsanación factura Gimeno', 'b-bad'] };
+  subsanacion: ['🚩 Subsanación factura Gimeno', 'b-bad'], vencimiento_proveedor: ['📅 Recibo / vencimiento proveedor', ''] };
 const MA_URG = { alta: ['Muy urgente', 'b-bad'], media: ['Normal', ''], baja: ['Sin prisa', ''] };
 document.querySelectorAll('.ma-tabs button').forEach(b => b.onclick = () => { MA_E = b.dataset.e; document.querySelectorAll('.ma-tabs button').forEach(x => x.classList.toggle('on', x === b)); maOpen(); });
 $('#ma-q').oninput = () => maLista();
@@ -56,11 +56,17 @@ async function maVer(id) {
       <div class="fa-bar">${['pedido', 'presupuesto', 'consulta', 'reclamacion', 'otro'].includes(m.clase) && !m.pedido ? `<button class="ac-go" id="ma-prep">🛒 Preparar pedido</button>` : ''}
         ${m.clase === 'presupuesto' ? `<a class="btn" href="/presupuestos" target="_blank">📝 Abrir Presupuestador</a>` : ''}
         ${m.pedido ? `<span class="bdg b-ok">Pedido ${escH(m.pedido)} creado</span>` : ''}
+        ${['factura_proveedor', 'vencimiento_proveedor', 'otro', 'consulta'].includes(m.clase) ? `<button class="btn" id="ma-venc" title="Lee de nuevo el correo, lo apunta en Vencimientos y comprueba que las facturas estén en Odoo">📅 Apuntar en Vencimientos</button>` : ''}
         ${m.estado === 'hecho' || m.estado === 'descartado' ? `<button class="lnk" data-st="nuevo">volver a "por hacer"</button>` : `<button class="btn" data-st="hecho">✓ Hecho</button><button class="lnk del" data-st="descartado">descartar</button>`}</div>
       ${m.adjuntos.length ? `<div class="ma-adj">${m.adjuntos.map(a => `<a target="_blank" rel="noopener" href="/api/correo/${m.id}/adjunto/${a.i}">📎 ${escH(a.nombre)}</a>${a.doc ? ' <span class="bdg b-ok">en Compras</span>' : ''}`).join(' ')}</div>` : ''}</div>
     <div class="ma-txt">${escH(m.texto || '').replace(/\n/g, '<br>')}</div><div id="ma-pp"></div>`;
   c.querySelectorAll('[data-st]').forEach(b => b.onclick = async () => { await jpost(`/api/correo/${m.id}/estado`, { estado: b.dataset.st }); MA_SEL = null; c.innerHTML = '<p class="empty">Hecho. Elige otro correo.</p>'; maOpen(); });
   const pb = $('#ma-prep'); if (pb) pb.onclick = () => maPreparar(m);
+  const vb = $('#ma-venc'); if (vb) vb.onclick = async () => {
+    vb.disabled = true; vb.textContent = 'Leyendo…';
+    try { const r = await jpost(`/api/correo/${m.id}/releer`, {}); alertBox(r.que_hacer || r.resumen || 'Hecho'); MA_SEL = null; maOpen(); }
+    catch (e) { alertBox(e.message); vb.disabled = false; vb.textContent = '📅 Apuntar en Vencimientos'; }
+  };
   if (m.datos && m.datos.lineas && !m.pedido) maPintaPedido(m, m.datos);
 }
 async function maPreparar(m, partner_id) {
@@ -146,7 +152,7 @@ function maChips() {
   let b = $('#ma-chips');
   if (!b) { $('#ma-q').insertAdjacentHTML('afterend', '<div id="ma-chips" class="ma-chips"></div>'); b = $('#ma-chips'); }
   const cuenta = k => MA_L.filter(m => k === 'recordar' ? m.estado === 'recordar' : m.clase === k).length;
-  const ks = ['subsanacion', 'pedido', 'presupuesto', 'factura_proveedor', 'albaran_proveedor', 'consulta', 'reclamacion', 'otro', 'publicidad'].filter(k => cuenta(k));
+  const ks = ['subsanacion', 'pedido', 'presupuesto', 'factura_proveedor', 'vencimiento_proveedor', 'albaran_proveedor', 'consulta', 'reclamacion', 'otro', 'publicidad'].filter(k => cuenta(k));
   if (MA_L.some(m => m.estado === 'recordar')) ks.unshift('recordar');
   b.innerHTML = `<button class="${!MA_F ? 'on' : ''}" data-f="">Todos ${MA_L.length}</button>` + ks.map(k => `<button class="${MA_F === k ? 'on' : ''}" data-f="${k}">${k === 'recordar' ? '⏰ Recordar' : (MA_CLASE[k] || [k])[0]} ${cuenta(k)}</button>`).join('');
   b.querySelectorAll('button').forEach(x => x.onclick = () => { MA_F = x.dataset.f; maLista(); });

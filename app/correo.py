@@ -21,7 +21,10 @@ from fastapi.responses import Response
 
 DISTRI = 1
 GENERICOS = {"gmail.com", "hotmail.com", "hotmail.es", "outlook.com", "outlook.es", "yahoo.es", "yahoo.com", "icloud.com", "live.com", "msn.com", "telefonica.net", "gva.es"}
-CLASES = ["pedido", "presupuesto", "factura_proveedor", "albaran_proveedor", "consulta", "reclamacion", "publicidad", "otro"]
+CLASES = ["pedido", "presupuesto", "factura_proveedor", "vencimiento_proveedor", "albaran_proveedor", "consulta", "reclamacion", "publicidad", "otro"]
+DATOS_PROV = ('"proveedor": "nombre del proveedor", "empresa_destino": "nuestra empresa a la que va (DISTRIPLUS, LOGIPAPER, INGRAF, FERMASA…)", '
+              '"tipo": "factura|recibo|listado", "vencimiento": "AAAA-MM-DD en que se cobra o vence", "importe_total": número, "forma_pago": "recibo domiciliado, transferencia…", '
+              '"documentos": [{"numero": "nº de factura", "fecha": "AAAA-MM-DD", "importe": número}]')
 # «subsanacion» no la decide Claude: la pone el panel cuando el asunto lleva la etiqueta [Subsanación S1/2026/…] del Cruce de facturas
 
 
@@ -90,14 +93,36 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard):
                          [{"role": "user", "content": f"De: {m['nombre']} <{m['de']}>\nCuenta: {m['cuenta']}\nAsunto: {m['asunto']}\nAdjuntos: {', '.join(a['nombre'] for a in adj) or 'ninguno'}\n\n"
                            f"{(m['texto'] or '')[:6000]}\n\n"
                            '---\nDevuelve {"clase": "' + "|".join(CLASES) + '", "urgencia": "alta|media|baja", "resumen": "qué pasa en una frase", '
-                           '"que_hacer": "qué hay que hacer en una frase", "plazo": "si da una fecha o urgencia, cuál"}. '
-                           "pedido = un cliente nos pide material; presupuesto = nos pide precio; factura_proveedor / albaran_proveedor = un proveedor nos manda su factura o albarán."}],
-                         max_tokens=600)
+                           '"que_hacer": "qué hay que hacer en una frase", "plazo": "si da una fecha o urgencia, cuál", '
+                           '"datos": {' + DATOS_PROV + '} (solo si es factura_proveedor o vencimiento_proveedor; si no, null)}. '
+                           "pedido = un cliente nos pide material; presupuesto = nos pide precio; factura_proveedor / albaran_proveedor = un proveedor nos manda su factura o albarán; "
+                           "vencimiento_proveedor = un proveedor nos avisa de un recibo emitido o nos manda un listado de vencimientos o facturas pendientes de pago."}],
+                         max_tokens=1200)
             d = json_de("".join(b.get("text", "") for b in res.get("content", []) if b.get("type") == "text"))
+            # factura de proveedor que solo viene en el PDF: se leen los datos del PDF (solo en este caso, para no gastar)
+            if d.get("clase") in ("factura_proveedor", "vencimiento_proveedor") and not ((d.get("datos") or {}).get("documentos")):
+                pdf = next((a for a in adj if a["nombre"].lower().endswith(".pdf") and a.get("bytes", 0) < 4_000_000), None)
+                if pdf:
+                    try:
+                        r2 = claude("Lees facturas de proveedor. Responde SOLO un JSON.",
+                                    [{"role": "user", "content": [{"type": "document", "source": {"type": "base64", "media_type": "application/pdf",
+                                                                                                      "data": base64.b64encode((carpeta / pdf["fichero"]).read_bytes()).decode()}},
+                                                                  {"type": "text", "text": f"Correo de {m['nombre']}: {m['asunto']}\nDevuelve {{{DATOS_PROV}}}"}]}], max_tokens=800)
+                        d["datos"] = json_de("".join(b.get("text", "") for b in r2.get("content", []) if b.get("type") == "text"))
+                    except Exception:
+                        pass
         except Exception as e:
             d = {"clase": "otro", "urgencia": "media", "resumen": f"No se pudo clasificar: {e}"[:200], "que_hacer": ""}
         clase = d.get("clase") if d.get("clase") in CLASES else "otro"
         nota = d.get("que_hacer") or ""
+        # facturas y avisos de recibo de proveedor: se apuntan en Vencimientos y se comprueba que estén en Odoo
+        if clase in ("factura_proveedor", "vencimiento_proveedor") and isinstance(d.get("datos"), dict) and getattr(app.state, "venc_aviso", None):
+            try:
+                r = app.state.venc_aviso(mid, d["datos"], m["asunto"] or "", m["texto"] or "")
+                if r:
+                    nota = r
+            except Exception as e:
+                nota = (nota + f" · No se pudo apuntar en Vencimientos: {e}")[:380]
         # facturas / albaranes de proveedor en PDF -> Bandeja de Compras
         # ahora se pasan a mano con el botón 🧾 de la lista (así se decide qué entra en Compras)
         if False and clase in ("factura_proveedor", "albaran_proveedor") and getattr(app.state, "compras_alta", None):
@@ -291,6 +316,18 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard):
                 pass
             time.sleep(120)
     threading.Thread(target=bucle_imap, daemon=True).start()
+
+    @app.post("/api/correo/{mid}/releer")
+    def releer(request: Request, mid: str):
+        """Vuelve a leer un correo con Claude (p. ej. un aviso de recibo que llegó antes de apuntarse solos en Vencimientos)."""
+        current_user(request)
+        with con() as c:
+            if not c.execute("SELECT 1 FROM mensajes WHERE id=?", (mid,)).fetchone():
+                raise HTTPException(404, "Correo no encontrado")
+        clasificar(mid)
+        with con() as c:
+            r = c.execute("SELECT clase, resumen, que_hacer FROM mensajes WHERE id=?", (mid,)).fetchone()
+        return {"ok": True, "clase": r["clase"], "resumen": r["resumen"], "que_hacer": r["que_hacer"]}
 
     @app.get("/api/correo/cuentas")
     def cuentas(request: Request):
