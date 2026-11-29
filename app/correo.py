@@ -6,6 +6,7 @@ Las claves de correo siguen solo en n8n; el panel no las ve.
 """
 import asyncio
 import base64
+import calendar
 import json
 import os
 import re
@@ -726,3 +727,84 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard):
                 c.execute("UPDATE mensajes SET pedido=?, estado='hecho', usuario=? WHERE id=?", (n["name"], u, mid))
             return {"pedido": n["name"], "id": so, "base": n["amount_untaxed"]}
         return guard(run)
+
+    # ---------- correos que ya se han metido en Odoo a mano (presupuesto o pedido) ----------
+    def ya_en_odoo(cids):
+        """Correos por hacer (pedido, presupuesto, consulta, llamada) del mismo cliente que un presupuesto/pedido
+        creado en Odoo después de que llegara el correo (hasta 10 días). Devuelve las sugerencias para descartarlos."""
+        with con() as c:
+            ms = [dict(r) for r in c.execute(
+                "SELECT id, de, nombre, asunto, recibido, clase, partner_id, texto FROM mensajes WHERE estado='nuevo' "
+                "AND clase IN ('pedido','presupuesto','consulta','llamada') ORDER BY recibido").fetchall()]
+        if not ms:
+            return []
+        cli = {}   # email -> ids de cliente
+        for m in ms:
+            ids = [m["partner_id"]] if m.get("partner_id") else []
+            if not ids and m["clase"] != "llamada" and "@" in (m["de"] or ""):
+                k = m["de"].lower()
+                if k not in cli:
+                    try:
+                        cli[k] = [x["id"] for x in buscar_cliente(k, cids)][:3]
+                    except Exception:
+                        cli[k] = []
+                ids = cli[k]
+            m["clientes"] = ids
+        todos = sorted({i for m in ms for i in m["clientes"]})
+        if not todos:
+            return []
+        desde = time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(min(m["recibido"] for m in ms) - 7200))
+        sos = odoo.search_read("sale.order", [("partner_id", "child_of", todos), ("create_date", ">=", desde), ("state", "!=", "cancel")],
+                               ["name", "partner_id", "state", "create_date", "amount_untaxed", "client_order_ref", "create_uid", "company_id"],
+                               company_ids=cids, limit=500, order="create_date asc")
+        if not sos:
+            return []
+        # a qué cliente (empresa) pertenece cada pedido
+        pids = list({s["partner_id"][0] for s in sos})
+        com = {p["id"]: p["commercial_partner_id"][0] for p in odoo.search_read("res.partner", [("id", "in", pids)], ["commercial_partner_id"], company_ids=cids, limit=len(pids))}
+        out = []
+        for m in ms:
+            if not m["clientes"]:
+                continue
+            t0 = m["recibido"] - 7200
+            t1 = m["recibido"] + 10 * 86400
+            cand = []
+            for s in sos:
+                if com.get(s["partner_id"][0], s["partner_id"][0]) not in m["clientes"]:
+                    continue
+                ts = calendar.timegm(time.strptime(s["create_date"][:19], "%Y-%m-%d %H:%M:%S"))
+                if not (t0 <= ts <= t1):
+                    continue
+                ref = (s.get("client_order_ref") or "").strip().lower()
+                fuerte = bool(ref and len(ref) > 3 and (ref in (m["asunto"] or "").lower() or ref in (m["texto"] or "")[:8000].lower()))
+                cand.append((0 if fuerte else 1, ts - m["recibido"], s, fuerte))
+            if not cand:
+                continue
+            cand.sort(key=lambda x: (x[0], abs(x[1])))
+            _, dt, s, fuerte = cand[0]
+            out.append({"id": m["id"], "asunto": m["asunto"], "de": m["nombre"] or m["de"], "clase": m["clase"],
+                        "recibido": time.strftime("%d/%m %H:%M", time.localtime(m["recibido"])),
+                        "pedido": s["name"], "pedido_id": s["id"], "tipo": "pedido" if s["state"] in ("sale", "done") else "presupuesto",
+                        "cliente": s["partner_id"][1], "fecha": s["create_date"][:16], "base": s["amount_untaxed"],
+                        "quien": (s.get("create_uid") or [0, ""])[1], "seguro": fuerte or dt <= 3 * 86400, "otros": len(cand) - 1})
+        return out
+
+    @app.get("/api/correo_ya_en_odoo")
+    def ya_en_odoo_lista(request: Request):
+        u = current_user(request)
+        cids, _ = scope(u, "all")
+        return guard(lambda: ya_en_odoo(cids))
+
+    @app.post("/api/correo_ya_en_odoo/descartar")
+    async def ya_en_odoo_descartar(request: Request):
+        """{items: [{id, pedido}]}: esos correos pasan a hechos con el presupuesto/pedido apuntado."""
+        u = current_user(request)
+        b = await request.json()
+        n = 0
+        with lock, con() as c:
+            for it in b.get("items") or []:
+                ped = str(it.get("pedido") or "")[:40]
+                r = c.execute("UPDATE mensajes SET estado='hecho', pedido=?, usuario=?, que_hacer=? WHERE id=? AND estado='nuevo'",
+                              (ped, u, f"Ya estaba en Odoo: {ped}", str(it.get("id") or "")))
+                n += r.rowcount
+        return {"ok": True, "n": n}

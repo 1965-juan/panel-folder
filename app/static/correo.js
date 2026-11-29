@@ -14,6 +14,32 @@ async function maOpen() {
     : 'Sin cuentas de correo: rellena el archivo <b>correo_cuentas.txt</b> en la carpeta de datos del panel en el NAS.'; }).catch(() => {});
   const nb = $('#nb-ma'); if (nb && MA_E === 'pendientes') { const n = MA_L.filter(m => m.clase === 'pedido' || m.urgencia === 'alta').length; nb.textContent = n; nb.hidden = !n; }
   if (MA_L.some(m => m.estado === 'clasificando') && !$('#v-ma').hidden) MA_T = setTimeout(maOpen, 8000);
+  if (MA_E === 'pendientes' || MA_E === 'otros') maYa();
+}
+/* correos que ya están metidos en Odoo como presupuesto o pedido: se pueden quitar de golpe */
+let MA_YA = [];
+async function maYa() {
+  let box = $('#ma-ya');
+  if (!box) { box = document.createElement('div'); box.id = 'ma-ya'; $('#ma-list').before(box); }
+  try { MA_YA = await api('/api/correo_ya_en_odoo'); } catch (e) { box.innerHTML = ''; return; }
+  if (!MA_YA.length) { box.innerHTML = ''; return; }
+  const fila = x => `<label style="display:flex;gap:6px;align-items:flex-start;padding:4px 0;border-top:1px solid #0001">
+      <input type="checkbox" class="ya-ck" data-id="${escH(x.id)}" ${x.seguro ? 'checked' : ''}>
+      <span><b>${escH(x.de)}</b> · ${escH(x.asunto || '(sin asunto)')} <small>(${escH(x.recibido)})</small><br>
+      <small>→ ${x.tipo === 'pedido' ? '🛒 Pedido' : '📝 Presupuesto'} <b>${escH(x.pedido)}</b> de ${escH(x.cliente)} · ${eur(x.base)} · hecho ${escH(x.fecha.slice(8, 10) + '/' + x.fecha.slice(5, 7))}${x.quien ? ' por ' + escH(x.quien) : ''}${x.seguro ? '' : ' · <i>revisar, pasaron varios días</i>'}</small></span></label>`;
+  box.innerHTML = `<div class="card" style="background:#eef7ee;padding:10px;margin-bottom:8px">
+    <div style="display:flex;justify-content:space-between;gap:8px;align-items:center;cursor:pointer" id="ya-tit"><b>🧹 ${MA_YA.length} correo${MA_YA.length > 1 ? 's' : ''} ya ${MA_YA.length > 1 ? 'están' : 'está'} en presupuestos o pedidos</b><span>Ver ▾</span></div>
+    <div id="ya-det" hidden>${MA_YA.map(fila).join('')}
+      <div style="margin-top:8px;display:flex;gap:8px"><button class="btn" id="ya-ok">✔ Quitar los marcados de la lista</button></div></div></div>`;
+  $('#ya-tit').onclick = () => { $('#ya-det').hidden = !$('#ya-det').hidden; };
+  $('#ya-ok').onclick = async () => {
+    const ids = [...box.querySelectorAll('.ya-ck:checked')].map(x => x.dataset.id);
+    if (!ids.length) return alertBox('No has marcado ninguno');
+    const items = MA_YA.filter(x => ids.includes(String(x.id))).map(x => ({ id: x.id, pedido: x.pedido }));
+    try { const r = await jpost('/api/correo_ya_en_odoo/descartar', { items }); MA_L = MA_L.filter(m => !ids.includes(String(m.id))); maLista(); maYa();
+      alertBox(`${r.n} correo${r.n === 1 ? '' : 's'} pasado${r.n === 1 ? '' : 's'} a hechos`); }
+    catch (e) { alertBox(e.message); }
+  };
 }
 function maLista() {
   const q = ($('#ma-q').value || '').toLowerCase();
