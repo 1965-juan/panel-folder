@@ -322,8 +322,24 @@ def setup(app, *, data_dir: Path, odoo, current_user, es_admin, demo):
         if codigo != ajuste("webhook_secreto"):
             raise HTTPException(404)
         payload = await request.json()
-        threading.Thread(target=procesar, args=(payload,), daemon=True).start()
+        try:   # diagnóstico: cuándo llegó el último aviso de WhatsApp y de qué tipo
+            campos = [ch.get("field") for e in payload.get("entry", []) for ch in e.get("changes", [])]
+            set_ajuste("ultimo_webhook", json.dumps({"ts": time.time(), "campos": campos}))
+        except Exception:
+            pass
+
+        def seguro():
+            try:
+                procesar(payload)
+            except Exception as e:
+                set_ajuste("ultimo_error", f"{time.strftime('%d/%m %H:%M')} {type(e).__name__}: {e}"[:300])
+        threading.Thread(target=seguro, daemon=True).start()
         return {"ok": True}
+
+    @app.get("/api/wa/diag")
+    def wa_diag(request: Request):
+        solo_admin(request)
+        return {"ultimo_webhook": json.loads(ajuste("ultimo_webhook", "null") or "null"), "ultimo_error": ajuste("ultimo_error", "")}
 
     # ---------- API del panel ----------
     def solo_admin(request):
