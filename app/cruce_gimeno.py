@@ -410,10 +410,8 @@ def setup(app, data_dir, odoo, current_user, guard, es_admin, gimeno_ids, modulo
         def run():
             a = odoo.search_read("ir.attachment", [("res_model", "=", "account.move"), ("res_id", "=", move_id), ("mimetype", "=", "application/pdf")],
                                  ["name", "datas"], [INGRAF], limit=1, order="id desc")
-            if not a or not a[0].get("datas"):   # sin PDF guardado: el informe de Odoo (con la sesión de Odoo del navegador)
-                from fastapi.responses import RedirectResponse
-                ctx = json.dumps({"allowed_company_ids": [INGRAF]})
-                return RedirectResponse(f"{odoo.url}/report/pdf/account.report_invoice/{move_id}?context={ctx}")
+            if not a or not a[0].get("datas"):   # sin PDF guardado en Odoo: el panel abre el informe de Odoo en otra pestaña
+                raise HTTPException(404, "sin_pdf")
             return Response(base64.b64decode(a[0]["datas"]), media_type="application/pdf",
                             headers={"Content-Disposition": f'inline; filename="{(a[0]["name"] or "factura.pdf").replace(chr(34), "")}"'})
         return guard(run)
@@ -430,22 +428,29 @@ def setup(app, data_dir, odoo, current_user, guard, es_admin, gimeno_ids, modulo
                 x = db.execute("SELECT * FROM rech WHERE numero=?", (numero,)).fetchone()
             if not x:
                 raise HTTPException(404, "No está en la lista de rechazadas")
-            mv = odoo.search_read("account.move", [("id", "=", x["move_id"])], ["partner_id", "ref", "invoice_date", "amount_total"], [INGRAF])
-            para, contacto = "", x["cliente"]
+            mv = odoo.search_read("account.move", [("id", "=", x["move_id"])], ["partner_id", "partner_shipping_id", "ref", "invoice_date", "amount_total"], [INGRAF])
+            para, contacto, contactos = "", x["cliente"], []
+            plataforma = lambda e: "nealis.com" in (e or "").lower() and "factura" in (e or "").lower()   # buzón de facturas del grupo, no es una persona
             if mv and mv[0]["partner_id"]:
-                p = odoo.search_read("res.partner", [("id", "=", mv[0]["partner_id"][0])], ["name", "email", "commercial_partner_id", "display_name"], [INGRAF])[0]
+                # el contacto es la dirección de entrega de la factura (la delegación: FACSA Nules, Vall d'Uixó…)
+                pid = (mv[0].get("partner_shipping_id") or mv[0]["partner_id"])[0]
+                p = odoo.search_read("res.partner", [("id", "=", pid)], ["email", "commercial_partner_id", "display_name"], [INGRAF])[0]
                 contacto = p["display_name"]
-                para = p.get("email") or ""
-                if not para:
-                    cp = odoo.search_read("res.partner", [("id", "=", p["commercial_partner_id"][0])], ["email"], [INGRAF])
-                    para = (cp[0].get("email") or "") if cp else ""
+                cp = p["commercial_partner_id"][0]
+                todos = odoo.search_read("res.partner", ["|", ("id", "=", cp), ("parent_id", "=", cp), ("email", "!=", False)], ["display_name", "email"], [INGRAF], limit=60)
+                contactos = [{"nombre": t["display_name"], "email": t["email"]} for t in todos if not plataforma(t["email"])]
+                if p.get("email") and not plataforma(p["email"]):
+                    para = p["email"]
+                else:   # si el motivo nombra al comprador (p. ej. «ACLÁRENLO CON EL COMPRADOR (ERODRIGUE…»), su contacto
+                    pista = (x["motivo"] or "").lower()
+                    para = next((t["email"] for t in contactos if len(t["email"].split("@")[0]) >= 5 and t["email"].split("@")[0].lower()[:8] in pista), "")
             ref = (mv[0].get("ref") or "") if mv else ""
             eur = f"{x['importe']:,.2f} €".replace(",", "X").replace(".", ",").replace("X", ".")
             texto = (f"Hola,\n\nEl Grupo Gimeno nos ha rechazado en su plataforma la factura {numero}"
                      f"{' (pedido ' + ref + ')' if ref else ''} de {eur}, con este motivo:\n\n«{x['motivo'] or 'sin motivo indicado'}»\n\n"
                      "Para poder subsanarla y volver a enviarla, necesitaríamos que nos ayudéis con: \n\n\n"
                      "Os adjuntamos la factura. Muchas gracias.\n\nUn saludo,")
-            return {"para": para, "contacto": contacto, "asunto": f"Factura {numero} rechazada por el Grupo Gimeno {etiqueta(numero)}", "texto": texto}
+            return {"para": para, "contacto": contacto, "contactos": contactos, "asunto": f"Factura {numero} rechazada por el Grupo Gimeno {etiqueta(numero)}", "texto": texto}
         return guard(run)
 
     @app.post("/api/cruce/rech/{numero:path}/escribir")

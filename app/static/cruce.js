@@ -74,7 +74,11 @@ function crPinta() {
   el.querySelectorAll('.cr-r [data-a]').forEach(b => b.onclick = async () => {
     const card = b.closest('.cr-r'), n = card.dataset.n, box = card.querySelector('.cr-box'), x = CR.rechazadas.find(r => r.numero === n);
     if (b.dataset.a === 'ver') {
-      box.innerHTML = box.querySelector('iframe') ? '' : `<iframe src="/api/cruce/factura/${x.move_id}/pdf" style="width:100%;height:75vh;border:1px solid #e4e1da;border-radius:8px;margin-top:8px"></iframe>`;
+      if (box.querySelector('iframe')) { box.innerHTML = ''; return; }
+      const u = `/api/cruce/factura/${x.move_id}/pdf`;
+      const r = await fetch(u, { method: 'GET', headers: { Range: 'bytes=0-0' } }).catch(() => null);
+      if (r && r.ok) box.innerHTML = `<iframe src="${u}" style="width:100%;height:75vh;border:1px solid #e4e1da;border-radius:8px;margin-top:8px"></iframe>`;
+      else window.open(`${ODOO}/report/pdf/account.report_invoice/${x.move_id}?context=${encodeURIComponent(JSON.stringify({ allowed_company_ids: [5] }))}`, '_blank');
       return;
     }
     if (box.querySelector('.cr-mail')) { box.innerHTML = ''; return; }
@@ -82,12 +86,15 @@ function crPinta() {
     let m; try { m = await api(`/api/cruce/rech/${encodeURIComponent(n)}/correo`); } catch (e) { box.innerHTML = `<p class="err">${escH(e.message)}</p>`; return; }
     box.innerHTML = `<div class="cr-mail" style="margin-top:8px;border:1px solid #e4e1da;border-radius:8px;padding:10px;background:#fcfbfe;display:grid;gap:6px">
       <small class="muted">Contacto de la factura: <b>${escH(m.contacto)}</b>${m.para ? '' : ' · ⚠️ no tiene email en la ficha: escríbelo'}</small>
-      <label>Para <input class="cm-para" value="${escH(m.para)}" style="width:100%"></label>
+      <label>Para <input class="cm-para" value="${escH(m.para)}" style="width:100%" list="cm-dl-${escH(n).replace(/\W/g, '')}"></label>
+      ${m.contactos.length ? `<datalist id="cm-dl-${escH(n).replace(/\W/g, '')}">${m.contactos.map(c => `<option value="${escH(c.email)}">${escH(c.nombre)}</option>`).join('')}</datalist>
+        <small class="muted">Otros contactos del cliente: ${m.contactos.slice(0, 12).map(c => `<a href="#" class="cm-c" data-e="${escH(c.email)}">${escH(c.nombre.split(', ').pop())}</a>`).join(' · ')}</small>` : ''}
       <label>Asunto <input class="cm-asu" value="${escH(m.asunto)}" style="width:100%"></label>
       <textarea class="cm-txt" rows="12" style="width:100%;font:inherit">${escH(m.texto)}</textarea>
       <small class="muted">Va con la factura en PDF. No quites del asunto la marca ${escH('[Subsanación ' + n + ']')}: así su respuesta llega aquí.</small>
       <div><button class="btn" data-x="enviar">📨 Enviar</button> <button class="btn ghost" data-x="cancelar">Cancelar</button></div></div>`;
     box.querySelector('[data-x="cancelar"]').onclick = () => box.innerHTML = '';
+    box.querySelectorAll('.cm-c').forEach(a => a.onclick = e => { e.preventDefault(); box.querySelector('.cm-para').value = a.dataset.e; });
     box.querySelector('[data-x="enviar"]').onclick = async ev => {
       const para = box.querySelector('.cm-para').value.trim();
       if (!confirm(`¿Enviar el correo a ${para}?`)) return;
