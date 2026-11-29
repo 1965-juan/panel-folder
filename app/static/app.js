@@ -604,7 +604,8 @@ async function waList() {
   l.forEach(c => {
     const d = document.createElement('div'); d.className = 'wa-c' + (c.necesita_persona ? ' pers' : '') + (c.wa_id === WA ? ' on' : '');
     const est = c.necesita_persona ? '<span class="pill per">PERSONA</span>' : c.humano ? '<span class="pill hum">EQUIPO</span>' : c.bot ? '<span class="pill bot">BOT</span>' : '';
-    d.innerHTML = `<div class="t"><b>${escH(c.nombre || '+' + c.wa_id)}</b>${c.no_leidos ? `<span class="u">${c.no_leidos}</span>` : ''}</div>
+    d.innerHTML = `<div class="t"><b>${escH(c.cliente || c.agenda || c.nombre || '+' + c.wa_id)}</b>${c.no_leidos ? `<span class="u">${c.no_leidos}</span>` : ''}</div>
+      <div class="t" style="font-size:11px;color:${c.cliente ? '#2e7d32' : '#999'}">${c.cliente ? '👤 ' + escH((c.contacto_odoo && c.contacto_odoo !== c.cliente ? c.contacto_odoo + ' · ' : '') + '+' + c.wa_id) : (c.agenda ? '📱 ' : '❓ ') + escH(((c.agenda || c.nombre) ? (c.agenda || c.nombre) + ' · ' : '') + '+' + c.wa_id)}</div>
       <div class="t"><span class="l">${escH(c.ultimo_texto || '')}</span>${est}</div>`;
     d.onclick = () => { WA = c.wa_id; waChat(c.wa_id); waList(); };
     box.appendChild(d);
@@ -613,7 +614,9 @@ async function waList() {
 async function waChat(id, quiet) {
   const d = await api('/api/wa/conversaciones/' + id), c = d.contacto;
   const head = $('#wa-head');
-  head.innerHTML = `<b>${escH(c.nombre || '')}</b><span class="muted">+${escH(c.wa_id)}</span>
+  head.innerHTML = `<b>${escH(c.cliente || c.agenda || c.nombre || '')}</b><span class="muted">+${escH(c.wa_id)}${c.agenda && c.cliente ? ' · 📱 ' + escH(c.agenda) : ''}${c.nombre && !c.cliente && !c.agenda ? '' : (c.nombre ? ' · ' + escH(c.nombre) : '')}</span>
+    ${c.cliente ? `<span class="pill" style="background:#e8f5e9;color:#2e7d32">👤 Cliente${c.contacto_odoo && c.contacto_odoo !== c.cliente ? ': ' + escH(c.contacto_odoo) : ''}</span> <a href="#" id="wa-cli" style="font-size:12px">cambiar</a>`
+      : `<button id="wa-cli" title="No encuentro este número en Odoo">❓ Asignar cliente</button>`}
     <span class="sp"><label><input type="checkbox" id="wa-bot1" ${c.bot ? 'checked' : ''}> Bot</label>
     <label><input type="checkbox" id="wa-opt" ${c.optin ? 'checked' : ''}> Acepta ofertas</label>
     ${!WAST.conectado ? `<a class="wa-open" target="_blank" rel="noopener" href="https://wa.me/${c.wa_id}?text=${encodeURIComponent(WAST.aviso_texto || '')}">Abrir en WhatsApp</a>` : ''}
@@ -622,6 +625,7 @@ async function waChat(id, quiet) {
     ${c.humano ? '<div class="muted" style="flex-basis:100%;font-size:12px">La lleva una persona: el bot no contesta durante 12 h (o vuelve a activarlo con la casilla).</div>' : ''}`;
   $('#wa-bot1').onchange = e => jpost(`/api/wa/conversaciones/${id}/ajustes`, { bot: e.target.checked }).then(() => waChat(id));
   $('#wa-opt').onchange = e => jpost(`/api/wa/conversaciones/${id}/ajustes`, { optin: e.target.checked });
+  $('#wa-cli').onclick = ev => { ev.preventDefault(); waAsignar(id, c); };
   $('#wa-ped').onclick = async ev => { const bt = ev.target; bt.disabled = true; bt.textContent = '⏳ Pasando…';
     try { const r = await jpost(`/api/wa/conversaciones/${id}/a_pedido`, {});
       if (!r.encontrado) alertBox('No encuentro el cliente por este teléfono: elígelo en Preparar pedido');
@@ -642,6 +646,25 @@ async function waChat(id, quiet) {
   if (!quiet || abajo) box.scrollTop = box.scrollHeight;
   $('#wa-form').hidden = false;
   if (!quiet) waBadge();
+}
+function waAsignar(id, c) {
+  const box = document.createElement('div'); box.className = 'res'; box.style.flexBasis = '100%';
+  box.innerHTML = `<b>¿De qué cliente es el +${escH(c.wa_id)}?</b><br>
+    <input id="wa-cq" placeholder="Busca por nombre o CIF…" value="${escH(c.agenda || '')}" style="width:60%"> <span id="wa-cr"></span><br>
+    <label style="font-size:12px"><input type="checkbox" id="wa-cg" checked> Guardar este móvil en su ficha de Odoo (así la próxima vez sale solo)</label>
+    <label style="font-size:12px">Nombre de la persona <input id="wa-cn" value="${escH(c.agenda || c.nombre || '')}" style="width:180px"></label>
+    ${c.cliente ? '<button id="wa-cx">Quitar cliente</button>' : ''}`;
+  $('#wa-head').appendChild(box);
+  let t; $('#wa-cq').oninput = () => { clearTimeout(t); t = setTimeout(async () => {
+    const q = $('#wa-cq').value.trim(); if (q.length < 2) return;
+    const r = await api('/api/correo/clientes/buscar?q=' + encodeURIComponent(q));
+    $('#wa-cr').innerHTML = r.slice(0, 8).map(x => `<button class="wa-cp" data-id="${x.id}" data-n="${escH(x.nombre)}" style="margin:2px">${escH(x.nombre)}</button>`).join('') || '<i>Nada</i>';
+    $('#wa-cr').querySelectorAll('.wa-cp').forEach(b => b.onclick = async () => {
+      try { const r2 = await jpost(`/api/wa/conversaciones/${id}/cliente`, { cliente_id: +b.dataset.id, nombre: b.dataset.n, guardar: $('#wa-cg').checked, contacto: $('#wa-cn').value.trim() });
+        alertBox('Asignado a ' + b.dataset.n + (r2.nota ? ' · ' + r2.nota : '')); waChat(id); waList(); } catch (e) { alertBox(e.message); } });
+  }, 300); };
+  if ($('#wa-cx')) $('#wa-cx').onclick = async () => { await jpost(`/api/wa/conversaciones/${id}/cliente`, { cliente_id: 0 }); waChat(id); waList(); };
+  $('#wa-cq').focus();
 }
 $('#wa-form').onsubmit = async e => {
   e.preventDefault(); const t = $('#wa-txt').value.trim(); if (!t || !WA) return;

@@ -83,6 +83,11 @@ def setup(app, *, data_dir: Path, odoo, current_user, es_admin, demo):
             fallidos INTEGER DEFAULT 0);
         CREATE TABLE IF NOT EXISTS ajustes (k TEXT PRIMARY KEY, v TEXT);
         """)
+        for col in ("cliente TEXT", "cliente_id INTEGER", "contacto_odoo TEXT", "cliente_buscado REAL DEFAULT 0", "cliente_manual INTEGER DEFAULT 0", "agenda TEXT"):
+            try:
+                c.execute(f"ALTER TABLE contactos ADD COLUMN {col}")
+            except Exception:
+                pass
         return c
 
     def ajuste(k, defecto=""):
@@ -270,6 +275,10 @@ def setup(app, *, data_dir: Path, odoo, current_user, es_admin, demo):
         with lock, con() as c:
             if nombre:
                 c.execute("UPDATE contactos SET nombre=? WHERE wa_id=?", (nombre, wa_id))
+        with con() as c:
+            r = c.execute("SELECT cliente_buscado FROM contactos WHERE wa_id=?", (wa_id,)).fetchone()
+        if not r or not r["cliente_buscado"]:
+            threading.Thread(target=identificar, args=(wa_id,), daemon=True).start()
         # historial importado o mensaje viejo (más de 15 min): se guarda, pero nadie contesta solo
         if historial or time.time() - ts > 15 * 60:
             return
@@ -290,6 +299,16 @@ def setup(app, *, data_dir: Path, odoo, current_user, es_admin, demo):
             for ch in entry.get("changes", []):
                 v = ch.get("value", {})
                 hist = ch.get("field") == "history"
+                # agenda del móvil (coexistencia): el nombre con que lo tenéis guardado en WhatsApp Business
+                for st in v.get("state_sync", []) or []:
+                    ctc = st.get("contact") or {}
+                    num = re.sub(r"\D", "", ctc.get("phone_number") or "")
+                    if not num:
+                        continue
+                    nom = (ctc.get("full_name") or ctc.get("first_name") or "").strip()
+                    with lock, con() as c:
+                        c.execute("INSERT OR IGNORE INTO contactos (wa_id) VALUES (?)", (num,))
+                        c.execute("UPDATE contactos SET agenda=? WHERE wa_id=?", (None if st.get("action") == "remove" else nom[:120] or None, num))
                 nombres = {c.get("wa_id"): (c.get("profile") or {}).get("name") for c in v.get("contacts", [])}
                 # historial de chats del móvil (coexistencia): solo se guarda, sin bot
                 for h in v.get("history", []) or []:
@@ -345,6 +364,8 @@ def setup(app, *, data_dir: Path, odoo, current_user, es_admin, demo):
         try:   # diagnóstico: cuándo llegó el último aviso de WhatsApp y de qué tipo
             campos = [ch.get("field") for e in payload.get("entry", []) for ch in e.get("changes", [])]
             set_ajuste("ultimo_webhook", json.dumps({"ts": time.time(), "campos": campos}))
+            vistos = set(json.loads(ajuste("campos_vistos", "[]") or "[]")) | {x for x in campos if x}
+            set_ajuste("campos_vistos", json.dumps(sorted(vistos)))
         except Exception:
             pass
 
@@ -359,7 +380,10 @@ def setup(app, *, data_dir: Path, odoo, current_user, es_admin, demo):
     @app.get("/api/wa/diag")
     def wa_diag(request: Request):
         solo_admin(request)
-        return {"ultimo_webhook": json.loads(ajuste("ultimo_webhook", "null") or "null"), "ultimo_error": ajuste("ultimo_error", "")}
+        with con() as c:
+            n = c.execute("SELECT COUNT(*) n FROM contactos WHERE agenda IS NOT NULL").fetchone()["n"]
+        return {"ultimo_webhook": json.loads(ajuste("ultimo_webhook", "null") or "null"), "ultimo_error": ajuste("ultimo_error", ""),
+                "agenda": n, "campos_vistos": json.loads(ajuste("campos_vistos", "[]") or "[]")}
 
     # ---------- API del panel ----------
     def solo_admin(request):
@@ -377,13 +401,36 @@ def setup(app, *, data_dir: Path, odoo, current_user, es_admin, demo):
                 "pendientes": pend, "bot_activo": ajuste("bot_activo", "si") == "si",
                 "aviso_texto": ajuste("aviso_texto", AVISO_DEFECTO)}
 
+    # ---------- de qué cliente de Odoo es cada número ----------
+    def identificar(wa_id):
+        fn = getattr(app.state, "contacto_whatsapp", None)
+        if not fn:
+            return
+        try:
+            r = fn(wa_id)
+        except Exception:
+            return
+        with lock, con() as c:
+            c.execute("UPDATE contactos SET cliente=?, cliente_id=?, contacto_odoo=?, cliente_buscado=? WHERE wa_id=? AND COALESCE(cliente_manual,0)=0",
+                      (r.get("cliente") or None, r.get("cliente_id"), r.get("contacto") or None, time.time(), wa_id))
+
+    def identificar_pendientes(ids):
+        for w in ids:
+            identificar(w)
+
     @app.get("/api/wa/conversaciones")
     def wa_convs(request: Request, q: str = ""):
         current_user(request)
         with con() as c:
+            falta = [r["wa_id"] for r in c.execute(
+                "SELECT wa_id FROM contactos WHERE ultimo>0 AND COALESCE(cliente_manual,0)=0 AND COALESCE(cliente_buscado,0) < ? ORDER BY ultimo DESC LIMIT 40",
+                (time.time() - 6 * 3600,)).fetchall()]
+        if falta:
+            threading.Thread(target=identificar_pendientes, args=(falta,), daemon=True).start()
+        with con() as c:
             rows = c.execute("""SELECT ct.*, (SELECT texto FROM mensajes m WHERE m.wa_id=ct.wa_id ORDER BY ts DESC LIMIT 1) ultimo_texto
-                                FROM contactos ct WHERE ct.ultimo>0 AND (?='' OR ct.wa_id LIKE ? OR ct.nombre LIKE ?)
-                                ORDER BY ct.necesita_persona DESC, ct.ultimo DESC LIMIT 200""", (q, f"%{q}%", f"%{q}%")).fetchall()
+                                FROM contactos ct WHERE ct.ultimo>0 AND (?='' OR ct.wa_id LIKE ? OR ct.nombre LIKE ? OR ct.cliente LIKE ? OR ct.agenda LIKE ?)
+                                ORDER BY ct.necesita_persona DESC, ct.ultimo DESC LIMIT 200""", (q, f"%{q}%", f"%{q}%", f"%{q}%", f"%{q}%")).fetchall()
         ahora = time.time()
         return [dict(r, humano=r["humano_hasta"] > ahora, ventana=ahora - r["ultimo_entrante"] < 24 * 3600) for r in rows]
 
@@ -429,6 +476,35 @@ def setup(app, *, data_dir: Path, odoo, current_user, es_admin, demo):
             if "atendido" in b:
                 c.execute("UPDATE contactos SET necesita_persona=0 WHERE wa_id=?", (wa_id,))
         return {"ok": True}
+
+    @app.post("/api/wa/conversaciones/{wa_id}/cliente")
+    async def wa_set_cliente(wa_id: str, request: Request):
+        """{cliente_id, nombre, guardar}: asignar a mano el cliente; con guardar=true el móvil se apunta en Odoo
+        (en la ficha si no tiene teléfono, o como contacto nuevo de esa empresa) para que la próxima vez salga solo."""
+        current_user(request)
+        b = await request.json()
+        cid = int(b.get("cliente_id") or 0)
+        if not cid:
+            with lock, con() as c:
+                c.execute("UPDATE contactos SET cliente=NULL, cliente_id=NULL, contacto_odoo=NULL, cliente_manual=0, cliente_buscado=0 WHERE wa_id=?", (wa_id,))
+            return {"ok": True}
+        tel = "+" + re.sub(r"\D", "", wa_id)
+        nota = ""
+        if b.get("guardar"):
+            with con() as c:
+                ct = c.execute("SELECT nombre FROM contactos WHERE wa_id=?", (wa_id,)).fetchone()
+            p = odoo.search_read("res.partner", [("id", "=", cid)], ["phone", "company_id"], company_ids=[1, 2, 3, 4, 5])
+            if p and not (p[0].get("phone") or "").strip():
+                odoo.call("res.partner", "write", [1, 2, 3, 4, 5], ids=[cid], vals={"phone": tel})
+                nota = "Móvil guardado en la ficha del cliente"
+            else:
+                nombre = (b.get("contacto") or (ct["nombre"] if ct else "") or "").strip() or f"WhatsApp {tel}"
+                odoo.call("res.partner", "create", [1, 2, 3, 4, 5], vals_list=[{"parent_id": cid, "type": "contact", "name": nombre, "phone": tel}])
+                nota = f"Creado el contacto «{nombre}» con este móvil en la ficha del cliente"
+        with lock, con() as c:
+            c.execute("UPDATE contactos SET cliente=?, cliente_id=?, contacto_odoo=NULL, cliente_manual=1, cliente_buscado=? WHERE wa_id=?",
+                      ((b.get("nombre") or "")[:120], cid, time.time(), wa_id))
+        return {"ok": True, "nota": nota}
 
     @app.post("/api/wa/conversaciones/{wa_id}/a_pedido")
     async def wa_a_pedido(wa_id: str, request: Request):
