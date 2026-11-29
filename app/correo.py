@@ -477,6 +477,47 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard):
                 out.append({"id": cp[0], "nombre": cp[1], "contacto": p["display_name"], "por": "teléfono"})
         return out
 
+    def es_movil(tel):
+        d = re.sub(r"\D", "", tel or "")
+        d = d[2:] if d.startswith("34") and len(d) == 11 else d
+        return len(d) == 9 and d[0] in "67"
+
+    def contacto_whatsapp(tel):
+        """Para devolver una llamada: el cliente (por el teléfono), y a qué número escribir por WhatsApp.
+        Si llama un fijo, el primer móvil de la empresa o de sus contactos; si no hay, se queda en llamar o email."""
+        n = _digitos(tel)
+        clientes = cliente_por_telefono(tel) if n else []
+        out = {"telefono": ("+34" + n) if n else "", "es_movil": es_movil(n), "cliente": clientes[0]["nombre"] if clientes else "", "cliente_id": clientes[0]["id"] if clientes else None,
+               "contacto": clientes[0]["contacto"] if clientes else "", "whatsapp": ("34" + n) if es_movil(n) else "", "whatsapp_de": "el mismo número" if es_movil(n) else "", "email": ""}
+        if clientes:
+            cid = clientes[0]["id"]
+            ps = odoo.search_read("res.partner", ["|", ("id", "=", cid), ("parent_id", "=", cid)], ["display_name", "phone", "email"], company_ids=[1, 2, 3, 4, 5], limit=40)
+            out["email"] = next((p["email"] for p in ps if p["id"] == cid and p.get("email")), "") or next((p["email"] for p in ps if p.get("email")), "")
+            if not out["whatsapp"]:
+                mv = next((p for p in ps if es_movil(p.get("phone"))), None)
+                if mv:
+                    out["whatsapp"] = "34" + _digitos(mv["phone"])
+                    out["whatsapp_de"] = mv["display_name"]
+        quien = out["cliente"] or "número desconocido"
+        lineas = [f"📞 Llamada de {quien}" + (f" ({out['contacto']})" if out["contacto"] and out["contacto"] != out["cliente"] else "")]
+        if out["whatsapp"]:
+            lineas.append(f"💬 WhatsApp{'' if out['es_movil'] else ' (móvil de ' + out['whatsapp_de'] + ')'}: https://wa.me/{out['whatsapp']}")
+        if not out["es_movil"] and out["telefono"]:
+            lineas.append(f"☎️ Es un fijo: llamar al {out['telefono']}" + ("" if out["whatsapp"] else " (no tiene móvil en Odoo)"))
+        if out["email"] and not out["whatsapp"]:
+            lineas.append(f"✉️ Email: {out['email']}")
+        out["mensaje"] = "\n".join(lineas)
+        return out
+
+    app.state.contacto_whatsapp = contacto_whatsapp
+
+    @app.get("/api/llamadas/contacto")
+    def api_contacto_llamada(request: Request, tel: str = ""):
+        """Lo usa n8n (cabecera X-Panel-Token) o el panel: con quién hablamos y por dónde le contestamos."""
+        if not token_ok(request):
+            current_user(request)
+        return contacto_whatsapp(tel)
+
     def cliente_por_nombre(nombre):
         if not nombre or len(nombre.strip()) < 3:
             return []
@@ -518,8 +559,14 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard):
         r = f"📞 Llamada de {quien}" + (f" ({tel_txt})" if tel_txt else "") + (f": {extra['motivo']}" if extra.get("motivo") else f": {resumen[:220]}")
         if not clientes:
             r += " · No es un cliente de Odoo" + (f"; pide que le llamen al {extra['telefono']}" if extra.get("telefono") else "")
+        wa = {}
+        try:
+            wa = contacto_whatsapp(tel) if tel else {}
+        except Exception:
+            pass
         datos = {"llamada": {"telefono": tel_txt, "clientes": clientes, "nombre": extra.get("nombre") or "", "empresa": extra.get("empresa") or "",
-                             "telefono_dictado": extra.get("telefono") or "", "resumen": resumen}}
+                             "telefono_dictado": extra.get("telefono") or "", "resumen": resumen, "es_movil": es_movil(tel),
+                             "whatsapp": wa.get("whatsapp") or "", "whatsapp_de": wa.get("whatsapp_de") or "", "email": wa.get("email") or ""}}
         with lock, con() as c:
             c.execute("UPDATE mensajes SET clase='llamada', urgencia=?, resumen=?, que_hacer=?, datos=?, partner_id=?, estado=? WHERE id=?",
                       ("baja" if extra.get("spam") else "media", r[:400], ("Devolver la llamada" if not extra.get("spam") else "Parece una grabación publicitaria")[:400],

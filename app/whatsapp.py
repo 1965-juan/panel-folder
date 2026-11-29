@@ -458,6 +458,17 @@ def setup(app, *, data_dir: Path, odoo, current_user, es_admin, demo):
             tel = "34" + tel
         if len(tel) < 11:
             return {"ok": False, "motivo": "Sin teléfono (número oculto)"}
+        # si llama un fijo, el WhatsApp va al móvil del cliente que haya en Odoo (si lo hay); si no, no se puede escribir por WhatsApp
+        info = {}
+        try:
+            info = app.state.contacto_whatsapp(tel)
+        except Exception as e:
+            print("[whatsapp] contacto de la llamada:", e, flush=True)
+        wa = info.get("whatsapp") or (tel if re.fullmatch(r"34[67]\d{8}", tel) else "")
+        if not wa:
+            return {"ok": True, "telefono": tel, "whatsapp_enviado": False, "es_fijo": True, **info,
+                    "motivo": "Es un fijo y el cliente no tiene móvil en Odoo: hay que llamarle o escribirle un email"}
+        tel = wa
         guardar(tel, "sys", "llamada", resumen)
         with lock, con() as c:
             c.execute("UPDATE contactos SET necesita_persona=1, resumen=? WHERE wa_id=?", ("📞 Ha llamado: " + resumen[:250], tel))
@@ -469,7 +480,7 @@ def setup(app, *, data_dir: Path, odoo, current_user, es_admin, demo):
                 enviado = True
             except Exception as e:
                 print("[whatsapp] aviso de llamada:", e, flush=True)
-        return {"ok": True, "telefono": tel, "whatsapp_enviado": enviado}
+        return {"ok": True, "telefono": tel, "whatsapp_enviado": enviado, **{k: v for k, v in info.items() if k != "telefono"}}
 
     # ---------- campañas ----------
     @app.get("/api/wa/plantillas")

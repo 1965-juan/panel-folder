@@ -58,6 +58,9 @@ async function maVer(id) {
             · <a target="_blank" rel="noopener" href="${ODOO}/odoo/res.partner/${L.clientes[0].id}">ver ficha en Odoo</a>`
           : `<b>${escH(L.empresa || L.nombre || 'Número desconocido')}</b> <small class="muted">· no está en Odoo</small>`}</div>
         <div style="margin-top:4px">Llama desde: <b>${L.telefono ? `<a href="tel:${escH(L.telefono)}">${escH(L.telefono)}</a>` : '—'}</b>${L.telefono_dictado ? ` · Pide que le llamen al <b><a href="tel:${escH(L.telefono_dictado)}">${escH(L.telefono_dictado)}</a></b>` : ''}</div>
+        <div style="margin-top:4px">${L.whatsapp ? `<a class="btn" target="_blank" rel="noopener" href="https://wa.me/${escH(L.whatsapp)}">💬 WhatsApp${L.es_movil ? '' : ' al móvil de ' + escH(L.whatsapp_de)}</a>` : ''}
+          ${L.telefono && !L.es_movil ? `<span class="bdg">☎️ Es un fijo${L.whatsapp ? '' : ': no tiene móvil en Odoo, hay que llamarle'}</span>` : ''}
+          ${L.email && !L.whatsapp ? `<a class="btn ghost" href="mailto:${escH(L.email)}">✉️ ${escH(L.email)}</a>` : ''}</div>
         ${L.clientes.length > 1 ? `<small class="muted">También podría ser: ${L.clientes.slice(1).map(c => escH(c.nombre)).join(' · ')}</small>` : ''}</div>`)(m.datos.llamada) : ''}
       <div class="fa-bar">${['pedido', 'presupuesto', 'consulta', 'reclamacion', 'otro', 'llamada'].includes(m.clase) && !m.pedido ? `<button class="ac-go" id="ma-prep">🛒 Preparar pedido</button>` : ''}
         ${m.clase === 'presupuesto' ? `<a class="btn" href="/presupuestos" target="_blank">📝 Abrir Presupuestador</a>` : ''}
