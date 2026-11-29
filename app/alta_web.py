@@ -172,7 +172,8 @@ def setup(app, *, data_dir, odoo, current_user, es_admin, grupo_portal, volcar_f
         if not cli:
             raise HTTPException(400, "No encontramos ese CIF. Vuelve atrás y date de alta.")
         # automático si el email es de la casa: ya está en su ficha o es del mismo dominio de empresa que sus contactos
-        if email_de_la_casa(cli[0], d["email"]):
+        casa = email_de_la_casa(cli[0], d["email"])
+        if True:   # Juan: acceso 100 % automático; si el email no es de su ficha queda marcado para echarle un ojo
             try:
                 pid = persona_en(cli[0], d)
                 crear_acceso(pid, d["email"], d["persona"])
@@ -186,7 +187,7 @@ def setup(app, *, data_dir, odoo, current_user, es_admin, grupo_portal, volcar_f
                     nota = f"{f['en_web']} artículos de su histórico cargados"
                 except Exception:
                     pass
-                guardar(d, "existente", "aprobada", cli, "Acceso automático (email de su empresa). " + nota)
+                guardar(d, "existente", "aprobada", cli, ("Acceso automático. " if casa else "⚠️ Acceso automático con un email que NO estaba en su ficha: revisar. ") + nota)
                 return {"estado": "creada"}
             except Exception as e:
                 guardar(d, "existente", "pendiente", cli, "No se pudo dar solo: " + str(e)[:200])
