@@ -142,7 +142,14 @@ function maPintaPedido(m, d) {
     box.querySelectorAll('[data-b]').forEach(a => a.onclick = e => { e.preventDefault(); const i = a.dataset.b, bx = box.querySelector(`[data-bb="${i}"]`); bx.hidden = false;
       const inp = bx.querySelector('input'); inp.focus(); let t;
       inp.oninput = () => { clearTimeout(t); t = setTimeout(async () => { const r = await api('/api/correo/articulos/buscar?q=' + encodeURIComponent(inp.value));
-        bx.querySelector('div').innerHTML = r.map(p => `<a href="#" class="pc-opt" data-id="${p.product_id}">${escH(p.articulo)} · ${eu(p.pvp)}</a>`).join('') || '<small class="muted">Nada</small>';
+        bx.querySelector('div').innerHTML = (r.map(p => `<a href="#" class="pc-opt" data-id="${p.product_id}">${escH(p.articulo)} · ${eu(p.pvp)}</a>`).join('') || '<small class="muted">Nada</small>')
+          + ` <a href="#" class="pc-opt" data-nuevo="1" style="color:#1e8e3e">➕ Crear artículo nuevo «${escH(inp.value.trim() || L[i].pide)}»</a>`;
+        bx.querySelector('[data-nuevo]').onclick = async ev => { ev.preventDefault();
+          const nom = prompt('Nombre del artículo nuevo (luego completas la ficha en Odoo):', inp.value.trim() || L[i].pide); if (!nom) return;
+          const pvp = prompt('PVP sin IVA (puedes dejarlo en 0 y ponerlo en el pedido):', '0'); if (pvp === null) return;
+          try { const p = await jpost('/api/correo/articulos/crear', { nombre: nom, pvp });
+            L[i].opciones = [{ product_id: p.product_id, articulo: p.articulo, motivo: 'creado nuevo', pvp: p.pvp, stock_ac: 0 }, ...(L[i].opciones || [])];
+            L[i].elegido = p.product_id; pinta(); } catch (e) { alertBox(e.message); } };
         bx.querySelectorAll('[data-id]').forEach(o => o.onclick = ev => { ev.preventDefault(); const p = r.find(x => x.product_id == o.dataset.id);
           L[i].opciones = [{ product_id: p.product_id, articulo: p.articulo, motivo: 'elegido a mano', pvp: p.pvp, stock_ac: '?' }, ...(L[i].opciones || []).filter(x => x.product_id !== p.product_id)];
           L[i].elegido = p.product_id; pinta(); }); }, 300); }; });

@@ -101,6 +101,30 @@ function peAnade(a) {
   peGuarda(); pePinta();
 }
 
+// artículo que no existe: alta rápida en Odoo (nombre, ref y precio) y al pedido; el resto se completa luego en Odoo
+function peNuevoArt(q) {
+  const box = $('#pe-asug');
+  box.innerHTML = `<div style="padding:10px;background:#e6f4ea;border-radius:8px">
+    <b>➕ Artículo nuevo</b> <small class="muted">· queda creado en Odoo sin publicar en la web; proveedor, EAN, foto… los completas luego allí</small>
+    <div style="display:grid;grid-template-columns:auto 1fr;gap:6px 8px;align-items:center;margin-top:8px">
+      <label>Nombre</label><input id="pn-nom" value="${escH(q)}">
+      <label>Referencia</label><input id="pn-ref" placeholder="opcional">
+      <label>PVP sin IVA</label><input id="pn-pvp" type="number" step="any" min="0" placeholder="0,00">
+      <label>Coste</label><input id="pn-cos" type="number" step="any" min="0" placeholder="opcional"></div>
+    <div style="margin-top:8px"><button class="btn" id="pn-ok">Crear y añadir al pedido</button> <a href="#" id="pn-no">cancelar</a></div></div>`;
+  $('#pn-nom').focus();
+  $('#pn-no').onclick = e => { e.preventDefault(); box.innerHTML = ''; };
+  $('#pn-ok').onclick = async () => {
+    const b = $('#pn-ok'); b.disabled = true; b.textContent = 'Creando…';
+    try {
+      const r = await jpost('/api/correo/articulos/crear', { nombre: $('#pn-nom').value, ref: $('#pn-ref').value, pvp: $('#pn-pvp').value, coste: $('#pn-cos').value });
+      peAnade({ id: r.product_id, nombre: r.articulo, ref: $('#pn-ref').value.trim(), ref_fab: '', pvp: r.pvp });
+      box.innerHTML = ''; $('#pe-aq').value = '';
+      alertBox(`Artículo «${r.articulo}» creado en Odoo y añadido al pedido. Acuérdate de completar su ficha en Odoo.`);
+    } catch (e) { alertBox(e.message); b.disabled = false; b.textContent = 'Crear y añadir al pedido'; }
+  };
+}
+
 // buscadores con espera (no lanzar una búsqueda por tecla)
 const peDebounce = (fn, ms = 300) => { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; };
 
@@ -119,8 +143,10 @@ $('#pe-aq').oninput = peDebounce(async () => {
   if (q.length < 2) { box.innerHTML = ''; return; }
   try {
     const r = (await api(`/api/articulos?q=${encodeURIComponent(q)}`)).articulos;
-    box.innerHTML = r.map((a, i) => `<a href="#" data-i="${i}"><b>${escH(a.nombre)}</b> <small class="muted">${escH(a.ref)}${a.ref_fab ? ' · ' + escH(a.ref_fab) : ''} · ${eur(a.pvp)} · stock ${a.stock.map(s => `${s.donde.replace('Tienda ', 'T')} ${+s.hay}`).join(' / ')}</small></a>`).join('') || '<small class="muted">Ningún artículo</small>';
-    box.querySelectorAll('a').forEach(x => x.onclick = e => { e.preventDefault(); peAnade(r[+x.dataset.i]); });
+    box.innerHTML = (r.map((a, i) => `<a href="#" data-i="${i}"><b>${escH(a.nombre)}</b> <small class="muted">${escH(a.ref)}${a.ref_fab ? ' · ' + escH(a.ref_fab) : ''} · ${eur(a.pvp)} · stock ${a.stock.map(s => `${s.donde.replace('Tienda ', 'T')} ${+s.hay}`).join(' / ')}</small></a>`).join('') || '<small class="muted">Ningún artículo</small>')
+      + `<a href="#" data-nuevo="1" style="color:#1e8e3e"><b>➕ Crear artículo nuevo «${escH(q)}»</b> <small class="muted">si no lo tenemos dado de alta (luego se completa en Odoo)</small></a>`;
+    box.querySelectorAll('a[data-i]').forEach(x => x.onclick = e => { e.preventDefault(); peAnade(r[+x.dataset.i]); });
+    box.querySelector('a[data-nuevo]').onclick = e => { e.preventDefault(); peNuevoArt(q); };
   } catch (e) { box.innerHTML = `<small class="err">${escH(e.message)}</small>`; }
 });
 $('#pe-aq').onkeydown = e => { if (e.key === 'Escape') { $('#pe-asug').innerHTML = ''; } };

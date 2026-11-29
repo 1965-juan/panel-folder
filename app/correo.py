@@ -723,6 +723,42 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard):
         cids, _ = scope(u, "all")
         return guard(lambda: buscar_articulos(q, cids))
 
+    @app.post("/api/correo/articulos/crear")
+    async def articulos_crear(request: Request):
+        """Artículo nuevo rápido (lo que pide el cliente y no tenemos dado de alta). {nombre, ref?, pvp?, coste?}
+        Se crea compartido entre empresas y sin publicar en la web; el resto de datos se completan luego en Odoo."""
+        u = current_user(request)
+        b = await request.json()
+        nom = re.sub(r"\s+", " ", (b.get("nombre") or "")).strip()
+        if len(nom) < 3:
+            raise HTTPException(400, "Pon el nombre del artículo")
+        ref = (b.get("ref") or "").strip()[:40]
+
+        def num(v):
+            try:
+                return max(0.0, float(str(v or 0).replace(",", ".")))
+            except ValueError:
+                raise HTTPException(400, "Precio no válido")
+
+        def run():
+            vals = {"name": nom.upper()[:120], "list_price": num(b.get("pvp")), "standard_price": num(b.get("coste")),
+                    "is_storable": True, "sale_ok": True, "purchase_ok": True, "is_published": False}
+            if ref:
+                if odoo.search_read("product.product", [("default_code", "=", ref)], ["id"], [1, 2, 3, 4, 5], limit=1):
+                    raise HTTPException(400, f"Ya hay un artículo con la referencia {ref}: búscalo con «buscar otro artículo»")
+                vals["default_code"] = ref
+            tm = odoo.call("product.template", "create", [DISTRI], vals_list=[vals])
+            tm = tm[0] if isinstance(tm, list) else tm
+            try:
+                odoo.call("product.template", "message_post", [DISTRI], ids=[tm],
+                          body=f"Artículo creado desde el panel (correo de cliente) por {u}. Falta completar la ficha: proveedor, EAN, categoría…",
+                          message_type="comment", subtype_xmlid="mail.mt_note")
+            except Exception:
+                pass
+            pp = odoo.search_read("product.product", [("product_tmpl_id", "=", tm)], ["id", "display_name", "lst_price"], [DISTRI], limit=1)[0]
+            return {"product_id": pp["id"], "articulo": pp["display_name"], "pvp": pp.get("lst_price") or vals["list_price"], "tmpl_id": tm}
+        return guard(run)
+
     @app.post("/api/correo/{mid}/pedido")
     async def crear_pedido(mid: str, request: Request):
         """Crea el pedido de venta en borrador en DISTRIPLUS (sale del almacén central) con las líneas elegidas."""
