@@ -26,6 +26,7 @@ DATOS_PROV = ('"proveedor": "nombre del proveedor", "empresa_destino": "nuestra 
               '"tipo": "factura|recibo|listado", "vencimiento": "AAAA-MM-DD en que se cobra o vence", "importe_total": número, "forma_pago": "recibo domiciliado, transferencia…", '
               '"documentos": [{"numero": "nº de factura", "fecha": "AAAA-MM-DD", "importe": número}]')
 # «subsanacion» no la decide Claude: la pone el panel cuando el asunto lleva la etiqueta [Subsanación S1/2026/…] del Cruce de facturas
+# «llamada»: resúmenes de la secretaria IA; el cliente se busca por el teléfono que llama
 
 
 def setup(app, *, data_dir: Path, odoo, current_user, scope, guard):
@@ -190,8 +191,12 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard):
             c.execute("INSERT INTO mensajes (id, msgid, cuenta, de, nombre, asunto, fecha, texto, adjuntos, estado, recibido) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
                       (mid, msgid, campos.get("cuenta") or campos.get("to") or "", email, nombre, campos.get("asunto") or campos.get("subject") or "",
                        campos.get("fecha") or campos.get("date") or "", texto[:60000], json.dumps(adj, ensure_ascii=False), "clasificando", time.time()))
-        # respuesta de un cliente a una subsanación de factura rechazada (Cruce de facturas): se enlaza y no hace falta Claude
         asunto = campos.get("asunto") or campos.get("subject") or ""
+        # resumen de llamada de la secretaria IA: se busca el cliente por el teléfono que llama (sin Claude si se encuentra)
+        if re.search(r"secretaria\s*ia", nombre, re.I) or (re.search(r"resumen llamada", asunto, re.I) and "Teléfono de origen" in texto):
+            threading.Thread(target=procesar_llamada, args=(mid,), daemon=True).start()
+            return {"ok": True, "id": mid, "llamada": True}
+        # respuesta de un cliente a una subsanación de factura rechazada (Cruce de facturas): se enlaza y no hace falta Claude
         et = getattr(app.state, "cruce_etiqueta", None)
         m = et.search(asunto) if et else None
         if m:
@@ -324,7 +329,12 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard):
         with con() as c:
             if not c.execute("SELECT 1 FROM mensajes WHERE id=?", (mid,)).fetchone():
                 raise HTTPException(404, "Correo no encontrado")
-        clasificar(mid)
+        with con() as c:
+            m0 = c.execute("SELECT nombre, asunto, texto FROM mensajes WHERE id=?", (mid,)).fetchone()
+        if re.search(r"secretaria\s*ia", m0["nombre"] or "", re.I) or "Teléfono de origen" in (m0["texto"] or ""):
+            procesar_llamada(mid)
+        else:
+            clasificar(mid)
         with con() as c:
             r = c.execute("SELECT clase, resumen, que_hacer FROM mensajes WHERE id=?", (mid,)).fetchone()
         return {"ok": True, "clase": r["clase"], "resumen": r["resumen"], "que_hacer": r["que_hacer"]}
@@ -438,6 +448,83 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard):
             c.execute("UPDATE mensajes SET clase=? WHERE id=?", (cl, mid))
         return {"ok": True}
 
+    # ---------- llamadas (secretaria IA): de qué cliente es ----------
+    def _digitos(t):
+        d = re.sub(r"\D", "", t or "")
+        return d[-9:] if len(d) >= 9 else ""
+
+    def cliente_por_telefono(tel):
+        """Clientes (empresa) cuyo teléfono, o el de alguno de sus contactos, acaba en esos 9 dígitos."""
+        n = _digitos(tel)
+        if not n:
+            return []
+        T = [1, 2, 3, 4, 5]
+        ps = []
+        try:
+            ps = odoo.search_read("res.partner", [("phone_sanitized", "ilike", n)], ["display_name", "commercial_partner_id", "phone"], company_ids=T, limit=10)
+        except Exception:
+            pass
+        if not ps:   # sin campo normalizado: probar las formas habituales de escribirlo
+            formas = {n, f"{n[:3]} {n[3:5]} {n[5:7]} {n[7:]}", f"{n[:3]} {n[3:6]} {n[6:]}", f"{n[:2]} {n[2:5]} {n[5:7]} {n[7:]}"}
+            dom = ["|"] * (len(formas) - 1) + [("phone", "ilike", f) for f in formas]
+            ps = odoo.search_read("res.partner", dom, ["display_name", "commercial_partner_id", "phone"], company_ids=T, limit=10)
+        ps = [p for p in ps if _digitos(p.get("phone")) == n]
+        out, vistos = [], set()
+        for p in ps:
+            cp = p["commercial_partner_id"]
+            if cp[0] not in vistos:
+                vistos.add(cp[0])
+                out.append({"id": cp[0], "nombre": cp[1], "contacto": p["display_name"], "por": "teléfono"})
+        return out
+
+    def cliente_por_nombre(nombre):
+        if not nombre or len(nombre.strip()) < 3:
+            return []
+        ps = odoo.search_read("res.partner", [("name", "ilike", nombre.strip()), ("customer_rank", ">", 0)], ["display_name", "commercial_partner_id"], company_ids=[1, 2, 3, 4, 5], limit=5)
+        out, vistos = [], set()
+        for p in ps:
+            cp = p["commercial_partner_id"]
+            if cp[0] not in vistos:
+                vistos.add(cp[0])
+                out.append({"id": cp[0], "nombre": cp[1], "contacto": p["display_name"], "por": "nombre"})
+        return out
+
+    def procesar_llamada(mid):
+        with con() as c:
+            m = c.execute("SELECT * FROM mensajes WHERE id=?", (mid,)).fetchone()
+        if not m:
+            return
+        texto = m["texto"] or ""
+        mt = re.search(r"Tel[eé]fono de origen[^:]*:\s*([+\d][\d\s]{7,})", texto)
+        tel = (mt.group(1).strip() if mt else "")
+        resumen = re.sub(r"\s+", " ", (re.search(r"Resumen:\s*(.+?)(?:Tel[eé]fono de origen|$)", texto, re.S) or [None, texto])[1]).strip()
+        clientes = cliente_por_telefono(tel) if tel else []
+        extra = {}
+        if not clientes:   # el número no está en Odoo: que Claude saque el nombre / empresa / teléfono que dicte
+            try:
+                res = claude("Lees resúmenes de llamadas a una papelería. Responde SOLO un JSON.",
+                             [{"role": "user", "content": f"{resumen[:3000]}\n\n---\nDevuelve {{\"nombre\": \"persona que llama si lo dice\", \"empresa\": \"empresa si la dice\", "
+                                                          "\"telefono\": \"teléfono que pide que le llamen, en cifras (convierte los números dictados en palabras), o vacío\", "
+                                                          "\"motivo\": \"qué quiere en una frase\", \"spam\": true si es una grabación publicitaria o automática}"}], max_tokens=300)
+                extra = json_de("".join(b.get("text", "") for b in res.get("content", []) if b.get("type") == "text"))
+            except Exception:
+                extra = {}
+            for q in (extra.get("empresa"), extra.get("nombre")):
+                clientes = clientes or cliente_por_nombre(q)
+            if not clientes and extra.get("telefono"):
+                clientes = cliente_por_telefono(extra["telefono"])
+        quien = clientes[0]["nombre"] if clientes else (extra.get("empresa") or extra.get("nombre") or "número desconocido")
+        tel_txt = re.sub(r"\s+", "", tel)
+        r = f"📞 Llamada de {quien}" + (f" ({tel_txt})" if tel_txt else "") + (f": {extra['motivo']}" if extra.get("motivo") else f": {resumen[:220]}")
+        if not clientes:
+            r += " · No es un cliente de Odoo" + (f"; pide que le llamen al {extra['telefono']}" if extra.get("telefono") else "")
+        datos = {"llamada": {"telefono": tel_txt, "clientes": clientes, "nombre": extra.get("nombre") or "", "empresa": extra.get("empresa") or "",
+                             "telefono_dictado": extra.get("telefono") or "", "resumen": resumen}}
+        with lock, con() as c:
+            c.execute("UPDATE mensajes SET clase='llamada', urgencia=?, resumen=?, que_hacer=?, datos=?, partner_id=?, estado=? WHERE id=?",
+                      ("baja" if extra.get("spam") else "media", r[:400], ("Devolver la llamada" if not extra.get("spam") else "Parece una grabación publicitaria")[:400],
+                       json.dumps(datos, ensure_ascii=False), clientes[0]["id"] if clientes else None, "hecho" if extra.get("spam") else "nuevo", mid))
+
     # ---------- preparar pedido ----------
     def buscar_cliente(email, cids):
         ps = odoo.search_read("res.partner", [("email", "=ilike", email)], ["display_name", "commercial_partner_id", "email"], company_ids=cids, limit=5)
@@ -499,6 +586,11 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard):
 
         def run():
             clientes = buscar_cliente(m["de"], cids)
+            try:   # llamada: el cliente que se encontró por el teléfono va primero
+                ll = (json.loads(m["datos"] or "{}") or {}).get("llamada") or {}
+                clientes = [x for x in ll.get("clientes") or []] + [x for x in clientes if x["id"] not in {y["id"] for y in ll.get("clientes") or []}]
+            except Exception:
+                pass
             pid = int(b.get("partner_id") or 0) or (clientes[0]["id"] if clientes else 0)
             if not pid:
                 return {"clientes": [], "lineas": [], "aviso": "No encuentro el cliente por su email: búscalo y elígelo."}

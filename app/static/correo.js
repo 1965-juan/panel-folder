@@ -2,7 +2,7 @@
 let MA_E = 'pendientes', MA_L = [], MA_SEL = null, MA_T = null, MA_MK = new Set(), MA_F = '';
 const MA_CLASE = { pedido: ['🛒 Pedido', 'b-ok'], presupuesto: ['📝 Presupuesto', 'b-warn'], factura_proveedor: ['🧾 Factura proveedor', ''], albaran_proveedor: ['📦 Albarán proveedor', ''],
   consulta: ['❓ Consulta', ''], reclamacion: ['⚠️ Reclamación', 'b-bad'], publicidad: ['Publicidad', ''], otro: ['Otro', ''],
-  subsanacion: ['🚩 Subsanación factura Gimeno', 'b-bad'], vencimiento_proveedor: ['📅 Recibo / vencimiento proveedor', ''] };
+  subsanacion: ['🚩 Subsanación factura Gimeno', 'b-bad'], vencimiento_proveedor: ['📅 Recibo / vencimiento proveedor', ''], llamada: ['📞 Llamada', 'b-warn'] };
 const MA_URG = { alta: ['Muy urgente', 'b-bad'], media: ['Normal', ''], baja: ['Sin prisa', ''] };
 document.querySelectorAll('.ma-tabs button').forEach(b => b.onclick = () => { MA_E = b.dataset.e; document.querySelectorAll('.ma-tabs button').forEach(x => x.classList.toggle('on', x === b)); maOpen(); });
 $('#ma-q').oninput = () => maLista();
@@ -53,10 +53,17 @@ async function maVer(id) {
   c.innerHTML = `<div class="ma-h"><h3>${escH(m.asunto || '(sin asunto)')}</h3><div class="muted">De <b>${escH(m.nombre)}</b> &lt;${escH(m.de)}&gt; · ${escH(m.fecha || '')} ${m.cuenta ? '· a ' + escH(m.cuenta) : ''}</div></div>
     <div class="ma-r"><span class="bdg ${cc}">${ct}</span> ${m.urgencia ? `<span class="bdg ${(MA_URG[m.urgencia] || [])[1] || ''}">${(MA_URG[m.urgencia] || [m.urgencia])[0]}</span>` : ''}
       ${m.resumen ? `<p><b>Qué pasa:</b> ${escH(m.resumen)}</p>` : ''}${m.que_hacer ? `<p><b>Qué hacer:</b> ${escH(m.que_hacer)}</p>` : ''}
-      <div class="fa-bar">${['pedido', 'presupuesto', 'consulta', 'reclamacion', 'otro'].includes(m.clase) && !m.pedido ? `<button class="ac-go" id="ma-prep">🛒 Preparar pedido</button>` : ''}
+      ${m.datos && m.datos.llamada ? (L => `<div style="border:1px solid #e4e1da;border-left:5px solid #e37400;border-radius:8px;padding:10px 12px;margin:8px 0;background:#fffaf3">
+        <div style="font-size:16px">📞 ${L.clientes.length ? `<b>${escH(L.clientes[0].nombre)}</b> <small class="muted">(encontrado por ${escH(L.clientes[0].por)}${L.clientes[0].contacto !== L.clientes[0].nombre ? ' · ' + escH(L.clientes[0].contacto) : ''})</small>
+            · <a target="_blank" rel="noopener" href="${ODOO}/odoo/res.partner/${L.clientes[0].id}">ver ficha en Odoo</a>`
+          : `<b>${escH(L.empresa || L.nombre || 'Número desconocido')}</b> <small class="muted">· no está en Odoo</small>`}</div>
+        <div style="margin-top:4px">Llama desde: <b>${L.telefono ? `<a href="tel:${escH(L.telefono)}">${escH(L.telefono)}</a>` : '—'}</b>${L.telefono_dictado ? ` · Pide que le llamen al <b><a href="tel:${escH(L.telefono_dictado)}">${escH(L.telefono_dictado)}</a></b>` : ''}</div>
+        ${L.clientes.length > 1 ? `<small class="muted">También podría ser: ${L.clientes.slice(1).map(c => escH(c.nombre)).join(' · ')}</small>` : ''}</div>`)(m.datos.llamada) : ''}
+      <div class="fa-bar">${['pedido', 'presupuesto', 'consulta', 'reclamacion', 'otro', 'llamada'].includes(m.clase) && !m.pedido ? `<button class="ac-go" id="ma-prep">🛒 Preparar pedido</button>` : ''}
         ${m.clase === 'presupuesto' ? `<a class="btn" href="/presupuestos" target="_blank">📝 Abrir Presupuestador</a>` : ''}
         ${m.pedido ? `<span class="bdg b-ok">Pedido ${escH(m.pedido)} creado</span>` : ''}
         ${m.clase === 'subsanacion' ? (n => n ? `<a class="ac-go" href="#cruce?n=${encodeURIComponent(n[1].toUpperCase())}">🚩 Ir a subsanar ${escH(n[1].toUpperCase())}</a>` : '')((m.asunto || '').match(/\[Subsanaci[oó]n\s+([A-Z0-9]+\/\d{4}\/\d+)\]/i)) : ''}
+        ${m.clase === 'publicidad' && /secretaria\s*ia/i.test(m.nombre || '') ? `<button class="btn" id="ma-venc" title="Busca de qué cliente es la llamada">📞 Buscar cliente de la llamada</button>` : ''}
         ${['factura_proveedor', 'vencimiento_proveedor', 'otro', 'consulta'].includes(m.clase) ? `<button class="btn" id="ma-venc" title="Lee de nuevo el correo, lo apunta en Vencimientos y comprueba que las facturas estén en Odoo">📅 Apuntar en Vencimientos</button>` : ''}
         ${m.estado === 'hecho' || m.estado === 'descartado' ? `<button class="lnk" data-st="nuevo">volver a "por hacer"</button>` : `<button class="btn" data-st="hecho">✓ Hecho</button><button class="lnk del" data-st="descartado">descartar</button>`}</div>
       ${m.adjuntos.length ? `<div class="ma-adj">${m.adjuntos.map(a => `<a target="_blank" rel="noopener" href="/api/correo/${m.id}/adjunto/${a.i}">📎 ${escH(a.nombre)}</a>${a.doc ? ' <span class="bdg b-ok">en Compras</span>' : ''}`).join(' ')}</div>` : ''}</div>
@@ -153,7 +160,7 @@ function maChips() {
   let b = $('#ma-chips');
   if (!b) { $('#ma-q').insertAdjacentHTML('afterend', '<div id="ma-chips" class="ma-chips"></div>'); b = $('#ma-chips'); }
   const cuenta = k => MA_L.filter(m => k === 'recordar' ? m.estado === 'recordar' : m.clase === k).length;
-  const ks = ['subsanacion', 'pedido', 'presupuesto', 'factura_proveedor', 'vencimiento_proveedor', 'albaran_proveedor', 'consulta', 'reclamacion', 'otro', 'publicidad'].filter(k => cuenta(k));
+  const ks = ['subsanacion', 'llamada', 'pedido', 'presupuesto', 'factura_proveedor', 'vencimiento_proveedor', 'albaran_proveedor', 'consulta', 'reclamacion', 'otro', 'publicidad'].filter(k => cuenta(k));
   if (MA_L.some(m => m.estado === 'recordar')) ks.unshift('recordar');
   b.innerHTML = `<button class="${!MA_F ? 'on' : ''}" data-f="">Todos ${MA_L.length}</button>` + ks.map(k => `<button class="${MA_F === k ? 'on' : ''}" data-f="${k}">${k === 'recordar' ? '⏰ Recordar' : (MA_CLASE[k] || [k])[0]} ${cuenta(k)}</button>`).join('');
   b.querySelectorAll('button').forEach(x => x.onclick = () => { MA_F = x.dataset.f; maLista(); });
