@@ -132,9 +132,9 @@ def setup(app, *, data_dir: Path, odoo, current_user, es_admin, demo):
             c.execute("INSERT OR IGNORE INTO contactos (wa_id) VALUES (?)", (wa_id,))
             c.execute("INSERT INTO mensajes (wa_msg_id, wa_id, dir, autor, texto, ts, estado, campana) VALUES (?,?,?,?,?,?,?,?)",
                       (wa_msg_id, wa_id, dir_, autor, texto, ts, estado, campana))
-            c.execute("UPDATE contactos SET ultimo=? WHERE wa_id=?", (ts, wa_id))
+            c.execute("UPDATE contactos SET ultimo=MAX(ultimo, ?) WHERE wa_id=?", (ts, wa_id))
             if dir_ == "in":
-                c.execute("UPDATE contactos SET ultimo_entrante=?, no_leidos=no_leidos+1 WHERE wa_id=?", (ts, wa_id))
+                c.execute("UPDATE contactos SET ultimo_entrante=MAX(ultimo_entrante, ?), no_leidos=no_leidos+? WHERE wa_id=?", (ts, 0 if time.time() - ts > 15 * 60 else 1, wa_id))
 
     def enviar_texto(wa_id, texto, autor):
         mid = None
@@ -262,7 +262,7 @@ def setup(app, *, data_dir: Path, odoo, current_user, es_admin, demo):
             with lock, con() as c:
                 c.execute("UPDATE contactos SET necesita_persona=1, resumen=? WHERE wa_id=?", ("El bot no ha podido contestar" + (" (la clave de Claude no es válida)" if "401" in str(e) else "") + ": contesta tú.", wa_id))
 
-    def entrante(wa_id, nombre, texto, wa_msg_id, ts):
+    def entrante(wa_id, nombre, texto, wa_msg_id, ts, historial=False):
         with con() as c:
             if wa_msg_id and c.execute("SELECT 1 FROM mensajes WHERE wa_msg_id=?", (wa_msg_id,)).fetchone():
                 return  # repetido
@@ -270,6 +270,9 @@ def setup(app, *, data_dir: Path, odoo, current_user, es_admin, demo):
         with lock, con() as c:
             if nombre:
                 c.execute("UPDATE contactos SET nombre=? WHERE wa_id=?", (nombre, wa_id))
+        # historial importado o mensaje viejo (más de 15 min): se guarda, pero nadie contesta solo
+        if historial or time.time() - ts > 15 * 60:
+            return
         if BAJA_RE.match(texto or ""):
             with lock, con() as c:
                 c.execute("UPDATE contactos SET optin=0 WHERE wa_id=?", (wa_id,))
@@ -286,13 +289,30 @@ def setup(app, *, data_dir: Path, odoo, current_user, es_admin, demo):
         for entry in payload.get("entry", []):
             for ch in entry.get("changes", []):
                 v = ch.get("value", {})
+                hist = ch.get("field") == "history"
                 nombres = {c.get("wa_id"): (c.get("profile") or {}).get("name") for c in v.get("contacts", [])}
+                # historial de chats del móvil (coexistencia): solo se guarda, sin bot
+                for h in v.get("history", []) or []:
+                    for th in h.get("threads", []) or []:
+                        for m in th.get("messages", []) or []:
+                            t = m.get("type")
+                            tx = (m.get("text") or {}).get("body") if t == "text" else (m.get(t) or {}).get("caption") or f"[{t}]"
+                            de = m.get("from") or th.get("id")
+                            ts = float(m.get("timestamp") or time.time())
+                            mio = (m.get("history_context") or {}).get("from_me") or (m.get("from") and m.get("from") != th.get("id"))
+                            if mio:
+                                with con() as c:
+                                    if c.execute("SELECT 1 FROM mensajes WHERE wa_msg_id=?", (m.get("id"),)).fetchone():
+                                        continue
+                                guardar(th.get("id"), "out", "móvil", tx, m.get("id"), "enviado", None, ts)
+                            else:
+                                entrante(de, None, tx, m.get("id"), ts, historial=True)
                 for m in v.get("messages", []):
                     t = m.get("type")
                     texto = (m.get("text") or {}).get("body") if t == "text" else \
                         (m.get("button") or {}).get("text") or ((m.get("interactive") or {}).get("button_reply") or {}).get("title") or \
                         (m.get(t) or {}).get("caption") or f"[{t}]"
-                    entrante(m["from"], nombres.get(m["from"]), texto, m.get("id"), float(m.get("timestamp") or time.time()))
+                    entrante(m["from"], nombres.get(m["from"]), texto, m.get("id"), float(m.get("timestamp") or time.time()), historial=hist)
                 # coexistencia: lo que se escribe desde el móvil del almacén
                 for m in v.get("message_echoes", []):
                     wa_id = m.get("to")
