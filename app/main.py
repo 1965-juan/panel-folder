@@ -2560,6 +2560,10 @@ from . import dashboard as _dash  # noqa: E402
 
 _dash.setup(app, odoo=odoo, current_user=current_user, guard=guard, es_admin=es_admin, ventas_datos=ventas_datos)
 
+# Contador del consumo de Claude por apartado (para saber qué gasta los créditos)
+from . import uso_ia as _uso  # noqa: E402
+_uso.setup(app, current_user=current_user, es_admin=es_admin)
+
 # Forma de pago de los clientes: aviso en presupuestos/pedidos, completar la ficha y pedir los datos (con la orden SEPA)
 from . import pago_clientes as _pago  # noqa: E402
 _pago.setup(app, odoo=odoo, current_user=current_user, guard=guard, scope=scope, nombre_usuario=nombre_usuario,

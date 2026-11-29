@@ -82,6 +82,12 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard, es_admin):
         return c
 
     con().close()
+    # intentos de clasificación de cada correo: si Claude falla o se lo salta 2 veces, no se vuelve a mandar (gastaba créditos cada 15 min)
+    try:
+        with con() as _c:
+            _c.execute("ALTER TABLE hist ADD COLUMN intentos INTEGER DEFAULT 0")
+    except Exception:
+        pass
 
     def ajuste(k, v=None):
         with lock, con() as c:
@@ -254,6 +260,7 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard, es_admin):
 
     def candidatos(c):
         mias = propias()
+        c.execute("UPDATE hist SET clase='otro', que='no se pudo clasificar' WHERE clase IS NULL AND COALESCE(intentos,0) >= 2")
         filas = c.execute("SELECT id, de, nombre, asunto, ts, texto, adjuntos FROM hist WHERE clase IS NULL AND enviado=0 AND lista=0 ORDER BY ts").fetchall()
         fuera, buenos = [], []
         for f in filas:
@@ -367,6 +374,7 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard, es_admin):
     def clasificar_todo():
         with lock, con() as c:
             lista = candidatos(c)
+            c.executemany("UPDATE hist SET intentos=COALESCE(intentos,0)+1 WHERE id=?", [(f["id"],) for f in lista])
         EST["por_clasificar"] = len(lista)
         EST["clasificados"] = 0
         fallos = 0
