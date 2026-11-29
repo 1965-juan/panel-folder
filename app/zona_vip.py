@@ -75,8 +75,11 @@ def setup(app, *, odoo, data_dir):
         if not u:
             raise HTTPException(401, "No encontramos ese usuario")
         coms, nombre_emp, com = empresas_de(u[0]["partner_id"][0])
+        tags = odoo.search_read("res.partner", [("id", "=", u[0]["partner_id"][0])], ["category_id"], T)[0].get("category_id") or []
+        nombres = {t["name"] for t in odoo.search_read("res.partner.category", [("id", "in", tags)], ["name"], T)} if tags else set()
+        facturas = "Zona VIP: solo pedidos" not in nombres
         request.session["vip"] = {"partner": u[0]["partner_id"][0], "com": com, "coms": coms, "nombre": u[0]["name"],
-                                  "empresa": nombre_emp, "login": login.lower(), "t": time.time()}
+                                  "empresa": nombre_emp, "login": login.lower(), "t": time.time(), "facturas": facturas}
         return {"ok": True, "nombre": u[0]["name"], "empresa": nombre_emp}
 
     def es_mio(s, partner_field_id):
@@ -226,7 +229,7 @@ def setup(app, *, odoo, data_dir):
     @app.get("/vip/api/yo")
     def vip_yo(request: Request):
         s = yo(request)
-        return {"nombre": s["nombre"], "empresa": s["empresa"]}
+        return {"nombre": s["nombre"], "empresa": s["empresa"], "facturas": s.get("facturas", True)}
 
     @app.get("/vip/api/documentos")
     def vip_documentos(request: Request):
@@ -239,11 +242,11 @@ def setup(app, *, odoo, data_dir):
         albs = odoo.search_read("stock.picking", dom + [("picking_type_code", "=", "outgoing"), ("state", "!=", "cancel"),
                                                         ("scheduled_date", ">=", desde)],
                                 ["name", "scheduled_date", "date_done", "state", "origin"], T, limit=150, order="scheduled_date desc")
-        facs = odoo.search_read("account.move", dom + [("move_type", "in", ["out_invoice", "out_refund"]), ("state", "=", "posted"),
+        facs = [] if not s.get("facturas", True) else odoo.search_read("account.move", dom + [("move_type", "in", ["out_invoice", "out_refund"]), ("state", "=", "posted"),
                                                        ("invoice_date", ">=", desde)],
                                 ["name", "invoice_date", "invoice_date_due", "amount_total", "amount_residual", "payment_state", "move_type"],
                                 T, limit=200, order="invoice_date desc")
-        return {"pedidos": [{"id": p["id"], "ref": p["name"], "fecha": (p["date_order"] or "")[:10],
+        return {"ve_facturas": s.get("facturas", True), "pedidos": [{"id": p["id"], "ref": p["name"], "fecha": (p["date_order"] or "")[:10],
                              "estado": "presupuesto" if p["state"] == "sent" else ("servido" if p.get("delivery_status") == "full" else "en curso"),
                              "su_ref": p.get("client_order_ref") or "", "total": p["amount_total"]} for p in peds],
                 "albaranes": [{"id": a["id"], "ref": a["name"], "fecha": (a.get("date_done") or a.get("scheduled_date") or "")[:10],
@@ -257,6 +260,8 @@ def setup(app, *, odoo, data_dir):
     def vip_pdf(tipo: str, rid: int, request: Request):
         s = yo(request)
         modelo = {"factura": "account.move", "pedido": "sale.order"}.get(tipo)
+        if tipo == "factura" and not s.get("facturas", True):
+            raise HTTPException(403, "Tu usuario no tiene acceso a las facturas")
         if not modelo:
             raise HTTPException(404)
         r = odoo.search_read(modelo, [("id", "=", rid)], ["partner_id", "name"], T)
@@ -436,8 +441,8 @@ function ver(v){document.querySelectorAll('#nav button').forEach(b=>b.classList.
 
 async function docs(){M.innerHTML='<div class="c">Cargando…</div>';try{DOCS=DOCS||await api('/vip/api/documentos')}catch(e){M.innerHTML=`<div class="c err">${esc(e.message)}</div>`;return}
  const d=DOCS,pend=d.facturas.filter(f=>!f.pagada).reduce((a,f)=>a+f.pendiente,0);
- M.innerHTML=`<div class="c"><h2>Facturas</h2><p class="mut">${pend>0?'Pendiente de pago: <b>'+eur(pend)+'</b>':'Todo al día ✔'}</p><div class="tw"><table><tr><th>Factura</th><th>Fecha</th><th>Vence</th><th class="n">Total</th><th>Estado</th><th></th></tr>
- ${d.facturas.map(f=>`<tr><td>${esc(f.ref)}</td><td>${fd(f.fecha)}</td><td>${fd(f.vence)}</td><td class="n">${eur(f.total)}</td><td>${f.pagada?'<span class="tag ok">Pagada</span>':'<span class="tag pe">Pendiente '+eur(f.pendiente)+'</span>'}</td><td><a href="/vip/api/pdf/factura/${f.id}" target="_blank">PDF</a></td></tr>`).join('')||'<tr><td colspan="6" class="mut">Sin facturas</td></tr>'}</table></div></div>
+ M.innerHTML=(d.ve_facturas===false?'<div class="c"><h2>Facturas</h2><p class="mut">Tu usuario es de <b>compras</b>: haces pedidos, pero las facturas las ve administración de tu empresa.</p></div>':`<div class="c"><h2>Facturas</h2><p class="mut">${pend>0?'Pendiente de pago: <b>'+eur(pend)+'</b>':'Todo al día ✔'}</p><div class="tw"><table><tr><th>Factura</th><th>Fecha</th><th>Vence</th><th class="n">Total</th><th>Estado</th><th></th></tr>
+ ${d.facturas.map(f=>`<tr><td>${esc(f.ref)}</td><td>${fd(f.fecha)}</td><td>${fd(f.vence)}</td><td class="n">${eur(f.total)}</td><td>${f.pagada?'<span class="tag ok">Pagada</span>':'<span class="tag pe">Pendiente '+eur(f.pendiente)+'</span>'}</td><td><a href="/vip/api/pdf/factura/${f.id}" target="_blank">PDF</a></td></tr>`).join('')||'<tr><td colspan="6" class="mut">Sin facturas</td></tr>'}</table></div></div>`)+`
  <div class="c"><h2>Pedidos</h2><div class="tw"><table><tr><th>Pedido</th><th>Fecha</th><th>Su referencia</th><th class="n">Total</th><th>Estado</th><th></th></tr>
  ${d.pedidos.map(p=>`<tr><td>${esc(p.ref)}</td><td>${fd(p.fecha)}</td><td>${esc(p.su_ref)}</td><td class="n">${eur(p.total)}</td><td><span class="tag ${p.estado==='servido'?'ok':p.estado==='presupuesto'?'cu':'pe'}">${p.estado}</span></td><td><a href="/vip/api/pdf/pedido/${p.id}" target="_blank">PDF</a></td></tr>`).join('')||'<tr><td colspan="6" class="mut">Sin pedidos</td></tr>'}</table></div></div>
  <div class="c"><h2>Albaranes</h2><div class="tw"><table><tr><th>Albarán</th><th>Fecha</th><th>Pedido</th><th>Estado</th></tr>

@@ -21,6 +21,7 @@ WEB_LOGIN = "https://www.foldercastellon.com/web/login"
 T = [1, 2, 3, 4, 5]
 RX_EMAIL = re.compile(r"[^@\s;,/]+@[^@\s;,/]+\.[A-Za-z]{2,}")
 LETRAS_DNI = "TRWAGMYFPDXBNJZSQVHLCKE"
+SOLO_PEDIDOS = "Zona VIP: solo pedidos"   # etiqueta del contacto: entra a pedir pero no ve facturas ni pendientes
 
 
 def cif_limpio(v):
@@ -73,6 +74,7 @@ def setup(app, *, data_dir, odoo, current_user, es_admin, grupo_portal, volcar_f
 
     def datos(b):
         d = {k: (b.get(k) or "").strip()[:120] for k in ("empresa", "cif", "persona", "email", "telefono")}
+        d["funcion"] = "compras" if b.get("funcion") == "compras" else "admin"
         d["cif"] = cif_limpio(d["cif"])
         d["email"] = d["email"].lower()
         if (b.get("web") or "").strip():          # campo trampa para robots
@@ -99,9 +101,13 @@ def setup(app, *, data_dir, odoo, current_user, es_admin, grupo_portal, volcar_f
         """La persona dentro de la empresa, como «otra dirección» (si cambia su dirección en la web no toca la fiscal)."""
         ya = odoo.search_read("res.partner", [("parent_id", "=", emp), ("email", "=ilike", d["email"])], ["id"], T, limit=1)
         if ya:
+            if d.get("funcion") == "compras":
+                odoo.call("res.partner", "write", T, ids=[ya[0]["id"]], vals={"category_id": [[4, etiqueta(SOLO_PEDIDOS)]]})
             return ya[0]["id"]
-        r = odoo.call("res.partner", "create", [1], vals_list=[{"parent_id": emp, "type": "other", "name": d["persona"],
-                                                                 "email": d["email"], "phone": d["telefono"] or False}])
+        v = {"parent_id": emp, "type": "other", "name": d["persona"], "email": d["email"], "phone": d["telefono"] or False}
+        if d.get("funcion") == "compras":
+            v["category_id"] = [[4, etiqueta(SOLO_PEDIDOS)]]
+        r = odoo.call("res.partner", "create", [1], vals_list=[v])
         return r[0] if isinstance(r, list) else r
 
     GENERICOS = {"gmail.com", "hotmail.com", "hotmail.es", "outlook.com", "outlook.es", "yahoo.com", "yahoo.es", "icloud.com",
@@ -270,6 +276,11 @@ small{color:#666}footer{text-align:center;font-size:13px;color:#777;margin:22px 
 <label>Tu nombre</label><input name="persona" required autocomplete="name">
 <label>Email</label><input name="email" type="email" required autocomplete="email">
 <label>Teléfono</label><input name="telefono" type="tel" autocomplete="tel">
+<label>¿Qué vas a hacer en la web?</label>
+<select name="funcion" style="width:100%;padding:11px 12px;border:1px solid #ccc;border-radius:9px;font-size:16px;background:#fff">
+<option value="admin">Pedidos y facturas (administración / gerencia)</option>
+<option value="compras">Solo hacer pedidos (compras)</option></select>
+<small>Cada persona de tu empresa puede tener su propio acceso con su email.</small>
 <input class="tr" name="web" tabindex="-1" autocomplete="off">
 <button>Continuar</button><div class="err" id="e"></div>
 </form></div>
