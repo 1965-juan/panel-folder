@@ -786,7 +786,7 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard):
                         "recibido": time.strftime("%d/%m %H:%M", time.localtime(m["recibido"])),
                         "pedido": s["name"], "pedido_id": s["id"], "tipo": "pedido" if s["state"] in ("sale", "done") else "presupuesto",
                         "cliente": s["partner_id"][1], "fecha": s["create_date"][:16], "base": s["amount_untaxed"],
-                        "quien": (s.get("create_uid") or [0, ""])[1], "seguro": fuerte or dt <= 3 * 86400, "otros": len(cand) - 1})
+                        "quien": (s.get("create_uid") or [0, ""])[1], "seguro": fuerte or (dt <= 3 * 86400 and m["clase"] in ("pedido", "presupuesto")), "otros": len(cand) - 1})
         return out
 
     @app.get("/api/correo_ya_en_odoo")
