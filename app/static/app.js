@@ -569,6 +569,7 @@ $('#company').onchange = e => { company = e.target.value; try { localStorage.set
     return;
   }
   route(); if (MODS.includes('web')) loadWeb(true); if (MODS.includes('whatsapp')) waBadge(); if (MODS.includes('compras')) coBadge(); if (ADMIN && typeof sgBadge === 'function') { sgBadge(); setInterval(sgBadge, 5 * 60 * 1000); }
+  if ((ADMIN || MODS.includes('facturacion')) && typeof crAvisos === 'function') { crAvisos(); setInterval(crAvisos, 2 * 60 * 1000); window.addEventListener('focus', crAvisos); }
 })();
 
 /* ---------- WhatsApp ---------- */

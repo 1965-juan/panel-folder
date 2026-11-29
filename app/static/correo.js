@@ -56,6 +56,7 @@ async function maVer(id) {
       <div class="fa-bar">${['pedido', 'presupuesto', 'consulta', 'reclamacion', 'otro'].includes(m.clase) && !m.pedido ? `<button class="ac-go" id="ma-prep">🛒 Preparar pedido</button>` : ''}
         ${m.clase === 'presupuesto' ? `<a class="btn" href="/presupuestos" target="_blank">📝 Abrir Presupuestador</a>` : ''}
         ${m.pedido ? `<span class="bdg b-ok">Pedido ${escH(m.pedido)} creado</span>` : ''}
+        ${m.clase === 'subsanacion' ? (n => n ? `<a class="ac-go" href="#cruce?n=${encodeURIComponent(n[1].toUpperCase())}">🚩 Ir a subsanar ${escH(n[1].toUpperCase())}</a>` : '')((m.asunto || '').match(/\[Subsanaci[oó]n\s+([A-Z0-9]+\/\d{4}\/\d+)\]/i)) : ''}
         ${['factura_proveedor', 'vencimiento_proveedor', 'otro', 'consulta'].includes(m.clase) ? `<button class="btn" id="ma-venc" title="Lee de nuevo el correo, lo apunta en Vencimientos y comprueba que las facturas estén en Odoo">📅 Apuntar en Vencimientos</button>` : ''}
         ${m.estado === 'hecho' || m.estado === 'descartado' ? `<button class="lnk" data-st="nuevo">volver a "por hacer"</button>` : `<button class="btn" data-st="hecho">✓ Hecho</button><button class="lnk del" data-st="descartado">descartar</button>`}</div>
       ${m.adjuntos.length ? `<div class="ma-adj">${m.adjuntos.map(a => `<a target="_blank" rel="noopener" href="/api/correo/${m.id}/adjunto/${a.i}">📎 ${escH(a.nombre)}</a>${a.doc ? ' <span class="bdg b-ok">en Compras</span>' : ''}`).join(' ')}</div>` : ''}</div>

@@ -5,6 +5,21 @@ const CR_GEST = { pendiente: ['Por subsanar', '#b00020'], escrito: ['Escrito al 
   corregida: ['Corregida', '#e37400'], reenviada: ['Reenviada', '#1a73e8'], resuelta: ['Resuelta', '#188038'] };
 let CR = null, CR_T = null, CR_SEL = 'rechazada';
 
+// Aviso en todo el panel cuando un cliente contesta a una subsanación (y el número del menú)
+async function crAvisos() {
+  let a; try { a = await api('/api/cruce/avisos'); } catch (e) { return; }
+  const nb = $('#nb-cr'); if (nb) { nb.textContent = a.abiertas; nb.hidden = !a.abiertas; }
+  let t = $('#cr-toast');
+  if (!a.respuestas.length) { if (t) t.remove(); return; }
+  if (!t) { t = document.createElement('div'); t.id = 'cr-toast'; document.body.appendChild(t); }
+  t.style.cssText = 'position:fixed;right:18px;bottom:18px;z-index:9999;max-width:420px;background:#fff;border:2px solid #1a73e8;border-radius:12px;box-shadow:0 10px 30px rgba(0,0,0,.25);padding:12px 14px';
+  t.innerHTML = `<div style="display:flex;justify-content:space-between;gap:8px"><b style="color:#1a73e8">💬 Respuestas a subsanaciones</b><a href="#" id="cr-tx" title="Ocultar hasta la próxima" style="text-decoration:none">✕</a></div>
+    ${a.respuestas.slice(0, 4).map(r => `<div style="margin-top:6px"><b>${escH(r.quien)}</b> ha contestado a la <b>${escH(r.numero)}</b><br><small class="muted">${escH(r.cliente)} · ${escH(fdate(r.fecha))} ${escH(r.fecha.slice(11, 16))}</small>
+      <div><a class="btn" style="margin-top:4px" href="#cruce?n=${encodeURIComponent(r.numero)}">🚩 Ir a subsanar</a></div></div>`).join('')}`;
+  t.querySelector('#cr-tx').onclick = e => { e.preventDefault(); t.remove(); };
+  t.querySelectorAll('a.btn').forEach(b => b.onclick = () => t.remove());
+}
+
 async function crOpen() {
   const el = $('#cr');
   if (!CR) el.innerHTML = '<p class="muted">Cargando…</p>';
@@ -37,13 +52,17 @@ function crPinta() {
   h += abiertas.map(x => `<div class="cr-r" data-n="${escH(x.numero)}" style="border:1px solid #e4e1da;border-left:5px solid ${CR_GEST[x.gestion][1]};border-radius:8px;padding:10px 12px;margin:6px 0;background:#fff">
       <div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap"><b>${escH(x.numero)} · ${escH(x.cliente)}</b><b>${eur(x.importe)}</b></div>
       <div style="color:#b00020;margin:4px 0">❌ ${escH(x.motivo || 'Rechazada (sin motivo en el portal)')}</div>
+      ${x.lineas ? `<div style="margin:6px 0;padding:8px 10px;background:#faf9fc;border-radius:8px">
+        <div style="display:flex;gap:16px;flex-wrap:wrap;font-size:13px;margin-bottom:4px"><span>ORD: <b style="font-size:15px">${escH(x.ord || '— sin ORD —')}</b></span>
+          <span>Fecha factura: <b>${fdate(x.fecha_fac)}</b></span>${x.pedido ? `<span>Pedido: <b>${escH(x.pedido)}</b></span>` : ''}<span>Base: <b>${eur(x.base)}</b> · Total: <b>${eur(x.total_fac)}</b></span></div>
+        <table style="width:100%;font-size:13px;border-collapse:collapse">${x.lineas.map(l => `<tr style="border-top:1px solid #ece9f2"><td style="padding:3px 4px">${escH(l.nombre)}</td>
+          <td style="text-align:right;white-space:nowrap;padding:3px 4px">${+l.cant} × ${eur(l.precio)}${l.dto ? ` −${+l.dto}%` : ''}</td><td style="text-align:right;white-space:nowrap;padding:3px 4px"><b>${eur(l.subtotal)}</b></td></tr>`).join('')}</table></div>` : ''}
       <div style="font-weight:600;color:${CR_GEST[x.gestion][1]}">${escH(CR_GEST[x.gestion][0])}</div>
       <small class="muted">Rechazada desde ${escH(fdate(x.primera))}</small>
       ${(x.log || []).map(l => `<div style="margin-top:6px;padding:8px 10px;border-radius:8px;background:${l.tipo === 'respuesta' ? '#e8f0fe' : '#f6f4f9'}">
         <small><b>${l.tipo === 'respuesta' ? '💬 Respuesta de ' + escH(l.quien) : '📨 Enviado por ' + escH(l.quien) + ' a ' + escH(l.para)}</b> · ${escH(fdate(l.fecha))} ${escH(l.fecha.slice(11, 16))}</small>
         <details ${l.tipo === 'respuesta' ? 'open' : ''}><summary class="muted" style="font-size:12px">${escH(l.asunto || '')}</summary><div style="white-space:pre-wrap;font-size:13px;margin-top:4px">${escH((l.texto || '').slice(0, 3000))}</div></details></div>`).join('')}
       <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px">
-        ${x.move_id ? `<button class="btn" data-a="ver">📄 Ver factura</button>` : ''}
         <button class="btn" data-a="escribir">✉️ ${x.log && x.log.length ? 'Volver a escribir al cliente' : 'Escribir al cliente'}</button>
         ${x.move_id ? `<a class="btn ghost" target="_blank" rel="noopener" href="${ODOO}/odoo/account.move/${x.move_id}">Abrir en Odoo</a>` : ''}</div>
       <div class="cr-box"></div></div>`).join('');
@@ -73,6 +92,10 @@ function crPinta() {
   h += `<h2 style="margin:18px 0 6px">📈 Cruces anteriores</h2><table class="tbl"><thead><tr><th>Fecha</th><th style="text-align:right">Deuda</th><th style="text-align:right">Facturas</th><th style="text-align:right">Parado por gestión</th></tr></thead><tbody>
     ${CR.historial.map(c => `<tr><td>${escH(c.fecha.slice(0, 10).split('-').reverse().join('/'))}</td><td style="text-align:right">${eur(c.total)}</td><td style="text-align:right">${c.n}</td><td style="text-align:right">${eur(c.parado)}</td></tr>`).join('')}</tbody></table>`;
   el.innerHTML = h;
+  // las respuestas que se ven aquí quedan como vistas (deja de salir el aviso) y, si se viene de un aviso, se va directo a esa factura
+  abiertas.filter(x => x.gestion === 'contestada').forEach(x => jpost(`/api/cruce/visto/${encodeURIComponent(x.numero)}`, {}).then(() => typeof crAvisos === 'function' && crAvisos()).catch(() => {}));
+  const ir = new URLSearchParams(location.hash.split('?')[1] || '').get('n');
+  if (ir) { const t = [...el.querySelectorAll('.cr-r')].find(c => c.dataset.n === ir); if (t) { t.scrollIntoView({ behavior: 'smooth', block: 'center' }); t.style.boxShadow = '0 0 0 4px #F27C24'; setTimeout(() => t.style.boxShadow = '', 4000); } }
   const act = $('#cr-act'); if (act) act.onclick = async () => { act.disabled = true; try { await jpost('/api/cruce/actualizar', {}); crOpen(); } catch (e) { alertBox(e.message); act.disabled = false; } };
   el.querySelectorAll('.cr-b').forEach(b => b.onclick = () => { CR_SEL = b.dataset.b; crPinta(); });
   el.querySelectorAll('.cr-re').forEach(b => b.onclick = async () => {

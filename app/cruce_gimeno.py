@@ -209,6 +209,10 @@ def setup(app, data_dir, odoo, current_user, guard, es_admin, gimeno_ids, modulo
             primera TEXT, ultima TEXT, gestion TEXT, nota TEXT, usuario TEXT, cuando TEXT, resuelta TEXT);
         CREATE TABLE IF NOT EXISTS rech_log (numero TEXT, fecha TEXT, tipo TEXT, quien TEXT, para TEXT, asunto TEXT, texto TEXT, correo_id TEXT);
         """)
+        try:
+            c.execute("ALTER TABLE rech ADD COLUMN visto TEXT")   # cuándo se miró la última respuesta del cliente
+        except sqlite3.OperationalError:
+            pass
         if not c.execute("SELECT 1 FROM cruces").fetchone():   # el último cruce que se hizo a mano
             c.execute("INSERT INTO cruces VALUES ('2026-10-16 00:00', 20231.76, 40, 8436.68, '{}')")
         return c
@@ -349,6 +353,23 @@ def setup(app, data_dir, odoo, current_user, guard, es_admin, gimeno_ids, modulo
                 for x in rech:
                     x["log"] = [dict(r) for r in db.execute("SELECT fecha, tipo, quien, para, asunto, texto, correo_id FROM rech_log WHERE numero=? AND tipo != 'reenvio' ORDER BY fecha",
                                                              (x["numero"],))]
+            # líneas de la factura y ORD, para no tener que abrirla
+            abiertas = [x for x in rech if x["gestion"] != "resuelta" and x.get("move_id")]
+            if abiertas:
+                try:
+                    mids = [x["move_id"] for x in abiertas]
+                    cab = {m["id"]: m for m in odoo.search_read("account.move", [("id", "in", mids)], ["ref", "invoice_date", "amount_untaxed", "amount_total", "invoice_origin"], [INGRAF])}
+                    lin = {}
+                    for l in odoo.search_read("account.move.line", [("move_id", "in", mids), ("display_type", "=", "product")],
+                                              ["move_id", "name", "quantity", "price_unit", "discount", "price_subtotal"], [INGRAF], limit=1000, order="sequence, id"):
+                        lin.setdefault(l["move_id"][0], []).append({"nombre": l["name"], "cant": l["quantity"], "precio": l["price_unit"], "dto": l["discount"], "subtotal": l["price_subtotal"]})
+                    for x in abiertas:
+                        c = cab.get(x["move_id"], {})
+                        x.update({"ord": c.get("ref") or "", "fecha_fac": c.get("invoice_date") or "", "base": c.get("amount_untaxed"), "total_fac": c.get("amount_total"),
+                                  "pedido": c.get("invoice_origin") or "", "lineas": lin.get(x["move_id"], [])})
+                except Exception:
+                    pass
+            with _lock, con() as db:
                 reenvios = {}
                 for r in db.execute("SELECT numero, fecha, quien, para FROM rech_log WHERE tipo='reenvio' ORDER BY fecha"):
                     reenvios[r["numero"]] = {"fecha": r["fecha"], "quien": r["quien"], "para": r["para"], "desde": "panel"}
@@ -561,6 +582,32 @@ def setup(app, data_dir, odoo, current_user, guard, es_admin, gimeno_ids, modulo
                 db.execute("INSERT INTO rech_log VALUES (?,?,?,?,?,?,?,?)", (mv["name"], ahora, "reenvio", quien, para, ev["subject"], "", ""))
             return {"ok": True, "para": para, "fecha": ahora}
         return guard(run)
+
+    @app.get("/api/cruce/avisos")
+    def api_avisos(request: Request):
+        """Respuestas de clientes a subsanaciones que aún no se han mirado (para el aviso del panel). Ligero: no toca Odoo ni el portal."""
+        u = current_user(request)
+        if not puede(u):
+            return {"respuestas": [], "abiertas": 0}
+        with _lock, con() as db:
+            rs = [dict(r) for r in db.execute("""SELECT r.numero, r.cliente, l.quien, l.fecha FROM rech r JOIN rech_log l ON l.numero=r.numero AND l.tipo='respuesta'
+                                                 WHERE r.gestion='contestada' AND COALESCE(r.visto, '') < l.fecha ORDER BY l.fecha DESC""")]
+            n = db.execute("SELECT COUNT(*) FROM rech WHERE gestion != 'resuelta'").fetchone()[0]
+        vistos, out = set(), []
+        for r in rs:
+            if r["numero"] not in vistos:
+                vistos.add(r["numero"])
+                out.append(r)
+        return {"respuestas": out, "abiertas": n}
+
+    @app.post("/api/cruce/visto/{numero:path}")
+    def api_visto(request: Request, numero: str):
+        u = current_user(request)
+        if not puede(u):
+            raise HTTPException(403, "No tienes permiso para esto")
+        with _lock, con() as db:
+            db.execute("UPDATE rech SET visto=? WHERE numero=?", (time.strftime("%Y-%m-%d %H:%M"), numero))
+        return {"ok": True}
 
     def respuesta(numero, de, nombre, asunto, texto, correo_id):
         """La llama Correo cuando entra un email con la etiqueta [Subsanación …]: lo apunta en la rechazada."""
