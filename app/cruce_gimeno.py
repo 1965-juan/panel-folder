@@ -23,6 +23,7 @@ from fastapi import HTTPException, Request
 from fastapi.responses import HTMLResponse
 
 URL = "https://miacceso.e-factura.net"
+ACCESO = "/jsp/GGIMENO/acceso.jsp?psiLang=1&ServerPropertiesFile=gimeno.properties"   # entrada propia del Grupo Gimeno (no la genérica de SERES)
 INGRAF = 5
 BLOQUES = [("no_subida", "No subidas al portal"), ("rechazada", "Rechazadas"), ("pendiente", "Pendientes de conformidad"),
            ("tramite", "En trámite"), ("conforme", "Conformes para pagar")]
@@ -114,8 +115,10 @@ class Portal:
         return r.text, p
 
     def entrar(self):
-        r = self.c.get("/")
+        r = self.c.get(ACCESO)
         f = _pagina(r.text).forms.get("login", {"campos": {}})["campos"]
+        if f.get("PUNTO_ACCESO") != "GGIMENO_EF":
+            raise RuntimeError("La página de entrada del portal de Gimeno ha cambiado: avisa para revisarlo")
         f.update({"usuario": self.u, "clave": self.k})
         f.pop("rememberMe", None)
         f.pop("cifAlta", None)

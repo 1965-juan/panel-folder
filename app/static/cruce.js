@@ -18,7 +18,7 @@ function crPinta() {
   const abiertas = CR.rechazadas.filter(x => x.gestion !== 'resuelta');
   const nb = $('#nb-cr'); if (nb) { nb.textContent = abiertas.length + CR.sin_ord.length; nb.hidden = !(abiertas.length + CR.sin_ord.length); }
   let h = `<div class="cr-top" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:12px">
-    <a class="btn" href="https://miacceso.e-factura.net/" target="_blank" rel="noopener">🔗 Conectar con Grupo Gimeno</a>
+    <a class="btn" href="https://miacceso.e-factura.net/jsp/GGIMENO/acceso.jsp?psiLang=1&ServerPropertiesFile=gimeno.properties" target="_blank" rel="noopener">🔗 Conectar con Grupo Gimeno</a>
     <button class="btn" id="cr-act" ${E.corriendo || !CR.configurado ? 'disabled' : ''}>🔄 Actualizar desde el portal</button>
     ${r ? `<a class="btn ghost" href="/cruce/informe?tipo=resumen" target="_blank">🖨 Resumen de deuda (PDF)</a>
       <a class="btn ghost" href="/cruce/informe?tipo=no_subidas" target="_blank">🖨 No subidas</a>
