@@ -19,6 +19,7 @@ import time
 from html import escape
 from html.parser import HTMLParser
 from urllib.parse import urlencode
+from zoneinfo import ZoneInfo
 
 import httpx
 from fastapi import HTTPException, Request
@@ -341,8 +342,27 @@ def setup(app, data_dir, odoo, current_user, guard, es_admin, gimeno_ids, modulo
                 rech = [dict(r) for r in db.execute("SELECT * FROM rech WHERE gestion != 'resuelta' OR resuelta >= ? ORDER BY primera",
                                                      ((dt.date.today() - dt.timedelta(days=30)).isoformat(),))]
                 for x in rech:
-                    x["log"] = [dict(r) for r in db.execute("SELECT fecha, tipo, quien, para, asunto, texto, correo_id FROM rech_log WHERE numero=? ORDER BY fecha",
+                    x["log"] = [dict(r) for r in db.execute("SELECT fecha, tipo, quien, para, asunto, texto, correo_id FROM rech_log WHERE numero=? AND tipo != 'reenvio' ORDER BY fecha",
                                                              (x["numero"],))]
+                reenvios = {}
+                for r in db.execute("SELECT numero, fecha, quien, para FROM rech_log WHERE tipo='reenvio' ORDER BY fecha"):
+                    reenvios[r["numero"]] = {"fecha": r["fecha"], "quien": r["quien"], "para": r["para"], "desde": "panel"}
+            if res:   # último envío de cada factura parada: lo enviado desde Odoo (mensajes al cliente) o reenviado desde el panel
+                parados = [x for k in ("no_subida", "rechazada") for x in res["bloques"][k]]
+                ids = [x["move_id"] for x in parados]
+                ult = {}
+                try:
+                    for m in odoo.search_read("mail.message", [("model", "=", "account.move"), ("res_id", "in", ids), ("message_type", "in", ["email", "comment", "email_outgoing"]),
+                                                              ("subtype_id.internal", "=", False)], ["res_id", "date"], [INGRAF], limit=2000):
+                        loc = dt.datetime.fromisoformat(m["date"]).replace(tzinfo=dt.timezone.utc).astimezone(ZoneInfo("Europe/Madrid")).strftime("%Y-%m-%d %H:%M")   # Odoo guarda en UTC
+                        if loc > ult.get(m["res_id"], ""):
+                            ult[m["res_id"]] = loc
+                except Exception:
+                    pass
+                for x in parados:
+                    p = reenvios.get(x["numero"])
+                    o = ult.get(x["move_id"], "")
+                    x["ultimo_envio"] = p if p and p["fecha"] >= o else ({"fecha": o, "desde": "odoo"} if o else None)
             c = cfg()
             return {"resultado": res, "historial": hist, "rechazadas": rech, "sin_ord": sin_ord(), "estado": EST,
                     "configurado": bool(c.get("usuario") and c.get("clave")), "usuario_portal": c.get("usuario", ""), "admin": es_admin(u)}
@@ -492,6 +512,49 @@ def setup(app, data_dir, odoo, current_user, guard, es_admin, gimeno_ids, modulo
                 db.execute("INSERT INTO rech_log VALUES (?,?,?,?,?,?,?,?)", (numero, ahora, "enviado", quien, para, asunto, texto, ""))
                 db.execute("UPDATE rech SET gestion='escrito', usuario=?, cuando=? WHERE numero=? AND gestion != 'resuelta'", (quien, ahora, numero))
             return {"ok": True, "para": para}
+        return guard(run)
+
+    @app.post("/api/cruce/reenviar/{move_id}")
+    def api_reenviar(request: Request, move_id: int):
+        """Vuelve a enviar la factura (con su PDF) al correo de facturas del cliente y apunta la fecha del reenvío."""
+        u = current_user(request)
+        if not puede(u):
+            raise HTTPException(403, "No tienes permiso para esto")
+
+        def run():
+            mv = odoo.search_read("account.move", [("id", "=", move_id), ("company_id", "=", INGRAF), ("state", "=", "posted")],
+                                  ["name", "partner_id", "ref", "amount_total"], [INGRAF])
+            if not mv:
+                raise HTTPException(404, "Factura no encontrada")
+            mv = mv[0]
+            if mv["partner_id"][0] not in gimeno_ids([INGRAF]) and \
+                    odoo.search_read("res.partner", [("id", "=", mv["partner_id"][0])], ["commercial_partner_id"], [INGRAF])[0]["commercial_partner_id"][0] not in gimeno_ids([INGRAF]):
+                raise HTTPException(400, "Esta factura no es de un cliente del Grupo Gimeno")
+            ref = (mv.get("ref") or "").strip()
+            if not ref or re.fullmatch(r"S\d{4,}", ref, re.I):
+                raise HTTPException(400, "La factura no lleva la ORD del cliente: el grupo la rechazaría. Ponla en Odoo (Referencia del cliente) antes de reenviarla.")
+            cp = odoo.search_read("res.partner", [("id", "=", mv["partner_id"][0])], ["commercial_partner_id", "email"], [INGRAF])[0]
+            para = cp.get("email") or ""
+            if not para:
+                c2 = odoo.search_read("res.partner", [("id", "=", cp["commercial_partner_id"][0])], ["email"], [INGRAF])
+                para = (c2[0].get("email") or "") if c2 else ""
+            if not para:
+                raise HTTPException(400, "El cliente no tiene email de facturas en su ficha de Odoo")
+            html = (f"<p>Adjuntamos la factura <b>{escape(mv['name'])}</b> correspondiente al pedido <b>{escape(ref)}</b>.</p>"
+                    "<p>Un saludo,<br><b>INGRAF Castellón</b></p>")
+            ev = {"email_to": para, "subject": f"INGRAF CASTELLON - Factura {mv['name']} - Pedido {ref}", "body_html": html,
+                  "email_from": "Folder Castellón <info@foldercastellon.es>", "reply_to": "info@foldercastellon.es", "recipient_ids": [(6, 0, [])]}
+            odoo.call("mail.template", "send_mail", [INGRAF], ids=[plantilla_msg("factura", INGRAF)], res_id=move_id, force_send=True, email_values=ev)
+            quien = nombre_usuario(u)
+            try:
+                odoo.call("account.move", "message_post", [INGRAF], ids=[move_id], message_type="comment", subtype_xmlid="mail.mt_note",
+                          body=f"Factura reenviada a la plataforma del Grupo Gimeno ({escape(para)}) desde el panel por {escape(quien)}.")
+            except Exception:
+                pass
+            ahora = time.strftime("%Y-%m-%d %H:%M")
+            with _lock, con() as db:
+                db.execute("INSERT INTO rech_log VALUES (?,?,?,?,?,?,?,?)", (mv["name"], ahora, "reenvio", quien, para, ev["subject"], "", ""))
+            return {"ok": True, "para": para, "fecha": ahora}
         return guard(run)
 
     def respuesta(numero, de, nombre, asunto, texto, correo_id):

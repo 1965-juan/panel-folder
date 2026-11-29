@@ -58,10 +58,14 @@ function crPinta() {
       <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:8px">${CR_BLOQUES.map(([k, n, c]) => `
         <button class="cr-b" data-b="${k}" style="text-align:left;border:2px solid ${CR_SEL === k ? c : '#e4e1da'};border-radius:10px;padding:10px;background:#fff;cursor:pointer">
           <div style="color:${c};font-weight:700">${n}</div><div style="font-size:20px;font-weight:700">${eur(r.totales[k])}</div><small class="muted">${r.bloques[k].length} facturas</small></button>`).join('')}</div>`;
-    const xs = r.bloques[CR_SEL] || [];
-    h += `<table class="tbl" style="width:100%;margin-top:10px"><thead><tr><th>Factura</th><th>Cliente</th><th>Fecha</th><th>Vence</th><th>ORD</th><th>Estado en el portal</th><th style="text-align:right">Pendiente</th></tr></thead><tbody>
+    const xs = r.bloques[CR_SEL] || [], env = ['no_subida', 'rechazada'].includes(CR_SEL);
+    const ue = x => x.ultimo_envio ? `${fdate(x.ultimo_envio.fecha)} ${x.ultimo_envio.fecha.slice(11, 16)}<br><small class="muted">${x.ultimo_envio.desde === 'panel' ? 'panel · ' + escH(x.ultimo_envio.quien || '') : 'desde Odoo'}</small>` : '<small class="muted">no consta</small>';
+    h += `<table class="tbl" style="width:100%;margin-top:10px"><thead><tr><th>Factura</th><th>Cliente</th><th>Fecha</th><th>Vence</th><th>ORD</th><th>Estado en el portal</th>${env ? '<th>Último envío</th><th></th>' : ''}<th style="text-align:right">Pendiente</th></tr></thead><tbody>
       ${xs.map(x => `<tr><td><a target="_blank" rel="noopener" href="${ODOO}/odoo/account.move/${x.move_id}">${escH(x.numero)}</a>${x.abono ? ' <small>(abono)</small>' : ''}</td><td>${escH(x.cliente)}</td>
-        <td>${fdate(x.fecha)}</td><td>${fdate(x.vence)}</td><td>${escH(x.ord || '—')}</td><td>${escH(x.motivo || x.estado_portal || 'No está en el portal')}</td><td style="text-align:right">${eur(x.pendiente)}</td></tr>`).join('') || '<tr><td colspan="7" class="muted">Ninguna</td></tr>'}</tbody></table>`;
+        <td>${fdate(x.fecha)}</td><td>${fdate(x.vence)}</td><td>${escH(x.ord || '—')}</td><td>${escH(x.motivo || x.estado_portal || 'No está en el portal')}</td>
+        ${env ? `<td>${ue(x)}</td><td><button class="btn ghost cr-re" data-id="${x.move_id}" data-n="${escH(x.numero)}">📤 Reenviar</button></td>` : ''}
+        <td style="text-align:right">${eur(x.pendiente)}</td></tr>`).join('') || `<tr><td colspan="${env ? 9 : 7}" class="muted">Ninguna</td></tr>`}</tbody></table>
+      ${env ? '<small class="muted">Al reenviar, cuando un cruce la encuentre subida en el portal desaparecerá de aquí.</small>' : ''}`;
     if (r.solo_portal.length) h += `<details style="margin-top:8px"><summary class="muted">En el portal pero no las encuentro en Odoo (${r.solo_portal.length})</summary>
       ${r.solo_portal.map(p => `<div>${escH(p.numero)} · ${escH(p.receptor)} · ${escH(p.estado)} · ${eur(p.importe)}</div>`).join('')}</details>`;
   }
@@ -71,6 +75,12 @@ function crPinta() {
   el.innerHTML = h;
   const act = $('#cr-act'); if (act) act.onclick = async () => { act.disabled = true; try { await jpost('/api/cruce/actualizar', {}); crOpen(); } catch (e) { alertBox(e.message); act.disabled = false; } };
   el.querySelectorAll('.cr-b').forEach(b => b.onclick = () => { CR_SEL = b.dataset.b; crPinta(); });
+  el.querySelectorAll('.cr-re').forEach(b => b.onclick = async () => {
+    if (!confirm(`¿Volver a enviar la factura ${b.dataset.n} al correo de facturas del cliente?`)) return;
+    b.disabled = true; b.textContent = 'Enviando…';
+    try { const r = await jpost(`/api/cruce/reenviar/${b.dataset.id}`, {}); alertBox(`${b.dataset.n} reenviada a ${r.para}`); crOpen(); }
+    catch (e) { alertBox(e.message); b.disabled = false; b.textContent = '📤 Reenviar'; }
+  });
   el.querySelectorAll('.cr-r [data-a]').forEach(b => b.onclick = async () => {
     const card = b.closest('.cr-r'), n = card.dataset.n, box = card.querySelector('.cr-box'), x = CR.rechazadas.find(r => r.numero === n);
     if (b.dataset.a === 'ver') {
