@@ -463,7 +463,37 @@ async function loadWeb(badgeOnly) {
     if (ADMIN && !(window.YO && YO.viendo_como)) webClientes();
   } catch (e) { showErr(e.message); }
 }
+/* altas pedidas desde alta.foldercastellon.com */
+async function webAltas() {
+  let box = $('#wa-altas');
+  if (!box) { box = document.createElement('section'); box.id = 'wa-altas'; box.className = 'card'; box.style.margin = '12px 0'; $('#wc-sec').before(box); }
+  let L; try { L = await api('/api/web/altas'); } catch (e) { box.innerHTML = ''; return; }
+  const pend = L.filter(a => a.estado === 'pendiente');
+  const nb = { creada: '✅ cuenta creada', aprobada: '✅ acceso dado', rechazada: '✖️ rechazada', pendiente: '⏳ pendiente' };
+  box.innerHTML = `<h3 style="margin:0 0 6px">🙋 Altas en la web ${pend.length ? `<span class="tag-new">${pend.length} POR APROBAR</span>` : ''}</h3>
+    <p class="muted" style="margin:0 0 8px">Formulario público: alta.foldercastellon.com · últimos 7 días y pendientes</p>
+    ${L.length ? L.map(a => `<div style="border-top:1px solid #0001;padding:8px 0">
+      <b>${escH(a.empresa || a.cliente || '')}</b> · CIF ${escH(a.cif)} · ${escH(a.persona)} · ${escH(a.email)}${a.telefono ? ' · ' + escH(a.telefono) : ''}
+      <br><small>${new Date(a.cuando * 1000).toLocaleString('es-ES')} · ${a.tipo === 'existente' ? 'Ya es cliente: <b>' + escH(a.cliente || '') + '</b>' : 'Cliente nuevo'} · ${nb[a.estado] || a.estado}${a.nota ? ' · ' + escH(a.nota) : ''}</small>
+      ${a.estado === 'pendiente' ? `<div style="margin-top:6px">${a.partner_id ? '' : `<input class="al-q" data-id="${a.id}" placeholder="¿De qué cliente es? Busca…" style="width:220px"> <span class="al-r" data-id="${a.id}"></span>`}
+        <button class="ac-go al-ok" data-id="${a.id}" data-p="${a.partner_id || ''}">✔ Dar acceso</button> <button class="al-no" data-id="${a.id}">Rechazar</button></div>` : ''}</div>`).join('')
+      : '<p class="muted">Ninguna todavía</p>'}`;
+  box.querySelectorAll('.al-q').forEach(inp => { let t; inp.oninput = () => { clearTimeout(t); t = setTimeout(async () => {
+    const r = await api('/api/web/clientes?q=' + encodeURIComponent(inp.value.trim())); const sp = box.querySelector(`.al-r[data-id="${inp.dataset.id}"]`);
+    sp.innerHTML = r.slice(0, 6).map(x => `<button class="al-pick" data-p="${x.id}">${escH(x.nombre)}</button>`).join(' ');
+    sp.querySelectorAll('.al-pick').forEach(b => b.onclick = () => { box.querySelector(`.al-ok[data-id="${inp.dataset.id}"]`).dataset.p = b.dataset.p; sp.innerHTML = '→ ' + escH(b.textContent); });
+  }, 300); }; });
+  box.querySelectorAll('.al-ok').forEach(b => b.onclick = async () => {
+    if (!b.dataset.p) return alertBox('Elige primero de qué cliente es');
+    b.disabled = true; b.textContent = '⏳';
+    try { const r = await jpost('/api/web/altas/' + b.dataset.id, { accion: 'aprobar', partner_id: +b.dataset.p }); alertBox('Acceso dado. Le llega el email para poner su contraseña. ' + (r.nota || '')); webAltas(); }
+    catch (e) { alertBox(e.message); b.disabled = false; b.textContent = '✔ Dar acceso'; } });
+  box.querySelectorAll('.al-no').forEach(b => b.onclick = async () => {
+    if (!confirm('¿Rechazar esta solicitud de acceso?')) return;
+    await jpost('/api/web/altas/' + b.dataset.id, { accion: 'rechazar' }); webAltas(); });
+}
 async function webClientes() {
+  webAltas();
   $('#wc-sec').hidden = false; $('#wc-t').innerHTML = '<p class="muted">Cargando…</p>';
   let L; try { L = await api('/api/web/clientes_activos'); } catch (e) { $('#wc-t').innerHTML = `<p class="err">${escH(e.message)}</p>`; return; }
   const activos = L.filter(x => x.ultimo).length;

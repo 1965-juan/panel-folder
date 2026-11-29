@@ -2534,6 +2534,12 @@ _cruce.setup(app, data_dir=DATA, odoo=odoo, current_user=current_user, guard=gua
              gimeno_ids=_gimeno_ids, modulos_de=modulos_de, plantilla_msg=lambda t, c: _plantilla_msg(t, c),
              nombre_usuario=nombre_usuario)
 
+# ---------- alta pública de clientes en la web (alta.foldercastellon.com) ----------
+from . import alta_web as _alta  # noqa: E402
+
+_alta.setup(app, data_dir=DATA, odoo=odoo, current_user=current_user, es_admin=es_admin,
+            grupo_portal=lambda: _grupo_portal(), volcar_favoritos=lambda pid: _volcar_favoritos(pid), etiqueta=lambda n: _etiqueta(n))
+
 # ---------- etiquetas de tienda ----------
 from . import etiquetas as _etq  # noqa: E402
 
