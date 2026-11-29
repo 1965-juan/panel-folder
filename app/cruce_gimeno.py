@@ -18,6 +18,7 @@ import threading
 import time
 from html import escape
 from html.parser import HTMLParser
+from urllib.parse import urlencode
 
 import httpx
 from fastapi import HTTPException, Request
@@ -107,7 +108,10 @@ class Portal:
         self.ult_url = ""
 
     def _post(self, url, datos):
-        r = self.c.post(url, data=datos)
+        # como el navegador: formulario en windows-1252 (la codificación del portal) y con la página de origen
+        cuerpo = urlencode(datos, encoding="cp1252", errors="xmlcharrefreplace")
+        r = self.c.post(url, content=cuerpo, headers={"Content-Type": "application/x-www-form-urlencoded", "Origin": URL,
+                                                      "Referer": self.ult_url or URL + ACCESO})
         r.raise_for_status()
         self.ult_url = str(r.url)
         p = _pagina(r.text)
@@ -120,6 +124,7 @@ class Portal:
 
     def entrar(self):
         r = self.c.get(ACCESO)
+        self.ult_url = str(r.url)
         f = _pagina(r.text).forms.get("login", {"campos": {}})["campos"]
         if f.get("PUNTO_ACCESO") != "GGIMENO_EF":
             raise RuntimeError("La página de entrada del portal de Gimeno ha cambiado: avisa para revisarlo")
