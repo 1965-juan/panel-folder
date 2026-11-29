@@ -53,7 +53,7 @@ function crPinta() {
       <div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap"><b>${escH(x.numero)} · ${escH(x.cliente)}</b><b>${eur(x.importe)}</b></div>
       <div style="color:#b00020;margin:4px 0">❌ ${escH(x.motivo || 'Rechazada (sin motivo en el portal)')}</div>
       ${x.lineas ? `<div style="margin:6px 0;padding:8px 10px;background:#faf9fc;border-radius:8px">
-        <div style="display:flex;gap:16px;flex-wrap:wrap;font-size:13px;margin-bottom:4px"><span>ORD: <b style="font-size:15px">${escH(x.ord || '— sin ORD —')}</b></span>
+        <div style="display:flex;gap:16px;flex-wrap:wrap;font-size:13px;margin-bottom:4px"><span>ORD: <b style="font-size:15px">${escH(x.ord || '— sin ORD —')}</b>${!x.ord || /^S\d{4,}$/i.test(x.ord.trim()) ? ' <b style="color:#b00020">⚠️ ' + (x.ord ? 'es nuestro nº de pedido, no la ORD del cliente' : 'falta la ORD') + '</b>' : ''}</span>
           <span>Fecha factura: <b>${fdate(x.fecha_fac)}</b></span>${x.pedido ? `<span>Pedido: <b>${escH(x.pedido)}</b></span>` : ''}<span>Base: <b>${eur(x.base)}</b> · Total: <b>${eur(x.total_fac)}</b></span></div>
         <table style="width:100%;font-size:13px;border-collapse:collapse">${x.lineas.map(l => `<tr style="border-top:1px solid #ece9f2"><td style="padding:3px 4px">${escH(l.nombre)}</td>
           <td style="text-align:right;white-space:nowrap;padding:3px 4px">${+l.cant} × ${eur(l.precio)}${l.dto ? ` −${+l.dto}%` : ''}</td><td style="text-align:right;white-space:nowrap;padding:3px 4px"><b>${eur(l.subtotal)}</b></td></tr>`).join('')}</table></div>` : ''}
