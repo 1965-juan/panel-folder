@@ -163,6 +163,28 @@ def setup(app, *, odoo, data_dir):
     def vip_pagina():
         return HTMLResponse(PAGINA)
 
+    # ---------------- vídeo de presentación (público, para el correo a clientes) ----------------
+    MEDIA = os.path.join(os.path.dirname(__file__), "media")
+
+    @app.get("/vip/video", response_class=HTMLResponse)
+    @app.get("/vip/video/", response_class=HTMLResponse)
+    def vip_video_pagina():
+        return HTMLResponse(PAGINA_VIDEO)
+
+    @app.get("/vip/video.mp4")
+    def vip_video_mp4():
+        from fastapi.responses import FileResponse
+        return FileResponse(os.path.join(MEDIA, "video_vip.mp4"), media_type="video/mp4",
+                            headers={"Cache-Control": "public, max-age=86400"})
+
+    @app.get("/vip/video.jpg")
+    @app.get("/vip/video_poster.jpg")
+    def vip_video_img(request: Request):
+        from fastapi.responses import FileResponse
+        f = "video_vip_poster.jpg" if "poster" in request.url.path else "video_vip.jpg"
+        return FileResponse(os.path.join(MEDIA, f), media_type="image/jpeg",
+                            headers={"Cache-Control": "public, max-age=86400"})
+
     @app.post("/vip/api/entrar")
     async def vip_entrar(request: Request):
         frenar(request, "entrar", 8)
@@ -497,3 +519,37 @@ function car(){const L=Object.values(CAR);
    $('#vd').onclick=()=>ver('docs')}catch(x){$('#e').textContent=x.message;ev.target.disabled=false;ev.target.textContent='Enviar pedido'}}}
 inicio().catch(()=>{});
 </script></body></html>"""
+
+
+PAGINA_VIDEO = r"""<!doctype html><html lang="es"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>Tu Zona VIP · Folder Castellón</title>
+<meta property="og:title" content="Tu nueva Zona VIP · Folder Castellón">
+<meta property="og:image" content="https://tailscale.tail1c9933.ts.net/vip/video.jpg">
+<style>
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:#f6f3fa;color:#2b2140}
+header{background:#4c1d70;color:#fff;padding:14px 18px;text-align:center;font-weight:700;font-size:20px}
+header b{color:#f39200}
+main{max-width:960px;margin:0 auto;padding:22px 16px 40px}
+h1{color:#4c1d70;font-size:26px;margin:6px 0 4px;text-align:center}
+p.s{text-align:center;margin:0 0 18px;color:#5b4f6e}
+video{width:100%;border-radius:12px;background:#000;box-shadow:0 6px 24px rgba(76,29,112,.25)}
+.bt{display:flex;flex-wrap:wrap;gap:12px;justify-content:center;margin:24px 0 10px}
+.bt a{display:inline-block;padding:13px 22px;border-radius:999px;text-decoration:none;font-weight:700;font-size:16px}
+.a1{background:#f39200;color:#fff}.a2{background:#4c1d70;color:#fff}.a3{background:#fff;color:#4c1d70;border:2px solid #4c1d70}
+.c{text-align:center;color:#5b4f6e;font-size:15px;margin-top:22px;line-height:1.7}
+.c a{color:#4c1d70;font-weight:700}.wa{color:#1f9d55!important}
+footer{height:6px;background:#f39200}
+</style></head><body>
+<header>Folder <b>Castellón</b> · Zona VIP</header>
+<main>
+<h1>Tu nueva Zona VIP</h1>
+<p class="s">Mira en 2 minutos cómo hacer tus pedidos de forma más fácil y rápida.</p>
+<video controls playsinline preload="metadata" poster="/vip/video_poster.jpg"><source src="/vip/video.mp4" type="video/mp4"></video>
+<div class="bt">
+<a class="a1" href="https://vip.foldercastellon.com">⭐ Entrar en mi Zona VIP</a>
+<a class="a2" href="https://alta.foldercastellon.com">🙋 Darme de alta</a>
+<a class="a3" href="https://www.foldercastellon.com">Ir a la web</a>
+</div>
+<div class="c">¿Alguna duda? Escríbenos por <a class="wa" href="https://wa.me/34673109693">WhatsApp 673 10 96 93</a><br>
+o a <a href="mailto:info@foldercastellon.es">info@foldercastellon.es</a></div>
+</main><footer></footer></body></html>"""
