@@ -477,6 +477,16 @@ def setup(app, *, data_dir: Path, odoo, current_user, es_admin, demo):
                 c.execute("UPDATE contactos SET necesita_persona=0 WHERE wa_id=?", (wa_id,))
         return {"ok": True}
 
+    @app.delete("/api/wa/conversaciones/{wa_id}")
+    def wa_borrar_conv(wa_id: str, request: Request):
+        """Quita del panel una conversación que no sirve (no toca el WhatsApp del móvil).
+        Si ese número vuelve a escribir, aparece de nuevo."""
+        current_user(request)
+        with lock, con() as c:
+            n = c.execute("DELETE FROM mensajes WHERE wa_id=?", (wa_id,)).rowcount
+            c.execute("UPDATE contactos SET ultimo=0, no_leidos=0, necesita_persona=0, resumen=NULL WHERE wa_id=?", (wa_id,))
+        return {"ok": True, "mensajes": n}
+
     @app.post("/api/wa/conversaciones/{wa_id}/cliente")
     async def wa_set_cliente(wa_id: str, request: Request):
         """{cliente_id, nombre, guardar}: asignar a mano el cliente; con guardar=true el móvil se apunta en Odoo

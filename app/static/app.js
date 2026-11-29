@@ -620,11 +620,15 @@ async function waChat(id, quiet) {
     <span class="sp"><label><input type="checkbox" id="wa-bot1" ${c.bot ? 'checked' : ''}> Bot</label>
     <label><input type="checkbox" id="wa-opt" ${c.optin ? 'checked' : ''}> Acepta ofertas</label>
     ${!WAST.conectado ? `<a class="wa-open" target="_blank" rel="noopener" href="https://wa.me/${c.wa_id}?text=${encodeURIComponent(WAST.aviso_texto || '')}">Abrir en WhatsApp</a>` : ''}
-    ${c.necesita_persona ? '<button id="wa-ok">Marcar atendido</button>' : ''}<button id="wa-ped" class="ac-go" title="Pasa lo que ha pedido a Correo › Preparar pedido">🛒 Preparar pedido</button></span>
+    ${c.necesita_persona ? '<button id="wa-ok">Marcar atendido</button>' : ''}<button id="wa-ped" class="ac-go" title="Pasa lo que ha pedido a Correo › Preparar pedido">🛒 Preparar pedido</button><button id="wa-del" title="Quitar esta conversación del panel (no se borra del móvil)">🗑️ Quitar</button></span>
     ${c.necesita_persona && c.resumen ? `<div class="res">⚠️ ${escH(c.resumen)}</div>` : ''}
     ${c.humano ? '<div class="muted" style="flex-basis:100%;font-size:12px">La lleva una persona: el bot no contesta durante 12 h (o vuelve a activarlo con la casilla).</div>' : ''}`;
   $('#wa-bot1').onchange = e => jpost(`/api/wa/conversaciones/${id}/ajustes`, { bot: e.target.checked }).then(() => waChat(id));
   $('#wa-opt').onchange = e => jpost(`/api/wa/conversaciones/${id}/ajustes`, { optin: e.target.checked });
+  $('#wa-del').onclick = async () => {
+    if (!confirm('¿Quitar del panel la conversación con +' + c.wa_id + '?\n\nNo se borra del móvil. Si vuelve a escribir, aparecerá otra vez.')) return;
+    try { const rr = await fetch('/api/wa/conversaciones/' + id, { method: 'DELETE' }); if (!rr.ok) throw new Error('No se pudo quitar'); WA = null; $('#wa-head').innerHTML = ''; $('#wa-msgs').innerHTML = ''; $('#wa-form').hidden = true; waList(); waBadge(); alertBox('Conversación quitada del panel'); }
+    catch (e) { alertBox(e.message); } };
   $('#wa-cli').onclick = ev => { ev.preventDefault(); waAsignar(id, c); };
   $('#wa-ped').onclick = async ev => { const bt = ev.target; bt.disabled = true; bt.textContent = '⏳ Pasando…';
     try { const r = await jpost(`/api/wa/conversaciones/${id}/a_pedido`, {});
