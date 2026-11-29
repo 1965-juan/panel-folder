@@ -123,6 +123,59 @@ def setup(app, odoo, current_user, guard, scope, nombre_usuario, plantilla_msg):
             return ficha(p, c)
         return guard(run)
 
+    @app.post("/api/clientes/{pid}/sepa_firmado")
+    async def api_sepa_firmado(request: Request, pid: int, company: str = "all", pedido: int = 0):
+        """Ya tenemos la orden SEPA firmada: deja el mandato activo en Odoo para la empresa del pedido.
+        {iban?, fecha?} · usa la cuenta que ya tenga el cliente o la que se escriba."""
+        u = current_user(request)
+        b = await request.json()
+
+        def run():
+            c, p = empresa_de(u, company, pedido, pid)
+            f = ficha(p, c)
+            cp = f["cliente_id"]
+            if f["mandato"] == "activo":
+                return ficha(p, c)
+            iban = (b.get("iban") or "").strip()
+            cuentas = odoo.search_read("res.partner.bank", [("partner_id", "=", cp)], ["acc_number"], T)
+            banco = cuentas[0]["id"] if cuentas else 0
+            if iban:
+                ok = _iban_ok(iban)
+                if not ok:
+                    raise HTTPException(400, "El IBAN no es correcto: revisa los números")
+                igual = [x for x in cuentas if re.sub(r"\s+", "", x["acc_number"]).upper() == ok]
+                if igual:
+                    banco = igual[0]["id"]
+                else:
+                    r = odoo.call("res.partner.bank", "create", [c], vals_list=[{"partner_id": cp, "acc_number": ok}])
+                    banco = r[0] if isinstance(r, list) else r
+            if not banco:
+                raise HTTPException(400, "Escribe el IBAN que viene en la orden firmada")
+            fecha = (b.get("fecha") or "").strip() or date.today().isoformat()
+            if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", fecha):
+                raise HTTPException(400, "Fecha de firma no válida")
+            m = odoo.search_read("sdd.mandate", [("partner_id", "=", cp), ("company_id", "=", c), ("state", "=", "draft")], ["id"], [c], limit=1)
+            vals = {"partner_bank_id": banco, "start_date": fecha}
+            if m:
+                mid = m[0]["id"]
+                odoo.call("sdd.mandate", "write", [c], ids=[mid], vals=vals)
+            else:
+                r = odoo.call("sdd.mandate", "create", [c], vals_list=[{"partner_id": cp, "company_id": c, **vals}])
+                mid = r[0] if isinstance(r, list) else r
+            try:
+                odoo.call("sdd.mandate", "action_validate_mandate", [c], ids=[mid])
+            except Exception:
+                odoo.call("sdd.mandate", "write", [c], ids=[mid], vals={"state": "active"})
+            e = lambda t: str(t).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+            nota = f"Orden SEPA firmada (fecha {e(fecha)}): mandato activado desde el panel por {e(nombre_usuario(u))}."
+            for model, rid in (("res.partner", cp), ("sdd.mandate", mid)):
+                try:
+                    odoo.call(model, "message_post", [c], ids=[rid], body=nota, message_type="comment", subtype_xmlid="mail.mt_note")
+                except Exception:
+                    pass
+            return ficha(p, c)
+        return guard(run)
+
     @app.post("/api/clientes/{pid}/pedir_datos")
     async def api_pedir_datos(request: Request, pid: int, company: str = "all", pedido: int = 0):
         """Email al cliente pidiendo los datos de pago. Si paga a fin de mes y no tiene mandato activo, adjunta la orden SEPA

@@ -108,13 +108,21 @@ async function pagoAviso(box, pid, q, cb) {
       <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px">
         <button class="btn" data-pa="completar">✏️ Completar ahora</button>
         <button class="btn" data-pa="pedir">📧 Pedir los datos al cliente</button>
+        ${f.fin_mes && f.mandato !== 'activo' ? '<button class="btn" data-pa="sepa" style="background:#1e8e3e;color:#fff">✅ El SEPA ya está firmado</button>' : ''}
         <button class="btn ghost" data-pa="luego">Dejar para buscar</button></div>
       <div class="pa-form" hidden><div style="margin-top:10px;display:grid;gap:8px;grid-template-columns:auto 1fr;align-items:center">
         <label>Forma de pago</label><select class="pa-forma"><option value="">—</option>${['Contado', 'Crédito'].map(x => `<option ${f.forma === x ? 'selected' : ''}>${x}</option>`).join('')}</select>
         <label>Plazo de pago</label><select class="pa-plazo"><option value="">—</option>${f.plazos.map(p => `<option value="${p[0]}" ${f.plazo && f.plazo[0] === p[0] ? 'selected' : ''}>${escH(p[1])}</option>`).join('')}</select>
         <label class="pa-ib-l">IBAN</label><input class="pa-iban" placeholder="ES00 0000 0000 0000 0000 0000" autocomplete="off">
         <span></span><div><button class="btn" data-pa="guardar">💾 Guardar en la ficha</button>
-          <small class="muted pa-sepa"> · Si paga por recibo, el mandato SEPA tiene que estar firmado: pídeselo con «Pedir los datos al cliente».</small></div></div></div>
+          <small class="muted pa-sepa"> · Si paga por recibo, el mandato SEPA tiene que estar firmado: pídeselo con «Pedir los datos al cliente» o, si ya lo tenéis, pulsa «El SEPA ya está firmado».</small></div></div></div>
+      <div class="pa-sepaok" hidden style="margin-top:10px;background:#e6f4ea;border-radius:8px;padding:8px 10px">
+        <b>Activar el mandato SEPA</b> <small class="muted">(lo dejamos como firmado en Odoo para pasarle los recibos)</small>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:6px">
+          ${f.cuentas.length ? `<span>Cuenta: <b>${escH(f.cuentas[0])}</b></span> <input class="pa-s-iban" placeholder="otro IBAN (solo si es distinto)" autocomplete="off" style="min-width:230px">`
+            : '<input class="pa-s-iban" placeholder="IBAN de la orden firmada" autocomplete="off" style="min-width:260px">'}
+          <label>Firmado el <input type="date" class="pa-s-fecha" value="${new Date().toISOString().slice(0, 10)}"></label>
+          <button class="btn" data-pa="sepa-ok">Confirmar</button></div></div>
       <div class="pa-mail" hidden style="margin-top:10px">
         <label>Enviar a <input class="pa-para" value="${escH(f.email)}" placeholder="email del cliente" style="min-width:260px"></label>
         <button class="btn" data-pa="enviar">Enviar</button>
@@ -125,8 +133,17 @@ async function pagoAviso(box, pid, q, cb) {
     box.onclick = async ev => {
       const b = ev.target.closest('[data-pa]'); if (!b) return;
       const a = b.dataset.pa;
-      if (a === 'completar') { box.querySelector('.pa-form').hidden = false; box.querySelector('.pa-mail').hidden = true; }
-      if (a === 'pedir') { box.querySelector('.pa-mail').hidden = false; box.querySelector('.pa-form').hidden = true; }
+      if (a === 'completar') { box.querySelector('.pa-form').hidden = false; box.querySelector('.pa-mail').hidden = true; box.querySelector('.pa-sepaok').hidden = true; }
+      if (a === 'pedir') { box.querySelector('.pa-mail').hidden = false; box.querySelector('.pa-form').hidden = true; box.querySelector('.pa-sepaok').hidden = true; }
+      if (a === 'sepa') { box.querySelector('.pa-sepaok').hidden = false; box.querySelector('.pa-form').hidden = true; box.querySelector('.pa-mail').hidden = true; }
+      if (a === 'sepa-ok') {
+        b.disabled = true; b.textContent = '⏳';
+        try {
+          f = await jpost(`/api/clientes/${pid}/sepa_firmado?${q}`, { iban: box.querySelector('.pa-s-iban').value, fecha: box.querySelector('.pa-s-fecha').value });
+          cb && cb(!f.ok);
+          if (f.ok) box.innerHTML = '<div style="background:#e6f4ea;border-radius:8px;padding:6px 10px;margin:8px 0">✅ Mandato SEPA activado. Datos de pago completos</div>'; else pinta();
+        } catch (e) { alertBox(e.message); b.disabled = false; b.textContent = 'Confirmar'; }
+      }
       if (a === 'luego') { box.innerHTML = `<div style="background:#fff4e5;border:1px solid #f0b429;border-radius:8px;padding:6px 10px;margin:8px 0;font-size:13px">⚠️ Datos de pago pendientes de buscar: ${escH(f.problemas.join(' · '))}</div>`; }
       if (a === 'guardar') {
         b.disabled = true;
