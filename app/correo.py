@@ -512,6 +512,28 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard):
 
     app.state.contacto_whatsapp = contacto_whatsapp
 
+    def desde_whatsapp(wa_id, nombre, texto, usuario):
+        """Una conversación de WhatsApp pasa a Correo como pedido, con el cliente sacado del teléfono,
+        para usar el mismo 'Preparar pedido' (cliente + histórico + líneas)."""
+        clientes = []
+        try:
+            clientes = cliente_por_telefono(wa_id)
+        except Exception:
+            pass
+        mid = secrets.token_hex(8)
+        tel = "+" + re.sub(r"\D", "", wa_id)
+        quien = clientes[0]["nombre"] if clientes else (nombre or tel)
+        datos = {"whatsapp": {"telefono": tel, "clientes": clientes, "nombre": nombre or ""}}
+        with lock, con() as c:
+            c.execute("INSERT INTO mensajes (id, msgid, cuenta, de, nombre, asunto, fecha, texto, adjuntos, clase, urgencia, resumen, que_hacer, estado, datos, partner_id, recibido, usuario) "
+                      "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                      (mid, "", "WhatsApp", tel, quien, f"Pedido por WhatsApp de {quien}", time.strftime("%d/%m/%Y %H:%M"), texto[:60000], "[]",
+                       "pedido", "media", f"Pedido por WhatsApp ({tel})", "Preparar el pedido", "nuevo", json.dumps(datos, ensure_ascii=False),
+                       clientes[0]["id"] if clientes else None, time.time(), usuario))
+        return {"id": mid, "cliente": quien, "encontrado": bool(clientes)}
+
+    app.state.correo_desde_whatsapp = desde_whatsapp
+
     @app.get("/api/llamadas/contacto")
     def api_contacto_llamada(request: Request, tel: str = ""):
         """Lo usa n8n (cabecera X-Panel-Token) o el panel: con quién hablamos y por dónde le contestamos."""
@@ -635,7 +657,8 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard):
         def run():
             clientes = buscar_cliente(m["de"], cids)
             try:   # llamada: el cliente que se encontró por el teléfono va primero
-                ll = (json.loads(m["datos"] or "{}") or {}).get("llamada") or {}
+                dd = json.loads(m["datos"] or "{}") or {}
+                ll = dd.get("llamada") or dd.get("whatsapp") or {}
                 clientes = [x for x in ll.get("clientes") or []] + [x for x in clientes if x["id"] not in {y["id"] for y in ll.get("clientes") or []}]
             except Exception:
                 pass

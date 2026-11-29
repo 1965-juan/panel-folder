@@ -394,6 +394,27 @@ def setup(app, *, data_dir: Path, odoo, current_user, es_admin, demo):
                 c.execute("UPDATE contactos SET necesita_persona=0 WHERE wa_id=?", (wa_id,))
         return {"ok": True}
 
+    @app.post("/api/wa/conversaciones/{wa_id}/a_pedido")
+    async def wa_a_pedido(wa_id: str, request: Request):
+        """Lo que ha escrito el cliente (últimos 3 días) pasa a Correo como pedido para 'Preparar pedido'."""
+        u = current_user(request)
+        fn = getattr(app.state, "correo_desde_whatsapp", None)
+        if not fn:
+            raise HTTPException(400, "El módulo de Correo no está disponible")
+        with con() as c:
+            ct = c.execute("SELECT nombre FROM contactos WHERE wa_id=?", (wa_id,)).fetchone()
+            ms = c.execute("SELECT dir, autor, texto, ts FROM mensajes WHERE wa_id=? AND ts>? ORDER BY ts", (wa_id, time.time() - 3 * 86400)).fetchall()
+        if not ms:
+            raise HTTPException(400, "No hay mensajes recientes en esta conversación")
+        lineas = []
+        for m in ms:
+            if m["dir"] == "sys":
+                continue
+            quien = "CLIENTE" if m["dir"] == "in" else ("Bot" if m["autor"] == "bot" else "Nosotros")
+            lineas.append(f"[{time.strftime('%d/%m %H:%M', time.localtime(m['ts']))}] {quien}: {m['texto'] or ''}")
+        r = fn(wa_id, ct["nombre"] if ct else "", "Conversación de WhatsApp (lo que pide el CLIENTE):\n\n" + "\n".join(lineas), u)
+        return r
+
     @app.post("/api/wa/simular")
     async def wa_simular(request: Request):
         """Solo en demo o sin conexión: mete un mensaje como si lo enviara un cliente, para probar el bot."""
