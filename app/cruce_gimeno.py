@@ -8,6 +8,7 @@ Bloques: no subida · rechazada · pendiente de conformidad · en trámite · co
 Las rechazadas (y los borradores sin ORD) quedan en una bandeja «por subsanar» hasta que el portal las da por buenas.
 Se actualiza cada mañana y con el botón «Actualizar desde el portal».
 """
+import base64
 import datetime as dt
 import json
 import os
@@ -119,12 +120,16 @@ class Portal:
         f = _pagina(r.text).forms.get("login", {"campos": {}})["campos"]
         if f.get("PUNTO_ACCESO") != "GGIMENO_EF":
             raise RuntimeError("La página de entrada del portal de Gimeno ha cambiado: avisa para revisarlo")
-        f.update({"usuario": self.u, "clave": self.k})
+        ua = self.c.headers["User-Agent"]
+        dispo = {"codeName": "Mozilla", "name": "Netscape", "version": ua.split("/", 1)[1], "cookiesEnabled": True, "language": "es-ES",
+                 "online": True, "platform": "MacIntel", "userAgent": ua}   # lo que rellena el navegador antes de entrar
+        f.update({"usuario": self.u, "clave": self.k, "my_lang": f.get("my_lang") or "1", "cifAlta": "", "accessTypeParam": "Estandar",
+                  "dispoConectado": base64.b64encode(json.dumps(dispo, separators=(",", ":")).encode()).decode()})
         f.pop("rememberMe", None)
-        f.pop("cifAlta", None)
         html, p = self._post("/servlet/SLoginNew", f)
         if "Usuario conectado" not in html:
-            raise RuntimeError("No he podido entrar al portal: revisa el usuario y la contraseña en Ajustes")
+            aviso = re.sub(r"\s+", " ", " ".join(re.findall(r"alert\(\s*['\"]([^'\"]{5,160})", html)))[:200]
+            raise RuntimeError("No he podido entrar al portal" + (f" (el portal dice: {aviso})" if aviso else "") + ": revisa el usuario y la contraseña en Ajustes")
         return p
 
     def listado(self, desde, hasta):
