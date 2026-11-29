@@ -130,23 +130,26 @@ def setup(app, *, odoo, data_dir):
     # ---------------- catálogo interactivo (el de la web) ----------------
     def catalogo():
         def load():
+            # la web monta el catálogo con JS a partir de estos datos (los mismos que usa el visor de la web)
             h = cli.get(WEB + "/catalogo").text
-            trozos = h.split('class="fc-page')[1:]
+            g = lambda k, d: (re.search(k + r'="([^"]+)"', h) or [None, d])[1]
+            cat_json = g("data-catalog-json", "/catalogo67/catalog.json")
+            base = g("data-pages-base", "/catalogo67/pages/")
+            refmap = g("data-refmap-url", "/catalogo/refmap.json")
+            c = cli.get(WEB + cat_json).json()
+            try:
+                rm = cli.get(WEB + refmap).json()
+            except Exception:
+                rm = {}
             pags = []
-            for tz in trozos:
-                m = re.search(r'<img[^>]+src="([^"]+)"', tz)
-                if not m:
-                    continue
+            for p in c.get("pages") or []:
                 hs = []
-                for a in re.findall(r'<a [^>]*class="fc-hotspot"[^>]*>', tz):
-                    href = re.search(r'href="/shop/[^"]*?-(\d+)"', a)
-                    ref = re.search(r'aria-label="Ver producto ([^"]+)"', a)
-                    st = re.search(r'left:\s*([\d.]+)%;\s*top:\s*([\d.]+)%;\s*width:\s*([\d.]+)%;\s*height:\s*([\d.]+)%', a)
-                    if href and st:
-                        hs.append({"tmpl": int(href.group(1)), "ref": _html.unescape(ref.group(1)) if ref else "",
-                                   "l": float(st.group(1)), "t": float(st.group(2)), "w": float(st.group(3)), "h": float(st.group(4))})
-                src = m.group(1)
-                pags.append({"img": src if src.startswith("http") else WEB + src, "hs": hs})
+                for x in p.get("hotspots") or []:
+                    ref = str(x.get("ref") or "")
+                    m = re.search(r"-(\d+)$", rm.get(ref, "") or "")
+                    hs.append({"tmpl": int(m.group(1)) if m else 0, "ref": ref,
+                               "l": round(x["x"] * 100, 3), "t": round(x["y"] * 100, 3), "w": round(x["w"] * 100, 3), "h": round(x["h"] * 100, 3)})
+                pags.append({"img": f"{WEB}{base}p{int(p['n']):02d}.webp", "hs": hs})
             m = re.search(r'href="(/catalogo\d+/[^"]+\.pdf)"', h)
             return {"paginas": pags, "pdf": WEB + m.group(1) if m else ""}
         return cacheado("catalogo", 6 * 3600, load)
