@@ -19,7 +19,12 @@ import time
 from html import escape
 from html.parser import HTMLParser
 from urllib.parse import urlencode
-from zoneinfo import ZoneInfo
+
+try:
+    from zoneinfo import ZoneInfo
+    _MAD = ZoneInfo("Europe/Madrid")
+except Exception:   # sin datos de zonas horarias en el servidor: hora de invierno
+    _MAD = dt.timezone(dt.timedelta(hours=1))
 
 import httpx
 from fastapi import HTTPException, Request
@@ -354,7 +359,7 @@ def setup(app, data_dir, odoo, current_user, guard, es_admin, gimeno_ids, modulo
                 try:
                     for m in odoo.search_read("mail.message", [("model", "=", "account.move"), ("res_id", "in", ids), ("message_type", "in", ["email", "comment", "email_outgoing"]),
                                                               ("subtype_id.internal", "=", False)], ["res_id", "date"], [INGRAF], limit=2000):
-                        loc = dt.datetime.fromisoformat(m["date"]).replace(tzinfo=dt.timezone.utc).astimezone(ZoneInfo("Europe/Madrid")).strftime("%Y-%m-%d %H:%M")   # Odoo guarda en UTC
+                        loc = dt.datetime.fromisoformat(m["date"]).replace(tzinfo=dt.timezone.utc).astimezone(_MAD).strftime("%Y-%m-%d %H:%M")   # Odoo guarda en UTC
                         if loc > ult.get(m["res_id"], ""):
                             ult[m["res_id"]] = loc
                 except Exception:
