@@ -104,6 +104,18 @@ def setup(app, *, data_dir, odoo, current_user, es_admin, grupo_portal, volcar_f
                                                                  "email": d["email"], "phone": d["telefono"] or False}])
         return r[0] if isinstance(r, list) else r
 
+    GENERICOS = {"gmail.com", "hotmail.com", "hotmail.es", "outlook.com", "outlook.es", "yahoo.com", "yahoo.es", "icloud.com",
+                 "live.com", "msn.com", "telefonica.net", "terra.es", "me.com", "protonmail.com", "gmx.com", "gmx.es"}
+
+    def email_de_la_casa(emp, email):
+        """El email ya está en la ficha (empresa o contactos), o es del mismo dominio propio (no gmail…) que algún email de la ficha."""
+        ems = {(p.get("email") or "").strip().lower() for p in odoo.search_read("res.partner", [("id", "child_of", emp)], ["email"], T, limit=500)}
+        ems.discard("")
+        if email in ems:
+            return True
+        dom = email.split("@")[-1]
+        return dom not in GENERICOS and any(e.split("@")[-1] == dom for e in ems)
+
     def guardar(d, tipo, estado, partner=None, nota=""):
         with lock, con() as c:
             cur = c.execute("INSERT INTO altas (cuando, tipo, estado, empresa, cif, persona, email, telefono, partner_id, cliente, nota) "
@@ -159,10 +171,30 @@ def setup(app, *, data_dir, odoo, current_user, es_admin, grupo_portal, volcar_f
         cli = buscar_cif(d["cif"])
         if not cli:
             raise HTTPException(400, "No encontramos ese CIF. Vuelve atrás y date de alta.")
+        # automático si el email es de la casa: ya está en su ficha o es del mismo dominio de empresa que sus contactos
+        if email_de_la_casa(cli[0], d["email"]):
+            try:
+                pid = persona_en(cli[0], d)
+                crear_acceso(pid, d["email"], d["persona"])
+                try:
+                    odoo.call("res.partner", "write", T, ids=[cli[0]], vals={"category_id": [[4, etiqueta("WEB")]]})
+                except Exception:
+                    pass
+                nota = ""
+                try:
+                    f = volcar_favoritos(pid)
+                    nota = f"{f['en_web']} artículos de su histórico cargados"
+                except Exception:
+                    pass
+                guardar(d, "existente", "aprobada", cli, "Acceso automático (email de su empresa). " + nota)
+                return {"estado": "creada"}
+            except Exception as e:
+                guardar(d, "existente", "pendiente", cli, "No se pudo dar solo: " + str(e)[:200])
+                return {"estado": "solicitada"}
         with con() as c:
             ya = c.execute("SELECT id FROM altas WHERE cif=? AND email=? AND estado='pendiente'", (d["cif"], d["email"])).fetchone()
         if not ya:
-            guardar(d, "existente", "pendiente", cli)
+            guardar(d, "existente", "pendiente", cli, "Email que no está en su ficha: revisar antes de dar acceso")
         return {"estado": "solicitada"}
 
     # ---------------- panel (administrador) ----------------
