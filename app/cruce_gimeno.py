@@ -1,0 +1,415 @@
+"""Cruce de facturas INGRAF ↔ e-Factura del Grupo Gimeno (portal miacceso.e-factura.net de SERES).
+
+El panel entra solo al portal con el usuario y la clave que el administrador guarda en Ajustes (se guardan en el NAS,
+nunca se devuelven al navegador), lee el «Listado de facturas enviadas» del último año y lo cruza con las facturas
+de INGRAF en Odoo a las empresas del grupo. Resultado: lo que nos debe el grupo y por qué está parado cada euro.
+
+Bloques: no subida · rechazada · pendiente de conformidad · en trámite · conforme para pagar.
+Las rechazadas (y los borradores sin ORD) quedan en una bandeja «por subsanar» hasta que el portal las da por buenas.
+Se actualiza cada mañana y con el botón «Actualizar desde el portal».
+"""
+import datetime as dt
+import json
+import os
+import re
+import sqlite3
+import threading
+import time
+from html import escape
+from html.parser import HTMLParser
+
+import httpx
+from fastapi import HTTPException, Request
+from fastapi.responses import HTMLResponse
+
+URL = "https://miacceso.e-factura.net"
+INGRAF = 5
+BLOQUES = [("no_subida", "No subidas al portal"), ("rechazada", "Rechazadas"), ("pendiente", "Pendientes de conformidad"),
+           ("tramite", "En trámite"), ("conforme", "Conformes para pagar")]
+ESTADO_BLOQUE = {"a pagar": "conforme", "contabilizada": "conforme", "pagada": "conforme", "en trámite": "tramite", "digitalizada": "tramite",
+                 "pendiente de conformidad": "pendiente", "rechazada": "rechazada"}
+ORDEN = {"conforme": 4, "tramite": 3, "pendiente": 2, "otro": 1, "rechazada": 0}
+_lock = threading.Lock()
+
+
+class _Html(HTMLParser):
+    """Saca de una página del portal: formularios (campos) y filas de tablas (texto de celdas + onclicks)."""
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.forms, self.cur, self.rows, self.row, self.cell, self.inputs = {}, None, [], None, None, {}
+
+    def handle_starttag(self, tag, a):
+        a = dict(a)
+        if tag == "form":
+            self.cur = a.get("name") or f"f{len(self.forms)}"
+            self.forms[self.cur] = {"action": a.get("action") or "", "campos": {}}
+        elif tag in ("input", "select", "textarea") and a.get("name"):
+            t = (a.get("type") or "").lower()
+            if t in ("checkbox", "radio") and "checked" not in a:
+                return
+            if t in ("submit", "button", "image", "reset"):
+                return
+            if self.cur:
+                self.forms[self.cur]["campos"].setdefault(a["name"], a.get("value") or "")
+            self.inputs.setdefault(a["name"], a.get("value") or "")
+        if tag == "tr":
+            self.row = {"celdas": [], "js": []}
+        elif tag in ("td", "th") and self.row is not None:
+            self.cell = []
+        if self.row is not None:
+            for k in ("onclick", "href"):
+                if a.get(k) and "(" in a[k]:
+                    self.row["js"].append(a[k])
+
+    def handle_endtag(self, tag):
+        if tag == "form":
+            self.cur = None
+        elif tag in ("td", "th") and self.row is not None and self.cell is not None:
+            self.row["celdas"].append(re.sub(r"\s+", " ", "".join(self.cell)).strip())
+            self.cell = None
+        elif tag == "tr" and self.row is not None:
+            self.rows.append(self.row)
+            self.row = None
+
+    def handle_data(self, d):
+        if self.cell is not None:
+            self.cell.append(d)
+
+
+def _pagina(html):
+    p = _Html()
+    p.feed(html)
+    return p
+
+
+def _num(s):
+    s = (s or "").replace(".", "").replace(",", ".").replace("€", "").strip()
+    try:
+        return float(s)
+    except ValueError:
+        return 0.0
+
+
+def _norm(n):
+    return re.sub(r"\s+", "", (n or "")).upper()
+
+
+class Portal:
+    def __init__(self, usuario, clave):
+        self.u, self.k = usuario, clave
+        self.c = httpx.Client(base_url=URL, follow_redirects=True, timeout=90,
+                              headers={"User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126 Safari/537.36"})
+        self.key = ""
+
+    def _post(self, url, datos):
+        r = self.c.post(url, data=datos)
+        r.raise_for_status()
+        p = _pagina(r.text)
+        k = p.inputs.get("RANDOM_KEY")
+        if k:
+            self.key = k
+        if "Acción no permitida" in r.text or "Accion no permitida" in r.text:
+            raise RuntimeError("El portal ha respondido «Acción no permitida»")
+        return r.text, p
+
+    def entrar(self):
+        r = self.c.get("/")
+        f = _pagina(r.text).forms.get("login", {"campos": {}})["campos"]
+        f.update({"usuario": self.u, "clave": self.k})
+        f.pop("rememberMe", None)
+        f.pop("cifAlta", None)
+        html, p = self._post("/servlet/SLoginNew", f)
+        if "Usuario conectado" not in html:
+            raise RuntimeError("No he podido entrar al portal: revisa el usuario y la contraseña en Ajustes")
+        return p
+
+    def listado(self, desde, hasta):
+        """Todas las facturas enviadas con fecha de emisión entre desde y hasta (dd-mm-aaaa)."""
+        self._post("/servlet/SUsrEnt", {"pSection": "2", "buscarPor": "S", "pPage": "5", "pMode": "0", "RANDOM_KEY": self.key})
+        html, p = self._post("/servlet/SMain", {"RS_FACT_IN_DATE_Begin": desde, "RS_FACT_IN_DATE_End": hasta,
+                                                "ParJSP.ViewListFacts$BuscarPor$EnviadasValor": "S", "pSection": "2", "pPage": "5", "pMode": "295",
+                                                "buscarPor": "S", "pCampo": "FACTDATE", "pOrden": "desc", "buscarIdFiltro": "0", "RANDOM_KEY": self.key})
+        filas, vistos, n = [], set(), 1
+        while True:
+            for r in p.rows:
+                c = r["celdas"]
+                if len(c) < 12 or not re.search(r"\d{2}-\d{2}-\d{4}", " ".join(c)):
+                    continue
+                pid = next((m.group(1) for j in r["js"] for m in [re.search(r"detailFactura\(\s*'(\d+)'", j)] if m), "")
+                clave = pid or "|".join(c[3:11])
+                if clave in vistos:
+                    continue
+                vistos.add(clave)
+                filas.append({"id": pid, "estado": c[3], "numero": c[4], "receptor": c[6], "nif": c[7], "tipo": c[8], "importe": _num(c[9]),
+                              "fecha": c[10], "vence": c[11] if len(c) > 11 else ""})
+            n += 1
+            if f"irPagina({n})" not in html or n > 120:
+                break
+            lf = dict(p.forms.get("lfact", {"campos": {}})["campos"])
+            lf.update({"pSection": "2", "pPage": "5", "pMode": "0", "paginadorPaginaActual": str(n), "RANDOM_KEY": self.key})
+            for k in ("reprocesar", "factnames", "estado"):
+                lf.pop(k, None)
+            html, p = self._post("/servlet/SUsrEnt", lf)
+        return filas
+
+    def motivo(self, pid):
+        try:
+            r = self.c.post(f"/servlet/SMain?pMode=402&pPage=5&pSection=2&idFact={pid}")
+            j = r.json()
+            return re.sub(r"^\d+=", "", j.get("resultInfo") or "").strip() if j.get("callResponseReceived") == "OK" else ""
+        except Exception:
+            return ""
+
+    def salir(self):
+        try:
+            self.c.post("/servlet/SMain", data={"pPage": "2", "pMode": "20", "pSection": "-1", "RANDOM_KEY": self.key})
+        except Exception:
+            pass
+        self.c.close()
+
+
+def setup(app, data_dir, odoo, current_user, guard, es_admin, gimeno_ids, modulos_de):
+    cfg_f = os.path.join(data_dir, "cruce_gimeno.json")
+    res_f = os.path.join(data_dir, "cruce_gimeno_ultimo.json")
+    db_f = os.path.join(data_dir, "cruce_gimeno.db")
+    EST = {"corriendo": False, "error": "", "fase": "", "inicio": 0}
+
+    def con():
+        c = sqlite3.connect(db_f, timeout=20)
+        c.row_factory = sqlite3.Row
+        c.executescript("""
+        CREATE TABLE IF NOT EXISTS cruces (fecha TEXT PRIMARY KEY, total REAL, n INTEGER, parado REAL, bloques TEXT);
+        CREATE TABLE IF NOT EXISTS rech (numero TEXT PRIMARY KEY, move_id INTEGER, cliente TEXT, importe REAL, motivo TEXT, portal_id TEXT,
+            primera TEXT, ultima TEXT, gestion TEXT, nota TEXT, usuario TEXT, cuando TEXT, resuelta TEXT);
+        """)
+        if not c.execute("SELECT 1 FROM cruces").fetchone():   # el último cruce que se hizo a mano
+            c.execute("INSERT INTO cruces VALUES ('2026-10-16 00:00', 20231.76, 40, 8436.68, '{}')")
+        return c
+
+    con().close()
+
+    def cfg():
+        try:
+            return json.load(open(cfg_f))
+        except Exception:
+            return {}
+
+    def puede(u):
+        return es_admin(u) or "facturacion" in (modulos_de(u) or [])
+
+    def odoo_facturas(desde):
+        gim = sorted(gimeno_ids([INGRAF]))
+        if not gim:
+            raise RuntimeError("No encuentro en Odoo los clientes del Grupo Gimeno")
+        campos = ["name", "invoice_date", "invoice_date_due", "partner_id", "amount_total_signed", "amount_residual_signed", "ref", "payment_state", "move_type", "state"]
+        base = [("company_id", "=", INGRAF), ("move_type", "in", ["out_invoice", "out_refund"]), ("partner_id.commercial_partner_id", "in", gim)]
+        fac = odoo.search_read("account.move", base + [("state", "=", "posted"), "|", ("invoice_date", ">=", desde), ("amount_residual", "!=", 0)], campos, [INGRAF], limit=3000)
+        borr = odoo.search_read("account.move", base + [("state", "=", "draft")], campos, [INGRAF], limit=500)
+        return fac, borr
+
+    def cruzar(fac, portal):
+        por_num = {}
+        for r in portal:
+            por_num.setdefault(_norm(r["numero"]), []).append(r)
+        bloques = {k: [] for k, _ in BLOQUES}
+        cobradas, usados = 0, set()
+        for f in fac:
+            filas = por_num.get(_norm(f["name"]), [])
+            usados.add(_norm(f["name"]))
+            pend = f["amount_residual_signed"] or 0
+            if abs(pend) < 0.005:
+                cobradas += 1
+                continue
+            if not filas:
+                b, est, fila = "no_subida", "", None
+            else:
+                fila = max(filas, key=lambda r: ORDEN.get(ESTADO_BLOQUE.get(r["estado"].lower(), "otro"), 1))
+                est = fila["estado"]
+                b = ESTADO_BLOQUE.get(est.lower(), "tramite")
+            bloques[b].append({"move_id": f["id"], "numero": f["name"], "cliente": f["partner_id"][1] if f["partner_id"] else "", "fecha": f["invoice_date"],
+                               "vence": f["invoice_date_due"], "total": f["amount_total_signed"], "pendiente": pend, "ord": f.get("ref") or "",
+                               "estado_portal": est, "portal_id": fila["id"] if fila else "", "abono": f["move_type"] == "out_refund"})
+        solo_portal = [r for r in portal if _norm(r["numero"]) not in usados]
+        return bloques, cobradas, solo_portal
+
+    def proceso():
+        if EST["corriendo"]:
+            return
+        EST.update({"corriendo": True, "error": "", "fase": "Entrando al portal", "inicio": time.time()})
+        po = None
+        try:
+            c = cfg()
+            if not c.get("usuario") or not c.get("clave"):
+                raise RuntimeError("Falta poner el usuario y la contraseña del portal en Ajustes")
+            hoy = dt.date.today()
+            desde = hoy - dt.timedelta(days=364)
+            po = Portal(c["usuario"], c["clave"])
+            po.entrar()
+            EST["fase"] = "Leyendo el listado de facturas enviadas"
+            portal = po.listado(desde.strftime("%d-%m-%Y"), hoy.strftime("%d-%m-%Y"))
+            EST["fase"] = "Leyendo Odoo"
+            fac, borr = odoo_facturas(desde.isoformat())
+            EST["fase"] = "Cruzando"
+            bloques, cobradas, solo_portal = cruzar(fac, portal)
+            for x in bloques["rechazada"]:
+                x["motivo"] = po.motivo(x["portal_id"]) if x["portal_id"] else ""
+            tot = {k: round(sum(x["pendiente"] for x in v), 2) for k, v in bloques.items()}
+            total = round(sum(tot.values()), 2)
+            parado = round(tot["no_subida"] + tot["rechazada"] + tot["pendiente"], 2)
+            n = sum(len(v) for v in bloques.values())
+            ahora = time.strftime("%Y-%m-%d %H:%M")
+            res = {"fecha": ahora, "desde": desde.isoformat(), "bloques": bloques, "totales": tot, "total": total, "parado": parado, "n": n,
+                   "cobradas": cobradas, "solo_portal": solo_portal, "n_portal": len(portal)}
+            json.dump(res, open(res_f, "w"), ensure_ascii=False)
+            with _lock, con() as db:
+                db.execute("INSERT OR REPLACE INTO cruces VALUES (?,?,?,?,?)", (ahora, total, n, parado, json.dumps(tot)))
+                actuales = {x["numero"] for x in bloques["rechazada"]}
+                for x in bloques["rechazada"]:
+                    ya = db.execute("SELECT gestion FROM rech WHERE numero=?", (x["numero"],)).fetchone()
+                    if ya:
+                        db.execute("UPDATE rech SET motivo=COALESCE(NULLIF(?, ''), motivo), importe=?, ultima=?, portal_id=?, "
+                                   "gestion=CASE WHEN gestion='resuelta' THEN 'pendiente' ELSE gestion END, resuelta=NULL WHERE numero=?",
+                                   (x["motivo"], x["pendiente"], ahora, x["portal_id"], x["numero"]))
+                    else:
+                        db.execute("INSERT INTO rech VALUES (?,?,?,?,?,?,?,?, 'pendiente', '', '', '', NULL)",
+                                   (x["numero"], x["move_id"], x["cliente"], x["pendiente"], x["motivo"], x["portal_id"], ahora, ahora))
+                for r in db.execute("SELECT numero FROM rech WHERE gestion != 'resuelta'").fetchall():
+                    if r["numero"] not in actuales:
+                        db.execute("UPDATE rech SET gestion='resuelta', resuelta=? WHERE numero=?", (ahora, r["numero"]))
+            EST["fase"] = "Hecho"
+        except Exception as e:
+            EST["error"] = str(e)[:300]
+            EST["fase"] = "Error"
+        finally:
+            if po:
+                po.salir()
+            EST["corriendo"] = False
+
+    def bucle():
+        time.sleep(120)
+        while True:
+            try:
+                ult = (json.load(open(res_f)).get("fecha") or "") if os.path.exists(res_f) else ""
+                ahora = dt.datetime.now()
+                if cfg().get("usuario") and ahora.hour >= 7 and ult[:10] != ahora.strftime("%Y-%m-%d"):
+                    proceso()
+            except Exception:
+                pass
+            time.sleep(1800)
+    threading.Thread(target=bucle, daemon=True).start()
+
+    def sin_ord():
+        try:
+            _, borr = odoo_facturas(dt.date.today().isoformat())
+        except Exception:
+            return []
+        return [{"move_id": b["id"], "cliente": b["partner_id"][1] if b["partner_id"] else "", "total": b["amount_total_signed"], "ref": b.get("ref") or ""}
+                for b in borr if not (b.get("ref") or "").strip() or re.fullmatch(r"S\d{4,}", (b.get("ref") or "").strip(), re.I)]
+
+    @app.get("/api/cruce")
+    def api_cruce(request: Request):
+        u = current_user(request)
+        if not puede(u):
+            raise HTTPException(403, "No tienes permiso para esto")
+
+        def run():
+            res = json.load(open(res_f)) if os.path.exists(res_f) else None
+            with _lock, con() as db:
+                hist = [dict(r) for r in db.execute("SELECT fecha, total, n, parado FROM cruces ORDER BY fecha DESC LIMIT 30")]
+                rech = [dict(r) for r in db.execute("SELECT * FROM rech WHERE gestion != 'resuelta' OR resuelta >= ? ORDER BY primera",
+                                                     ((dt.date.today() - dt.timedelta(days=30)).isoformat(),))]
+            c = cfg()
+            return {"resultado": res, "historial": hist, "rechazadas": rech, "sin_ord": sin_ord(), "estado": EST,
+                    "configurado": bool(c.get("usuario") and c.get("clave")), "usuario_portal": c.get("usuario", ""), "admin": es_admin(u)}
+        return guard(run)
+
+    @app.post("/api/cruce/actualizar")
+    def api_actualizar(request: Request):
+        u = current_user(request)
+        if not puede(u):
+            raise HTTPException(403, "No tienes permiso para esto")
+        if not EST["corriendo"]:
+            threading.Thread(target=proceso, daemon=True).start()
+            time.sleep(0.3)
+        return {"ok": True, "estado": EST}
+
+    @app.post("/api/cruce/config")
+    async def api_config(request: Request):
+        """Usuario y contraseña del portal (solo administrador). La contraseña no se devuelve nunca."""
+        u = current_user(request)
+        if not es_admin(u):
+            raise HTTPException(403, "Solo el administrador")
+        b = await request.json()
+        c = cfg()
+        if b.get("usuario"):
+            c["usuario"] = b["usuario"].strip()
+        if b.get("clave"):
+            c["clave"] = b["clave"]
+        with open(cfg_f, "w") as f:
+            json.dump(c, f)
+        try:
+            os.chmod(cfg_f, 0o600)
+        except Exception:
+            pass
+        return {"ok": True, "configurado": bool(c.get("usuario") and c.get("clave"))}
+
+    @app.post("/api/cruce/rech/{numero:path}")
+    async def api_rech(request: Request, numero: str):
+        """Marca cómo va una rechazada: pendiente / corregida / reenviada, con nota."""
+        u = current_user(request)
+        if not puede(u):
+            raise HTTPException(403, "No tienes permiso para esto")
+        b = await request.json()
+        g = b.get("gestion")
+        if g not in ("pendiente", "corregida", "reenviada"):
+            raise HTTPException(400, "Estado no válido")
+        with _lock, con() as db:
+            if not db.execute("SELECT 1 FROM rech WHERE numero=?", (numero,)).fetchone():
+                raise HTTPException(404, "No está en la lista de rechazadas")
+            db.execute("UPDATE rech SET gestion=?, nota=?, usuario=?, cuando=? WHERE numero=?",
+                       (g, (b.get("nota") or "")[:500], u, time.strftime("%Y-%m-%d %H:%M"), numero))
+        return {"ok": True}
+
+    @app.get("/cruce/informe", response_class=HTMLResponse)
+    def informe(request: Request, tipo: str = "resumen"):
+        """Informe para imprimir o guardar en PDF: resumen, no_subidas o prevision."""
+        u = current_user(request)
+        if not puede(u):
+            raise HTTPException(403, "No tienes permiso para esto")
+        if not os.path.exists(res_f):
+            raise HTTPException(404, "Aún no se ha hecho ningún cruce")
+        r = json.load(open(res_f))
+        eur = lambda v: f"{v:,.2f} €".replace(",", "X").replace(".", ",").replace("X", ".")
+        fd = lambda s: "/".join(reversed((s or "")[:10].split("-"))) if s else ""
+        tabla = lambda filas, cols: ("<table><tr>" + "".join(f"<th>{escape(c)}</th>" for c in cols) + "</tr>" +
+                                     "".join("<tr>" + "".join(f"<td>{x}</td>" for x in f) + "</tr>" for f in filas) + "</table>")
+        h = ""
+        if tipo == "no_subidas":
+            t = "Facturas que no han subido al portal"
+            h = tabla([[escape(x["numero"]), escape(x["cliente"]), fd(x["fecha"]), escape(x["ord"] or "—"), eur(x["pendiente"])] for x in r["bloques"]["no_subida"]],
+                      ["Factura", "Cliente", "Fecha", "ORD", "Pendiente"]) + f"<p class=t>Total: {eur(r['totales']['no_subida'])}</p>"
+        elif tipo == "prevision":
+            t = "Previsión de cobro por vencimientos (conformes y en trámite)"
+            xs = sorted(r["bloques"]["conforme"] + r["bloques"]["tramite"], key=lambda x: x["vence"] or "9999")
+            meses = {}
+            for x in xs:
+                meses[(x["vence"] or "sin fecha")[:7]] = meses.get((x["vence"] or "sin fecha")[:7], 0) + x["pendiente"]
+            h = tabla([[k, eur(v)] for k, v in meses.items()], ["Mes de vencimiento", "Importe"]) + "<h3>Detalle</h3>" + \
+                tabla([[escape(x["numero"]), escape(x["cliente"]), fd(x["vence"]), escape(x["estado_portal"]), eur(x["pendiente"])] for x in xs],
+                      ["Factura", "Cliente", "Vence", "Estado portal", "Pendiente"])
+        else:
+            t = "Resumen de deuda del Grupo Gimeno"
+            h = tabla([[escape(n), str(len(r["bloques"][k])), eur(r["totales"][k])] for k, n in BLOQUES] + [["<b>Total</b>", f"<b>{r['n']}</b>", f"<b>{eur(r['total'])}</b>"]],
+                      ["Situación", "Facturas", "Importe"]) + f"<p class=t>Parado por gestión (no subidas + rechazadas + pendientes de conformidad): <b>{eur(r['parado'])}</b></p>"
+            for k, n in BLOQUES:
+                if r["bloques"][k]:
+                    h += f"<h3>{escape(n)}</h3>" + tabla([[escape(x["numero"]), escape(x["cliente"]), fd(x["fecha"]), fd(x["vence"]), escape(x.get("motivo") or x["estado_portal"] or ""), eur(x["pendiente"])]
+                                                         for x in r["bloques"][k]], ["Factura", "Cliente", "Fecha", "Vence", "Estado / motivo", "Pendiente"])
+        return f"""<!doctype html><html lang=es><head><meta charset=utf-8><title>{escape(t)}</title><style>
+body{{font-family:Arial,sans-serif;color:#1f1b2e;margin:28px;font-size:12px}}h1{{color:#3A1F73;font-size:20px;margin:0}}h3{{color:#3A1F73;margin:18px 0 6px}}
+.sub{{color:#666;margin:4px 0 16px}}table{{border-collapse:collapse;width:100%}}th{{background:#3A1F73;color:#fff;text-align:left;padding:5px}}
+td{{border-bottom:1px solid #ddd;padding:4px 5px}}td:last-child,th:last-child{{text-align:right}}.t{{font-size:14px;margin-top:10px}}
+@media print{{.np{{display:none}}}}</style></head><body><button class=np onclick="print()" style="float:right;padding:8px 14px">🖨 Imprimir / Guardar PDF</button>
+<h1>{escape(t)}</h1><div class=sub>INGRAF CASTELLÓN · cruce del {escape(r['fecha'])} con el portal e-Factura del Grupo Gimeno</div>{h}
+<script>setTimeout(()=>print(),400)</script></body></html>"""

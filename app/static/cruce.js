@@ -1,0 +1,84 @@
+// Cruce de facturas INGRAF ↔ e-Factura Grupo Gimeno: resumen de deuda, bandeja de rechazadas por subsanar, historial
+const CR_BLOQUES = [['no_subida', 'No subidas', '#d93025'], ['rechazada', 'Rechazadas', '#b00020'], ['pendiente', 'Pendientes de conformidad', '#e37400'],
+  ['tramite', 'En trámite', '#1a73e8'], ['conforme', 'Conformes para pagar', '#188038']];
+const CR_GEST = { pendiente: ['Por subsanar', '#b00020'], corregida: ['Corregida', '#e37400'], reenviada: ['Reenviada', '#1a73e8'], resuelta: ['Resuelta', '#188038'] };
+let CR = null, CR_T = null, CR_SEL = 'rechazada';
+
+async function crOpen() {
+  const el = $('#cr');
+  if (!CR) el.innerHTML = '<p class="muted">Cargando…</p>';
+  try { CR = await api('/api/cruce'); } catch (e) { el.innerHTML = `<p class="err">${escH(e.message)}</p>`; return; }
+  crPinta();
+  clearTimeout(CR_T);
+  if (CR.estado.corriendo) CR_T = setTimeout(() => { if (location.hash.startsWith('#cruce')) crOpen(); }, 4000);
+}
+
+function crPinta() {
+  const el = $('#cr'), r = CR.resultado, E = CR.estado;
+  const abiertas = CR.rechazadas.filter(x => x.gestion !== 'resuelta');
+  const nb = $('#nb-cr'); if (nb) { nb.textContent = abiertas.length + CR.sin_ord.length; nb.hidden = !(abiertas.length + CR.sin_ord.length); }
+  let h = `<div class="cr-top" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:12px">
+    <a class="btn" href="https://miacceso.e-factura.net/" target="_blank" rel="noopener">🔗 Conectar con Grupo Gimeno</a>
+    <button class="btn" id="cr-act" ${E.corriendo || !CR.configurado ? 'disabled' : ''}>🔄 Actualizar desde el portal</button>
+    ${r ? `<a class="btn ghost" href="/cruce/informe?tipo=resumen" target="_blank">🖨 Resumen de deuda (PDF)</a>
+      <a class="btn ghost" href="/cruce/informe?tipo=no_subidas" target="_blank">🖨 No subidas</a>
+      <a class="btn ghost" href="/cruce/informe?tipo=prevision" target="_blank">🖨 Previsión de cobro</a>` : ''}
+    ${CR.admin ? '<button class="btn ghost" id="cr-cfg">⚙️ Ajustes del portal</button>' : ''}
+    <small class="muted">${E.corriendo ? `⏳ ${escH(E.fase)}…` : r ? `Último cruce: ${escH(r.fecha)} · ${r.n_portal} facturas leídas del portal` : 'Aún no se ha hecho ningún cruce'}</small></div>`;
+  if (E.error) h += `<div class="err" style="margin-bottom:10px">⚠️ ${escH(E.error)}</div>`;
+  if (!CR.configurado) h += `<div style="background:#fff4e5;border:1px solid #f0b429;border-radius:8px;padding:10px 12px;margin-bottom:12px">
+    Para que el panel lea el portal solo, ${CR.admin ? 'pon el usuario y la contraseña del portal en <b>⚙️ Ajustes del portal</b>.' : 'el administrador tiene que poner el usuario y la contraseña del portal.'}
+    Mientras, con «Conectar con Grupo Gimeno» abres el portal.</div>`;
+  h += '<div id="cr-cfgbox"></div>';
+  // bandeja por subsanar
+  h += `<h2 style="margin:6px 0">🚩 Por subsanar <small class="muted">(se quitan solas cuando el portal las da por buenas)</small></h2>`;
+  if (!abiertas.length && !CR.sin_ord.length) h += '<p class="muted">No hay nada rechazado ni borradores sin ORD. 👍</p>';
+  h += abiertas.map(x => `<div class="cr-r" data-n="${escH(x.numero)}" style="border:1px solid #e4e1da;border-left:5px solid ${CR_GEST[x.gestion][1]};border-radius:8px;padding:10px 12px;margin:6px 0;background:#fff">
+      <div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap"><b>${escH(x.numero)} · ${escH(x.cliente)}</b><b>${eur(x.importe)}</b></div>
+      <div style="color:#b00020;margin:4px 0">❌ ${escH(x.motivo || 'Rechazada (sin motivo en el portal)')}</div>
+      <small class="muted">Rechazada desde ${escH(fdate(x.primera))}${x.cuando ? ` · ${escH(CR_GEST[x.gestion][0])} por ${escH(x.usuario)} el ${escH(fdate(x.cuando))}` : ''}${x.nota ? ' · ' + escH(x.nota) : ''}</small>
+      <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px">
+        ${['pendiente', 'corregida', 'reenviada'].map(g => `<button class="btn ${x.gestion === g ? '' : 'ghost'}" data-g="${g}">${CR_GEST[g][0]}</button>`).join('')}
+        ${x.move_id ? `<a class="btn ghost" target="_blank" rel="noopener" href="${ODOO}/odoo/account.move/${x.move_id}">Abrir en Odoo</a>` : ''}</div></div>`).join('');
+  if (CR.sin_ord.length) h += `<div style="border:1px solid #e4e1da;border-left:5px solid #e37400;border-radius:8px;padding:10px 12px;margin:6px 0;background:#fff">
+      <b>📝 Borradores sin ORD (no se pueden enviar al grupo)</b>
+      ${CR.sin_ord.map(b => `<div style="display:flex;justify-content:space-between;gap:8px;margin-top:4px"><a target="_blank" rel="noopener" href="${ODOO}/odoo/account.move/${b.move_id}">${escH(b.cliente)}</a><span>${eur(b.total)}</span></div>`).join('')}</div>`;
+  const hechas = CR.rechazadas.filter(x => x.gestion === 'resuelta');
+  if (hechas.length) h += `<details style="margin:6px 0"><summary class="muted">✅ Resueltas en los últimos 30 días (${hechas.length})</summary>${hechas.map(x => `<div style="padding:3px 0">${escH(x.numero)} · ${escH(x.cliente)} · ${eur(x.importe)} · resuelta el ${escH(fdate(x.resuelta))}</div>`).join('')}</details>`;
+  // resumen
+  if (r) {
+    h += `<h2 style="margin:18px 0 6px">💶 Lo que nos debe el grupo: ${eur(r.total)} <small class="muted">en ${r.n} facturas · parado por gestión ${eur(r.parado)}</small></h2>
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:8px">${CR_BLOQUES.map(([k, n, c]) => `
+        <button class="cr-b" data-b="${k}" style="text-align:left;border:2px solid ${CR_SEL === k ? c : '#e4e1da'};border-radius:10px;padding:10px;background:#fff;cursor:pointer">
+          <div style="color:${c};font-weight:700">${n}</div><div style="font-size:20px;font-weight:700">${eur(r.totales[k])}</div><small class="muted">${r.bloques[k].length} facturas</small></button>`).join('')}</div>`;
+    const xs = r.bloques[CR_SEL] || [];
+    h += `<table class="tbl" style="width:100%;margin-top:10px"><thead><tr><th>Factura</th><th>Cliente</th><th>Fecha</th><th>Vence</th><th>ORD</th><th>Estado en el portal</th><th style="text-align:right">Pendiente</th></tr></thead><tbody>
+      ${xs.map(x => `<tr><td><a target="_blank" rel="noopener" href="${ODOO}/odoo/account.move/${x.move_id}">${escH(x.numero)}</a>${x.abono ? ' <small>(abono)</small>' : ''}</td><td>${escH(x.cliente)}</td>
+        <td>${fdate(x.fecha)}</td><td>${fdate(x.vence)}</td><td>${escH(x.ord || '—')}</td><td>${escH(x.motivo || x.estado_portal || 'No está en el portal')}</td><td style="text-align:right">${eur(x.pendiente)}</td></tr>`).join('') || '<tr><td colspan="7" class="muted">Ninguna</td></tr>'}</tbody></table>`;
+    if (r.solo_portal.length) h += `<details style="margin-top:8px"><summary class="muted">En el portal pero no las encuentro en Odoo (${r.solo_portal.length})</summary>
+      ${r.solo_portal.map(p => `<div>${escH(p.numero)} · ${escH(p.receptor)} · ${escH(p.estado)} · ${eur(p.importe)}</div>`).join('')}</details>`;
+  }
+  // historial
+  h += `<h2 style="margin:18px 0 6px">📈 Cruces anteriores</h2><table class="tbl"><thead><tr><th>Fecha</th><th style="text-align:right">Deuda</th><th style="text-align:right">Facturas</th><th style="text-align:right">Parado por gestión</th></tr></thead><tbody>
+    ${CR.historial.map(c => `<tr><td>${escH(c.fecha.slice(0, 10).split('-').reverse().join('/'))}</td><td style="text-align:right">${eur(c.total)}</td><td style="text-align:right">${c.n}</td><td style="text-align:right">${eur(c.parado)}</td></tr>`).join('')}</tbody></table>`;
+  el.innerHTML = h;
+  const act = $('#cr-act'); if (act) act.onclick = async () => { act.disabled = true; try { await jpost('/api/cruce/actualizar', {}); crOpen(); } catch (e) { alertBox(e.message); act.disabled = false; } };
+  el.querySelectorAll('.cr-b').forEach(b => b.onclick = () => { CR_SEL = b.dataset.b; crPinta(); });
+  el.querySelectorAll('.cr-r [data-g]').forEach(b => b.onclick = async () => {
+    const n = b.closest('.cr-r').dataset.n, g = b.dataset.g;
+    const nota = g === 'pendiente' ? '' : (prompt(g === 'corregida' ? '¿Qué se ha corregido? (opcional)' : '¿Cómo se ha reenviado? (opcional)', '') ?? null);
+    if (nota === null) return;
+    try { await jpost(`/api/cruce/rech/${encodeURIComponent(n)}`, { gestion: g, nota }); crOpen(); } catch (e) { alertBox(e.message); }
+  });
+  const cfg = $('#cr-cfg'); if (cfg) cfg.onclick = () => {
+    $('#cr-cfgbox').innerHTML = `<div style="border:1px solid #e4e1da;border-radius:8px;padding:12px;margin-bottom:12px;background:#fff;max-width:520px">
+      <b>Acceso al portal e-Factura (Grupo Gimeno)</b><p class="muted" style="margin:4px 0 8px">Se guarda en el servidor del panel. La contraseña no se vuelve a mostrar.</p>
+      <label>Usuario <input id="cr-u" value="${escH(CR.usuario_portal)}" autocomplete="off"></label><br>
+      <label>Contraseña <input id="cr-k" type="password" autocomplete="new-password" placeholder="${CR.configurado ? '(guardada; escribe solo para cambiarla)' : ''}"></label><br>
+      <button class="btn" id="cr-g" style="margin-top:8px">Guardar</button></div>`;
+    $('#cr-g').onclick = async () => {
+      try { await jpost('/api/cruce/config', { usuario: $('#cr-u').value, clave: $('#cr-k').value }); alertBox('Guardado. Ya puedes pulsar «Actualizar desde el portal».'); CR = null; crOpen(); }
+      catch (e) { alertBox(e.message); }
+    };
+  };
+}

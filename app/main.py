@@ -2526,6 +2526,12 @@ from . import vencimientos as _venc  # noqa: E402
 
 _venc.setup(app, data_dir=DATA, odoo=odoo, current_user=current_user, scope=scope, guard=guard)
 
+# ---------- cruce de facturas INGRAF ↔ e-Factura Grupo Gimeno ----------
+from . import cruce_gimeno as _cruce  # noqa: E402
+
+_cruce.setup(app, data_dir=DATA, odoo=odoo, current_user=current_user, guard=guard, es_admin=es_admin,
+             gimeno_ids=_gimeno_ids, modulos_de=modulos_de)
+
 # ---------- etiquetas de tienda ----------
 from . import etiquetas as _etq  # noqa: E402
 
