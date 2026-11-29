@@ -2543,7 +2543,7 @@ _alta.setup(app, data_dir=DATA, odoo=odoo, current_user=current_user, es_admin=e
 # ---------- Zona VIP: portal de clientes (vip.foldercastellon.com) ----------
 from . import zona_vip as _vip  # noqa: E402
 
-_vip.setup(app, odoo=odoo, data_dir=DATA)
+_vip.setup(app, odoo=odoo, data_dir=DATA, current_user=current_user, es_admin=es_admin)
 
 # ---------- etiquetas de tienda ----------
 from . import etiquetas as _etq  # noqa: E402

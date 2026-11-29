@@ -492,8 +492,27 @@ async function webAltas() {
     if (!confirm('¿Rechazar esta solicitud de acceso?')) return;
     await jpost('/api/web/altas/' + b.dataset.id, { accion: 'rechazar' }); webAltas(); });
 }
+/* lo que pasa en la Zona VIP: entradas, pedidos y quién ve el vídeo del correo */
+async function webVipActividad() {
+  let box = $('#wa-vip');
+  if (!box) { box = document.createElement('section'); box.id = 'wa-vip'; box.className = 'card'; box.style.margin = '12px 0'; $('#wc-sec').before(box); }
+  let L; try { L = await api('/api/vip/actividad?dias=14'); } catch (e) { box.innerHTML = ''; return; }
+  const n = t => L.filter(a => a.tipo === t).length;
+  const hoy = new Date().toDateString();
+  const nHoy = t => L.filter(a => a.tipo === t && new Date(a.cuando * 1000).toDateString() === hoy).length;
+  const ic = { entrada: '🔑', pedido: '🛒', video: '▶️' };
+  const tx = a => a.tipo === 'video' ? `Alguien ha visto el vídeo de la Zona VIP (${escH(a.detalle)})`
+    : a.tipo === 'pedido' ? `<b>${escH(a.empresa)}</b> · ${escH(a.persona)} ha hecho un pedido: <b>${escH(a.detalle)}</b>`
+    : `<b>${escH(a.empresa)}</b> · ${escH(a.persona)} ha entrado${a.detalle ? ' (' + escH(a.detalle) + ')' : ''}`;
+  const lst = L.filter(a => a.tipo !== 'video').slice(0, 40);
+  box.innerHTML = `<h3 style="margin:0 0 6px">⭐ Actividad en la Zona VIP ${nHoy('pedido') ? `<span class="tag-new">${nHoy('pedido')} PEDIDO${nHoy('pedido') > 1 ? 'S' : ''} HOY</span>` : ''}</h3>
+    <p class="muted" style="margin:0 0 8px">Últimos 14 días · ▶️ ${n('video')} visitas al vídeo (${nHoy('video')} hoy) · 🔑 ${n('entrada')} entradas · 🛒 ${n('pedido')} pedidos</p>
+    ${lst.length ? lst.map(a => `<div style="border-top:1px solid #0001;padding:6px 0">${ic[a.tipo] || ''} ${tx(a)}
+      <br><small class="muted">${new Date(a.cuando * 1000).toLocaleString('es-ES')}</small></div>`).join('')
+      : '<p class="muted">Todavía nadie ha entrado.</p>'}`;
+}
 async function webClientes() {
-  webAltas();
+  webAltas(); webVipActividad();
   $('#wc-sec').hidden = false; $('#wc-t').innerHTML = '<p class="muted">Cargando…</p>';
   let L; try { L = await api('/api/web/clientes_activos'); } catch (e) { $('#wc-t').innerHTML = `<p class="err">${escH(e.message)}</p>`; return; }
   const activos = L.filter(x => x.ultimo).length;

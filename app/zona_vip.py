@@ -10,6 +10,7 @@ import html as _html
 import json
 import os
 import random
+import sqlite3
 import re
 import threading
 import time
@@ -25,8 +26,25 @@ TARIFA_GENERAL = 16          # «Folder Castellón»
 WEB = "https://www.foldercastellon.com"
 
 
-def setup(app, *, odoo, data_dir):
+def setup(app, *, odoo, data_dir, current_user=None, es_admin=None):
     lock = threading.Lock()
+    act_f = os.path.join(str(data_dir), "vip_actividad.db")
+
+    def act_con():
+        c = sqlite3.connect(act_f, timeout=15)
+        c.row_factory = sqlite3.Row
+        c.execute("""CREATE TABLE IF NOT EXISTS actividad (id INTEGER PRIMARY KEY AUTOINCREMENT, cuando REAL, tipo TEXT,
+                     empresa TEXT, persona TEXT, login TEXT, detalle TEXT)""")
+        return c
+
+    def apuntar(tipo, empresa="", persona="", login="", detalle=""):
+        """Deja rastro para el panel: entradas, pedidos y visitas al vídeo."""
+        try:
+            with act_con() as c:
+                c.execute("INSERT INTO actividad (cuando,tipo,empresa,persona,login,detalle) VALUES (?,?,?,?,?,?)",
+                          (time.time(), tipo, empresa or "", persona or "", login or "", detalle or ""))
+        except Exception:
+            pass
     cache = {}
     intentos = {}
     codigos = {}
@@ -80,6 +98,7 @@ def setup(app, *, odoo, data_dir):
         facturas = "Zona VIP: solo pedidos" not in nombres
         request.session["vip"] = {"partner": u[0]["partner_id"][0], "com": com, "coms": coms, "nombre": u[0]["name"],
                                   "empresa": nombre_emp, "login": login.lower(), "t": time.time(), "facturas": facturas}
+        apuntar("entrada", nombre_emp, u[0]["name"], login.lower(), "" if facturas else "solo pedidos")
         return {"ok": True, "nombre": u[0]["name"], "empresa": nombre_emp}
 
     def es_mio(s, partner_field_id):
@@ -168,8 +187,20 @@ def setup(app, *, odoo, data_dir):
 
     @app.get("/vip/video", response_class=HTMLResponse)
     @app.get("/vip/video/", response_class=HTMLResponse)
-    def vip_video_pagina():
+    def vip_video_pagina(request: Request):
+        ua = request.headers.get("user-agent", "")
+        if not re.search(r"bot|crawl|spider|preview|GoogleImageProxy|Brevo|sendinblue", ua, re.I):
+            apuntar("video", detalle="móvil" if re.search(r"Mobile|Android|iPhone", ua) else "ordenador")
         return HTMLResponse(PAGINA_VIDEO)
+
+    @app.get("/api/vip/actividad")
+    def vip_actividad(request: Request, dias: int = 14):
+        if not (current_user and es_admin and es_admin(current_user(request))):
+            raise HTTPException(403, "Solo administrador")
+        with act_con() as c:
+            rows = [dict(r) for r in c.execute("SELECT * FROM actividad WHERE cuando>? ORDER BY cuando DESC LIMIT 300",
+                                                (time.time() - dias * 86400,)).fetchall()]
+        return rows
 
     @app.get("/vip/video.mp4")
     def vip_video_mp4():
@@ -377,6 +408,7 @@ def setup(app, *, odoo, data_dir):
         except Exception:
             pass
         o = odoo.search_read("sale.order", [("id", "=", so)], ["name", "amount_untaxed", "amount_total"], [EMPRESA_PEDIDOS])[0]
+        apuntar("pedido", s["empresa"], s["nombre"], s["login"], f'{o["name"]} · {o["amount_untaxed"]:.2f} € + IVA')
         return {"ref": o["name"], "base": o["amount_untaxed"], "total": o["amount_total"]}
 
 
