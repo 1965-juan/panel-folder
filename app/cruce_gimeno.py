@@ -188,7 +188,7 @@ class Portal:
         self.c.close()
 
 
-def setup(app, data_dir, odoo, current_user, guard, es_admin, gimeno_ids, modulos_de):
+def setup(app, data_dir, odoo, current_user, guard, es_admin, gimeno_ids, modulos_de, plantilla_msg, nombre_usuario):
     cfg_f = os.path.join(data_dir, "cruce_gimeno.json")
     res_f = os.path.join(data_dir, "cruce_gimeno_ultimo.json")
     db_f = os.path.join(data_dir, "cruce_gimeno.db")
@@ -201,6 +201,7 @@ def setup(app, data_dir, odoo, current_user, guard, es_admin, gimeno_ids, modulo
         CREATE TABLE IF NOT EXISTS cruces (fecha TEXT PRIMARY KEY, total REAL, n INTEGER, parado REAL, bloques TEXT);
         CREATE TABLE IF NOT EXISTS rech (numero TEXT PRIMARY KEY, move_id INTEGER, cliente TEXT, importe REAL, motivo TEXT, portal_id TEXT,
             primera TEXT, ultima TEXT, gestion TEXT, nota TEXT, usuario TEXT, cuando TEXT, resuelta TEXT);
+        CREATE TABLE IF NOT EXISTS rech_log (numero TEXT, fecha TEXT, tipo TEXT, quien TEXT, para TEXT, asunto TEXT, texto TEXT, correo_id TEXT);
         """)
         if not c.execute("SELECT 1 FROM cruces").fetchone():   # el último cruce que se hizo a mano
             c.execute("INSERT INTO cruces VALUES ('2026-10-16 00:00', 20231.76, 40, 8436.68, '{}')")
@@ -339,6 +340,9 @@ def setup(app, data_dir, odoo, current_user, guard, es_admin, gimeno_ids, modulo
                 hist = [dict(r) for r in db.execute("SELECT fecha, total, n, parado FROM cruces ORDER BY fecha DESC LIMIT 30")]
                 rech = [dict(r) for r in db.execute("SELECT * FROM rech WHERE gestion != 'resuelta' OR resuelta >= ? ORDER BY primera",
                                                      ((dt.date.today() - dt.timedelta(days=30)).isoformat(),))]
+                for x in rech:
+                    x["log"] = [dict(r) for r in db.execute("SELECT fecha, tipo, quien, para, asunto, texto, correo_id FROM rech_log WHERE numero=? ORDER BY fecha",
+                                                             (x["numero"],))]
             c = cfg()
             return {"resultado": res, "historial": hist, "rechazadas": rech, "sin_ord": sin_ord(), "estado": EST,
                     "configurado": bool(c.get("usuario") and c.get("clave")), "usuario_portal": c.get("usuario", ""), "admin": es_admin(u)}
@@ -390,6 +394,113 @@ def setup(app, data_dir, odoo, current_user, guard, es_admin, gimeno_ids, modulo
             db.execute("UPDATE rech SET gestion=?, nota=?, usuario=?, cuando=? WHERE numero=?",
                        (g, (b.get("nota") or "")[:500], u, time.strftime("%Y-%m-%d %H:%M"), numero))
         return {"ok": True}
+
+    # ---------- ver la factura y escribir al cliente para subsanar ----------
+    def etiqueta(numero):
+        return f"[Subsanación {numero}]"
+
+    @app.get("/api/cruce/factura/{move_id}/pdf")
+    def api_factura_pdf(request: Request, move_id: int):
+        """PDF de la factura (el último PDF que tiene adjunto en Odoo), para verla dentro del panel."""
+        u = current_user(request)
+        if not puede(u):
+            raise HTTPException(403, "No tienes permiso para esto")
+        from fastapi.responses import Response
+
+        def run():
+            a = odoo.search_read("ir.attachment", [("res_model", "=", "account.move"), ("res_id", "=", move_id), ("mimetype", "=", "application/pdf")],
+                                 ["name", "datas"], [INGRAF], limit=1, order="id desc")
+            if not a or not a[0].get("datas"):   # sin PDF guardado: el informe de Odoo (con la sesión de Odoo del navegador)
+                from fastapi.responses import RedirectResponse
+                ctx = json.dumps({"allowed_company_ids": [INGRAF]})
+                return RedirectResponse(f"{odoo.url}/report/pdf/account.report_invoice/{move_id}?context={ctx}")
+            return Response(base64.b64decode(a[0]["datas"]), media_type="application/pdf",
+                            headers={"Content-Disposition": f'inline; filename="{(a[0]["name"] or "factura.pdf").replace(chr(34), "")}"'})
+        return guard(run)
+
+    @app.get("/api/cruce/rech/{numero:path}/correo")
+    def api_rech_correo(request: Request, numero: str):
+        """Borrador del email al cliente: el contacto de la factura (si no tiene email, el de la empresa), asunto con la etiqueta y texto propuesto."""
+        u = current_user(request)
+        if not puede(u):
+            raise HTTPException(403, "No tienes permiso para esto")
+
+        def run():
+            with _lock, con() as db:
+                x = db.execute("SELECT * FROM rech WHERE numero=?", (numero,)).fetchone()
+            if not x:
+                raise HTTPException(404, "No está en la lista de rechazadas")
+            mv = odoo.search_read("account.move", [("id", "=", x["move_id"])], ["partner_id", "ref", "invoice_date", "amount_total"], [INGRAF])
+            para, contacto = "", x["cliente"]
+            if mv and mv[0]["partner_id"]:
+                p = odoo.search_read("res.partner", [("id", "=", mv[0]["partner_id"][0])], ["name", "email", "commercial_partner_id", "display_name"], [INGRAF])[0]
+                contacto = p["display_name"]
+                para = p.get("email") or ""
+                if not para:
+                    cp = odoo.search_read("res.partner", [("id", "=", p["commercial_partner_id"][0])], ["email"], [INGRAF])
+                    para = (cp[0].get("email") or "") if cp else ""
+            ref = (mv[0].get("ref") or "") if mv else ""
+            eur = f"{x['importe']:,.2f} €".replace(",", "X").replace(".", ",").replace("X", ".")
+            texto = (f"Hola,\n\nEl Grupo Gimeno nos ha rechazado en su plataforma la factura {numero}"
+                     f"{' (pedido ' + ref + ')' if ref else ''} de {eur}, con este motivo:\n\n«{x['motivo'] or 'sin motivo indicado'}»\n\n"
+                     "Para poder subsanarla y volver a enviarla, necesitaríamos que nos ayudéis con: \n\n\n"
+                     "Os adjuntamos la factura. Muchas gracias.\n\nUn saludo,")
+            return {"para": para, "contacto": contacto, "asunto": f"Factura {numero} rechazada por el Grupo Gimeno {etiqueta(numero)}", "texto": texto}
+        return guard(run)
+
+    @app.post("/api/cruce/rech/{numero:path}/escribir")
+    async def api_rech_escribir(request: Request, numero: str):
+        """Envía el email al cliente con la factura adjunta y lo deja anotado (en el panel y en la factura de Odoo)."""
+        u = current_user(request)
+        if not puede(u):
+            raise HTTPException(403, "No tienes permiso para esto")
+        b = await request.json()
+
+        def run():
+            with _lock, con() as db:
+                x = db.execute("SELECT * FROM rech WHERE numero=?", (numero,)).fetchone()
+            if not x:
+                raise HTTPException(404, "No está en la lista de rechazadas")
+            para = ",".join(e.strip() for e in re.split(r"[;,\s]+", b.get("para") or "") if e.strip())
+            if not para or not all(re.fullmatch(r"[^@\s]+@[^@\s]+\.[A-Za-z]{2,}", e) for e in para.split(",")):
+                raise HTTPException(400, "Pon un email válido")
+            texto = (b.get("texto") or "").strip()
+            if len(texto) < 10:
+                raise HTTPException(400, "Escribe el mensaje")
+            asunto = (b.get("asunto") or "").strip() or f"Factura {numero}"
+            if etiqueta(numero) not in asunto:   # la etiqueta es la que permite reconocer la respuesta
+                asunto += " " + etiqueta(numero)
+            cuerpo = "".join(f"<p>{escape(p).replace(chr(10), '<br>')}</p>" for p in texto.split("\n\n"))
+            html = f"""<div style="font-family:Arial,Helvetica,sans-serif;color:#1f1b2e;font-size:15px;line-height:1.5;max-width:640px">{cuerpo}
+<p><b>INGRAF Castellón · Folder Castellón</b><br><span style="color:#6b6778;font-size:13px">info@foldercastellon.es · Tel. 964 27 04 31 · www.foldercastellon.com</span></p></div>"""
+            ev = {"email_to": para, "subject": asunto, "body_html": html, "email_from": "Folder Castellón <info@foldercastellon.es>",
+                  "reply_to": "info@foldercastellon.es", "recipient_ids": [(6, 0, [])]}
+            odoo.call("mail.template", "send_mail", [INGRAF], ids=[plantilla_msg("factura", INGRAF)], res_id=x["move_id"], force_send=True, email_values=ev)
+            quien = nombre_usuario(u)
+            try:
+                odoo.call("account.move", "message_post", [INGRAF], ids=[x["move_id"]], message_type="comment", subtype_xmlid="mail.mt_note",
+                          body=f"Rechazada por el Grupo Gimeno. Email al cliente ({escape(para)}) desde el panel por {escape(quien)} para subsanarla.")
+            except Exception:
+                pass
+            ahora = time.strftime("%Y-%m-%d %H:%M")
+            with _lock, con() as db:
+                db.execute("INSERT INTO rech_log VALUES (?,?,?,?,?,?,?,?)", (numero, ahora, "enviado", quien, para, asunto, texto, ""))
+                db.execute("UPDATE rech SET gestion='escrito', usuario=?, cuando=? WHERE numero=? AND gestion != 'resuelta'", (quien, ahora, numero))
+            return {"ok": True, "para": para}
+        return guard(run)
+
+    def respuesta(numero, de, nombre, asunto, texto, correo_id):
+        """La llama Correo cuando entra un email con la etiqueta [Subsanación …]: lo apunta en la rechazada."""
+        with _lock, con() as db:
+            if not db.execute("SELECT 1 FROM rech WHERE numero=?", (numero,)).fetchone():
+                return False
+            db.execute("INSERT INTO rech_log VALUES (?,?,?,?,?,?,?,?)",
+                       (numero, time.strftime("%Y-%m-%d %H:%M"), "respuesta", nombre or de, de, asunto, (texto or "")[:6000], correo_id))
+            db.execute("UPDATE rech SET gestion='contestada' WHERE numero=? AND gestion != 'resuelta'", (numero,))
+        return True
+
+    app.state.cruce_respuesta = respuesta
+    app.state.cruce_etiqueta = re.compile(r"\[Subsanaci[oó]n\s+([A-Z0-9]+/\d{4}/\d+)\]", re.I)
 
     @app.get("/cruce/informe", response_class=HTMLResponse)
     def informe(request: Request, tipo: str = "resumen"):

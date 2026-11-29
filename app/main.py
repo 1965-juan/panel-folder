@@ -1318,7 +1318,8 @@ async def api_email_presu(request: Request, oid: int, company: str = "all"):
 
 PLANTILLA_MSG = {"albaran": ("Panel - Mensaje al cliente con albarán", "stock.picking", "folder_albaran_membrete.report_delivery_membrete"),
                  "pedido": ("Panel - Mensaje al cliente con pedido", "sale.order", "sale.report_saleorder"),
-                 "mandato": ("Panel - Orden SEPA para firmar", "sdd.mandate", "account_sepa_direct_debit.sdd_mandate_form_report")}
+                 "mandato": ("Panel - Orden SEPA para firmar", "sdd.mandate", "account_sepa_direct_debit.sdd_mandate_form_report"),
+                 "factura": ("Panel - Mensaje al cliente con factura", "account.move", "account.report_invoice")}
 
 
 def _plantilla_msg(tipo, c):
@@ -2530,7 +2531,8 @@ _venc.setup(app, data_dir=DATA, odoo=odoo, current_user=current_user, scope=scop
 from . import cruce_gimeno as _cruce  # noqa: E402
 
 _cruce.setup(app, data_dir=DATA, odoo=odoo, current_user=current_user, guard=guard, es_admin=es_admin,
-             gimeno_ids=_gimeno_ids, modulos_de=modulos_de)
+             gimeno_ids=_gimeno_ids, modulos_de=modulos_de, plantilla_msg=lambda t, c: _plantilla_msg(t, c),
+             nombre_usuario=nombre_usuario)
 
 # ---------- etiquetas de tienda ----------
 from . import etiquetas as _etq  # noqa: E402

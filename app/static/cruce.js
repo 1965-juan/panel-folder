@@ -1,7 +1,8 @@
 // Cruce de facturas INGRAF ↔ e-Factura Grupo Gimeno: resumen de deuda, bandeja de rechazadas por subsanar, historial
 const CR_BLOQUES = [['no_subida', 'No subidas', '#d93025'], ['rechazada', 'Rechazadas', '#b00020'], ['pendiente', 'Pendientes de conformidad', '#e37400'],
   ['tramite', 'En trámite', '#1a73e8'], ['conforme', 'Conformes para pagar', '#188038']];
-const CR_GEST = { pendiente: ['Por subsanar', '#b00020'], corregida: ['Corregida', '#e37400'], reenviada: ['Reenviada', '#1a73e8'], resuelta: ['Resuelta', '#188038'] };
+const CR_GEST = { pendiente: ['Por subsanar', '#b00020'], escrito: ['Escrito al cliente · esperando respuesta', '#e37400'], contestada: ['💬 El cliente ha contestado', '#1a73e8'],
+  corregida: ['Corregida', '#e37400'], reenviada: ['Reenviada', '#1a73e8'], resuelta: ['Resuelta', '#188038'] };
 let CR = null, CR_T = null, CR_SEL = 'rechazada';
 
 async function crOpen() {
@@ -36,10 +37,16 @@ function crPinta() {
   h += abiertas.map(x => `<div class="cr-r" data-n="${escH(x.numero)}" style="border:1px solid #e4e1da;border-left:5px solid ${CR_GEST[x.gestion][1]};border-radius:8px;padding:10px 12px;margin:6px 0;background:#fff">
       <div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap"><b>${escH(x.numero)} · ${escH(x.cliente)}</b><b>${eur(x.importe)}</b></div>
       <div style="color:#b00020;margin:4px 0">❌ ${escH(x.motivo || 'Rechazada (sin motivo en el portal)')}</div>
-      <small class="muted">Rechazada desde ${escH(fdate(x.primera))}${x.cuando ? ` · ${escH(CR_GEST[x.gestion][0])} por ${escH(x.usuario)} el ${escH(fdate(x.cuando))}` : ''}${x.nota ? ' · ' + escH(x.nota) : ''}</small>
-      <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px">
-        ${['pendiente', 'corregida', 'reenviada'].map(g => `<button class="btn ${x.gestion === g ? '' : 'ghost'}" data-g="${g}">${CR_GEST[g][0]}</button>`).join('')}
-        ${x.move_id ? `<a class="btn ghost" target="_blank" rel="noopener" href="${ODOO}/odoo/account.move/${x.move_id}">Abrir en Odoo</a>` : ''}</div></div>`).join('');
+      <div style="font-weight:600;color:${CR_GEST[x.gestion][1]}">${escH(CR_GEST[x.gestion][0])}</div>
+      <small class="muted">Rechazada desde ${escH(fdate(x.primera))}</small>
+      ${(x.log || []).map(l => `<div style="margin-top:6px;padding:8px 10px;border-radius:8px;background:${l.tipo === 'respuesta' ? '#e8f0fe' : '#f6f4f9'}">
+        <small><b>${l.tipo === 'respuesta' ? '💬 Respuesta de ' + escH(l.quien) : '📨 Enviado por ' + escH(l.quien) + ' a ' + escH(l.para)}</b> · ${escH(fdate(l.fecha))} ${escH(l.fecha.slice(11, 16))}</small>
+        <details ${l.tipo === 'respuesta' ? 'open' : ''}><summary class="muted" style="font-size:12px">${escH(l.asunto || '')}</summary><div style="white-space:pre-wrap;font-size:13px;margin-top:4px">${escH((l.texto || '').slice(0, 3000))}</div></details></div>`).join('')}
+      <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px">
+        ${x.move_id ? `<button class="btn" data-a="ver">📄 Ver factura</button>` : ''}
+        <button class="btn" data-a="escribir">✉️ ${x.log && x.log.length ? 'Volver a escribir al cliente' : 'Escribir al cliente'}</button>
+        ${x.move_id ? `<a class="btn ghost" target="_blank" rel="noopener" href="${ODOO}/odoo/account.move/${x.move_id}">Abrir en Odoo</a>` : ''}</div>
+      <div class="cr-box"></div></div>`).join('');
   if (CR.sin_ord.length) h += `<div style="border:1px solid #e4e1da;border-left:5px solid #e37400;border-radius:8px;padding:10px 12px;margin:6px 0;background:#fff">
       <b>📝 Borradores sin ORD (no se pueden enviar al grupo)</b>
       ${CR.sin_ord.map(b => `<div style="display:flex;justify-content:space-between;gap:8px;margin-top:4px"><a target="_blank" rel="noopener" href="${ODOO}/odoo/account.move/${b.move_id}">${escH(b.cliente)}</a><span>${eur(b.total)}</span></div>`).join('')}</div>`;
@@ -64,11 +71,31 @@ function crPinta() {
   el.innerHTML = h;
   const act = $('#cr-act'); if (act) act.onclick = async () => { act.disabled = true; try { await jpost('/api/cruce/actualizar', {}); crOpen(); } catch (e) { alertBox(e.message); act.disabled = false; } };
   el.querySelectorAll('.cr-b').forEach(b => b.onclick = () => { CR_SEL = b.dataset.b; crPinta(); });
-  el.querySelectorAll('.cr-r [data-g]').forEach(b => b.onclick = async () => {
-    const n = b.closest('.cr-r').dataset.n, g = b.dataset.g;
-    const nota = g === 'pendiente' ? '' : (prompt(g === 'corregida' ? '¿Qué se ha corregido? (opcional)' : '¿Cómo se ha reenviado? (opcional)', '') ?? null);
-    if (nota === null) return;
-    try { await jpost(`/api/cruce/rech/${encodeURIComponent(n)}`, { gestion: g, nota }); crOpen(); } catch (e) { alertBox(e.message); }
+  el.querySelectorAll('.cr-r [data-a]').forEach(b => b.onclick = async () => {
+    const card = b.closest('.cr-r'), n = card.dataset.n, box = card.querySelector('.cr-box'), x = CR.rechazadas.find(r => r.numero === n);
+    if (b.dataset.a === 'ver') {
+      box.innerHTML = box.querySelector('iframe') ? '' : `<iframe src="/api/cruce/factura/${x.move_id}/pdf" style="width:100%;height:75vh;border:1px solid #e4e1da;border-radius:8px;margin-top:8px"></iframe>`;
+      return;
+    }
+    if (box.querySelector('.cr-mail')) { box.innerHTML = ''; return; }
+    box.innerHTML = '<p class="muted">Preparando el correo…</p>';
+    let m; try { m = await api(`/api/cruce/rech/${encodeURIComponent(n)}/correo`); } catch (e) { box.innerHTML = `<p class="err">${escH(e.message)}</p>`; return; }
+    box.innerHTML = `<div class="cr-mail" style="margin-top:8px;border:1px solid #e4e1da;border-radius:8px;padding:10px;background:#fcfbfe;display:grid;gap:6px">
+      <small class="muted">Contacto de la factura: <b>${escH(m.contacto)}</b>${m.para ? '' : ' · ⚠️ no tiene email en la ficha: escríbelo'}</small>
+      <label>Para <input class="cm-para" value="${escH(m.para)}" style="width:100%"></label>
+      <label>Asunto <input class="cm-asu" value="${escH(m.asunto)}" style="width:100%"></label>
+      <textarea class="cm-txt" rows="12" style="width:100%;font:inherit">${escH(m.texto)}</textarea>
+      <small class="muted">Va con la factura en PDF. No quites del asunto la marca ${escH('[Subsanación ' + n + ']')}: así su respuesta llega aquí.</small>
+      <div><button class="btn" data-x="enviar">📨 Enviar</button> <button class="btn ghost" data-x="cancelar">Cancelar</button></div></div>`;
+    box.querySelector('[data-x="cancelar"]').onclick = () => box.innerHTML = '';
+    box.querySelector('[data-x="enviar"]').onclick = async ev => {
+      const para = box.querySelector('.cm-para').value.trim();
+      if (!confirm(`¿Enviar el correo a ${para}?`)) return;
+      ev.target.disabled = true; ev.target.textContent = 'Enviando…';
+      try { await jpost(`/api/cruce/rech/${encodeURIComponent(n)}/escribir`, { para, asunto: box.querySelector('.cm-asu').value, texto: box.querySelector('.cm-txt').value });
+        alertBox(`Enviado a ${para}. Cuando conteste, su respuesta saldrá aquí.`); crOpen(); }
+      catch (e) { alertBox(e.message); ev.target.disabled = false; ev.target.textContent = '📨 Enviar'; }
+    };
   });
   const cfg = $('#cr-cfg'); if (cfg) cfg.onclick = () => {
     $('#cr-cfgbox').innerHTML = `<div style="border:1px solid #e4e1da;border-radius:8px;padding:12px;margin-bottom:12px;background:#fff;max-width:520px">

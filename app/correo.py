@@ -22,6 +22,7 @@ from fastapi.responses import Response
 DISTRI = 1
 GENERICOS = {"gmail.com", "hotmail.com", "hotmail.es", "outlook.com", "outlook.es", "yahoo.es", "yahoo.com", "icloud.com", "live.com", "msn.com", "telefonica.net", "gva.es"}
 CLASES = ["pedido", "presupuesto", "factura_proveedor", "albaran_proveedor", "consulta", "reclamacion", "publicidad", "otro"]
+# «subsanacion» no la decide Claude: la pone el panel cuando el asunto lleva la etiqueta [Subsanación S1/2026/…] del Cruce de facturas
 
 
 def setup(app, *, data_dir: Path, odoo, current_user, scope, guard):
@@ -164,6 +165,21 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard):
             c.execute("INSERT INTO mensajes (id, msgid, cuenta, de, nombre, asunto, fecha, texto, adjuntos, estado, recibido) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
                       (mid, msgid, campos.get("cuenta") or campos.get("to") or "", email, nombre, campos.get("asunto") or campos.get("subject") or "",
                        campos.get("fecha") or campos.get("date") or "", texto[:60000], json.dumps(adj, ensure_ascii=False), "clasificando", time.time()))
+        # respuesta de un cliente a una subsanación de factura rechazada (Cruce de facturas): se enlaza y no hace falta Claude
+        asunto = campos.get("asunto") or campos.get("subject") or ""
+        et = getattr(app.state, "cruce_etiqueta", None)
+        m = et.search(asunto) if et else None
+        if m:
+            num = m.group(1).upper()
+            try:
+                enlazado = app.state.cruce_respuesta(num, email, nombre, asunto, texto, mid)
+            except Exception:
+                enlazado = False
+            with lock, con() as c:
+                c.execute("UPDATE mensajes SET clase='subsanacion', urgencia='alta', resumen=?, que_hacer=?, estado='nuevo' WHERE id=?",
+                          (f"Respuesta a la subsanación de la factura {num} rechazada por el Grupo Gimeno",
+                           "Revisarla en Cruce de facturas › Por subsanar" if enlazado else "Buscar la factura en Cruce de facturas", mid))
+            return {"ok": True, "id": mid, "subsanacion": num}
         threading.Thread(target=clasificar, args=(mid,), daemon=True).start()
         return {"ok": True, "id": mid}
 
