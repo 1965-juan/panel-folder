@@ -103,10 +103,13 @@ class Portal:
         self.c = httpx.Client(base_url=URL, follow_redirects=True, timeout=90,
                               headers={"User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126 Safari/537.36"})
         self.key = ""
+        self.diag = ""
+        self.ult_url = ""
 
     def _post(self, url, datos):
         r = self.c.post(url, data=datos)
         r.raise_for_status()
+        self.ult_url = str(r.url)
         p = _pagina(r.text)
         k = p.inputs.get("RANDOM_KEY")
         if k:
@@ -129,6 +132,9 @@ class Portal:
         html, p = self._post("/servlet/SLoginNew", f)
         if "Usuario conectado" not in html:
             aviso = re.sub(r"\s+", " ", " ".join(re.findall(r"alert\(\s*['\"]([^'\"]{5,160})", html)))[:200]
+            tit = re.sub(r"\s+", " ", (re.search(r"<title>(.*?)</title>", html, re.S | re.I) or [None, ""])[1]).strip()[:80]
+            txt = re.sub(r"\s+", " ", re.sub(r"<script.*?</script>|<style.*?</style>|<[^>]+>", " ", html, flags=re.S | re.I)).strip()
+            self.diag = f"url={self.ult_url} · título={tit} · texto={txt[:400]}"
             raise RuntimeError("No he podido entrar al portal" + (f" (el portal dice: {aviso})" if aviso else "") + ": revisa el usuario y la contraseña en Ajustes")
         return p
 
@@ -289,6 +295,7 @@ def setup(app, data_dir, odoo, current_user, guard, es_admin, gimeno_ids, modulo
         except Exception as e:
             EST["error"] = str(e)[:300]
             EST["fase"] = "Error"
+            EST["diag"] = (po.diag if po else "")[:600]
         finally:
             if po:
                 po.salir()
