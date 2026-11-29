@@ -425,6 +425,26 @@ def setup(app, *, data_dir: Path, odoo, current_user, es_admin, demo):
                 set_ajuste(k, str(b[k]))
         return {"ok": True}
 
+    @app.post("/api/wa/clave")
+    async def wa_clave(request: Request):
+        """Juan pega la API key de 360dialog desde Ajustes del bot; se guarda en el fichero de datos (no se devuelve nunca)."""
+        solo_admin(request)
+        b = await request.json()
+        k = (b.get("clave") or "").strip()
+        if not re.fullmatch(r"[A-Za-z0-9_\-]{20,}", k):
+            raise HTTPException(400, "Esa clave no tiene buena pinta: copia la API key entera, sin espacios")
+        clave_wa_f.write_text(k + "\n")
+        try:
+            os.chmod(clave_wa_f, 0o600)
+        except Exception:
+            pass
+        ok = True
+        try:
+            api_wa("GET", "/v1/configs/webhook")
+        except Exception:
+            ok = False
+        return {"ok": True, "ok_api": ok}
+
     @app.post("/api/wa/registrar-webhook")
     async def wa_registrar(request: Request):
         """Con 360dialog: le dice a WhatsApp a qué dirección pública tiene que mandar los mensajes."""

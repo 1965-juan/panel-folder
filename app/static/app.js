@@ -687,6 +687,9 @@ async function waBotLoad() {
   } catch (e) { alertBox(e.message); }
 }
 $('#b-save').onclick = async () => { await jpost('/api/wa/ajustes', { bot_activo: $('#b-act').checked ? 'si' : 'no', bot_precios: $('#b-pre').checked ? 'si' : 'no', bot_info: $('#b-info').value, llamadas_auto: $('#l-auto').checked ? 'si' : 'no', llamadas_plantilla: $('#l-pl').value.trim(), aviso_texto: $('#l-txt').value }, 'PUT'); alertBox('Guardado'); waBadge(); };
+$('#b-key-go').onclick = async () => { const k = $('#b-key').value.trim(); if (!k) return alertBox('Pega primero la clave');
+  try { const r = await jpost('/api/wa/clave', { clave: k }); $('#b-key').value = ''; $('#b-key-st').textContent = '✅ guardada'; alertBox(r.ok_api ? 'Clave guardada y comprobada con 360dialog ✅' : 'Clave guardada, pero 360dialog no la acepta: revisa que la copiaste entera'); WAST.conectado = true; waBotLoad(); }
+  catch (e) { alertBox(e.message); } };
 $('#b-hook').onclick = async () => { try { await jpost('/api/wa/registrar-webhook', { url_publica: $('#b-url').value.trim() }); alertBox('Conectado: WhatsApp ya enviará los mensajes al panel'); } catch (e) { alertBox(e.message); } };
 
 /* ---------- asistente general (en todas las pantallas) ---------- */
