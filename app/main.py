@@ -2540,6 +2540,11 @@ from . import alta_web as _alta  # noqa: E402
 _alta.setup(app, data_dir=DATA, odoo=odoo, current_user=current_user, es_admin=es_admin,
             grupo_portal=lambda: _grupo_portal(), volcar_favoritos=lambda pid: _volcar_favoritos(pid), etiqueta=lambda n: _etiqueta(n))
 
+# ---------- Zona VIP: portal de clientes (vip.foldercastellon.com) ----------
+from . import zona_vip as _vip  # noqa: E402
+
+_vip.setup(app, odoo=odoo, data_dir=DATA)
+
 # ---------- etiquetas de tienda ----------
 from . import etiquetas as _etq  # noqa: E402
 
