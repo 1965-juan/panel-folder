@@ -534,8 +534,29 @@ async function webVipActividad() {
       <br><small class="muted">${new Date(a.cuando * 1000).toLocaleString('es-ES')}</small></div>`).join('')
       : '<p class="muted">Todavía nadie ha entrado.</p>'}`;
 }
+/* cliente que pide «los códigos de acceso»: se le reenvía el correo para poner su contraseña (o se le crea el acceso) */
+function webReenviar() {
+  if ($('#wa-reenv')) return;
+  const box = document.createElement('section'); box.id = 'wa-reenv'; box.className = 'card'; box.style.margin = '12px 0';
+  box.innerHTML = `<h3 style="margin:0 0 6px">📧 Enviar el acceso a la web a un cliente</h3>
+    <p class="muted" style="margin:0 0 8px">Cuando un cliente pide sus claves: pon su CIF y le llega el correo «Bienvenido a Folder Castellón» para poner su contraseña (vale también para la Zona VIP). Si aún no tenía acceso, se le crea.</p>
+    <div style="display:flex;gap:8px;flex-wrap:wrap"><input id="wr-cif" placeholder="CIF / NIF del cliente" style="min-width:200px">
+    <button class="btn" id="wr-go">📧 Enviar acceso</button></div><div id="wr-res" style="margin-top:8px"></div>`;
+  $('#wc-sec').before(box);
+  const go = async () => {
+    const b = $('#wr-go'), cif = $('#wr-cif').value.trim(); if (!cif) return;
+    b.disabled = true; b.textContent = '⏳ Enviando…';
+    try {
+      const r = await jpost('/api/web/reenviar_acceso', { cif });
+      $('#wr-res').innerHTML = `<div style="background:#e6f4ea;border-radius:8px;padding:6px 10px">✅ <b>${escH(r.cliente)}</b>: ${r.nuevo ? 'acceso creado y' : ''} correo enviado a ${r.enviado_a.map(escH).join(', ')}${r.nuevo ? '' : (r.ya_entro ? ' · ya había entrado alguna vez' : ' · todavía no había entrado nunca')}</div>`;
+      $('#wr-cif').value = '';
+    } catch (e) { $('#wr-res').innerHTML = `<div class="err">${escH(e.message)}</div>`; }
+    b.disabled = false; b.textContent = '📧 Enviar acceso';
+  };
+  $('#wr-go').onclick = go; $('#wr-cif').onkeydown = e => { if (e.key === 'Enter') go(); };
+}
 async function webClientes() {
-  webAltas(); webVipActividad();
+  webReenviar(); webAltas(); webVipActividad();
   $('#wc-sec').hidden = false; $('#wc-t').innerHTML = '<p class="muted">Cargando…</p>';
   let L; try { L = await api('/api/web/clientes_activos'); } catch (e) { $('#wc-t').innerHTML = `<p class="err">${escH(e.message)}</p>`; return; }
   const activos = L.filter(x => x.ultimo).length;
