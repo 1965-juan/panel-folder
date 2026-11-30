@@ -75,7 +75,10 @@ def setup(app, *, odoo, current_user, scope, guard, odoo_url, allowed_companies,
         def run():
             cids = empresas(u)
             dom = [("active", "=", True), "|", "|", "|", ("name", "ilike", q), ("vat", "ilike", q), ("ref", "ilike", q), ("email", "ilike", q)]
-            ps = odoo.search_read("res.partner", dom, ["display_name", "email", "vat", "city", "is_company", "parent_id"], cids, limit=25, order="is_company desc,name")
+            ps = odoo.search_read("res.partner", dom, ["display_name", "email", "vat", "city", "is_company", "parent_id"], cids, limit=40, order="is_company desc,name")
+            # los contactos/direcciones de una empresa que ya sale no se repiten (se eligen luego en «dirección de entrega»)
+            ids = {p["id"] for p in ps}
+            ps = [p for p in ps if not (p.get("parent_id") and p["parent_id"][0] in ids)][:25]
             return [{"id": p["id"], "nombre": p["display_name"], "email": p.get("email") or "", "nif": p.get("vat") or "", "ciudad": p.get("city") or ""} for p in ps]
         return guard(run)
 
