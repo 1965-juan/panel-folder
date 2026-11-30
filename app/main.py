@@ -1524,7 +1524,8 @@ async def admin_reenviar_facturas(request: Request):
     def run():
         mm = odoo.search_read("mail.mail", [("state", "=", "exception"), ("model", "=", "account.move"), ("create_date", ">=", b.get("desde") or "2026-10-01")],
                               ["res_id", "failure_reason"], T, limit=500)
-        ids = sorted({m["res_id"] for m in mm})
+        quitar = {int(x) for x in b.get("excluir") or []}
+        ids = sorted({m["res_id"] for m in mm} - quitar)
         mv = odoo.search_read("account.move", [("id", "in", ids), ("state", "=", "posted")], ["name", "partner_id", "amount_total", "company_id"], T)
         em = {p["id"]: p.get("email") or "" for p in odoo.search_read("res.partner", [("id", "in", [m["partner_id"][0] for m in mv if m.get("partner_id")])], ["email"], T)}
         out = []
