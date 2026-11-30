@@ -555,8 +555,36 @@ function webReenviar() {
   };
   $('#wr-go').onclick = go; $('#wr-cif').onkeydown = e => { if (e.key === 'Enter') go(); };
 }
+/* correos que no existen (rebotan en Brevo): a quién hay que llamar para corregir el email de la ficha */
+async function webRebotes() {
+  let box = $('#wa-reb');
+  if (!box) { box = document.createElement('section'); box.id = 'wa-reb'; box.className = 'card'; box.style.margin = '12px 0'; $('#wc-sec').before(box); }
+  let d; try { d = await api('/api/web/rebotes'); } catch (e) { box.remove(); return; }
+  if (!d.lista.length) { box.remove(); return; }
+  const mal = d.lista.filter(r => !r.corregido);
+  const fila = r => `<tr><td>${escH(r.cliente || '—')}${r.contacto ? `<br><small class="muted">${escH(r.contacto)}</small>` : ''}${r.activo ? '' : ' <small class="muted">(archivado)</small>'}</td>
+      <td style="color:#b3261e">${escH(r.email)}</td><td>${escH(r.telefono)}</td><td>${escH(r.cif)}</td></tr>`;
+  box.innerHTML = `<h3 style="margin:0 0 6px">📭 Correos que no existen <span class="muted" style="font-weight:normal">(${mal.length} por corregir)</span></h3>
+    <p class="muted" style="margin:0 0 8px">Direcciones que han rebotado en las campañas (Brevo, ${escH(d.cuando)}). Llamad al cliente y poned el email bueno en su ficha de Odoo: al corregirlo desaparece de esta lista.</p>
+    <button class="btn" id="reb-pdf">🖨️ Imprimir / PDF</button> <button class="btn" id="reb-ver">Ver lista</button>
+    <div id="reb-tab" hidden style="margin-top:8px;overflow:auto"><table class="tbl" style="width:100%"><tr><th>Cliente</th><th>Email que rebota</th><th>Teléfono</th><th>CIF</th></tr>${mal.map(fila).join('')}</table></div>`;
+  $('#reb-ver').onclick = () => { $('#reb-tab').hidden = !$('#reb-tab').hidden; };
+  $('#reb-pdf').onclick = () => {
+    const w = window.open('', '_blank');
+    w.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>Correos que no existen</title><style>
+      body{font-family:Arial,sans-serif;margin:24px;color:#222}h1{color:#4c1d70;font-size:20px;margin:0}p{color:#555;font-size:13px}
+      table{border-collapse:collapse;width:100%;font-size:12.5px}th{background:#4c1d70;color:#fff;text-align:left;padding:6px}
+      td{border-bottom:1px solid #ddd;padding:6px;vertical-align:top}td.e{color:#b3261e}td.n{width:170px}small{color:#777}
+      </style></head><body><h1>Folder Castellón · Correos de clientes que no existen</h1>
+      <p>${mal.length} direcciones rebotadas en las campañas de Brevo (${escH(d.cuando)}). Llamar al cliente, pedir el email bueno y corregirlo en su ficha de Odoo.</p>
+      <table><tr><th>Cliente</th><th>Email que rebota</th><th>Teléfono</th><th>CIF</th><th class="n">Email nuevo / notas</th></tr>
+      ${mal.map(r => `<tr><td><b>${escH(r.cliente || '—')}</b>${r.contacto ? `<br><small>${escH(r.contacto)}</small>` : ''}</td><td class="e">${escH(r.email)}</td><td>${escH(r.telefono)}</td><td>${escH(r.cif)}</td><td class="n"></td></tr>`).join('')}
+      </table><script>setTimeout(()=>print(),300)<\/script></body></html>`);
+    w.document.close();
+  };
+}
 async function webClientes() {
-  webReenviar(); webAltas(); webVipActividad();
+  webReenviar(); webAltas(); webVipActividad(); webRebotes();
   $('#wc-sec').hidden = false; $('#wc-t').innerHTML = '<p class="muted">Cargando…</p>';
   let L; try { L = await api('/api/web/clientes_activos'); } catch (e) { $('#wc-t').innerHTML = `<p class="err">${escH(e.message)}</p>`; return; }
   const activos = L.filter(x => x.ultimo).length;

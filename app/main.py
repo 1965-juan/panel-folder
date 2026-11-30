@@ -2453,6 +2453,46 @@ async def web_reenviar_acceso(request: Request):
     return guard(run)
 
 
+REBOTES_F = DATA / "correos_rebotados.json"
+
+
+def _rebotes_lista():
+    try:
+        d = json.loads(REBOTES_F.read_text(encoding="utf-8"))
+    except Exception:
+        d = {"emails": [], "cuando": ""}
+    T = [1, 2, 3, 4, 5]
+    res = []
+    for em in d.get("emails", []):
+        ps = odoo.search_read("res.partner", [("email", "=ilike", em), ("active", "in", [True, False])],
+                              ["name", "commercial_partner_id", "phone", "vat", "active"], T, limit=5)
+        if ps:
+            for p in ps:
+                com = p["commercial_partner_id"][1] if p.get("commercial_partner_id") else p["name"]
+                res.append({"email": em, "cliente": com, "contacto": p["name"] if p["name"] != com else "", "telefono": p.get("phone") or "",
+                            "cif": p.get("vat") or "", "partner_id": p["id"], "activo": p.get("active", True), "corregido": False})
+        else:
+            res.append({"email": em, "cliente": "", "contacto": "", "telefono": "", "cif": "", "partner_id": 0, "activo": True, "corregido": True})
+    res.sort(key=lambda r: (r["corregido"], r["cliente"].lower()))
+    return {"cuando": d.get("cuando", ""), "lista": res}
+
+
+@app.post("/api/web/rebotes")
+async def web_rebotes_guardar(request: Request):
+    """{emails:[...]}: direcciones que Brevo marca como «hard bounce» (no existen). Se cruzan con las fichas de Odoo."""
+    _solo_admin(request)
+    b = await request.json()
+    ems = sorted({(e or "").strip().lower() for e in b.get("emails") or [] if "@" in (e or "")})
+    REBOTES_F.write_text(json.dumps({"emails": ems, "cuando": dt.datetime.now().strftime("%d/%m/%Y %H:%M")}), encoding="utf-8")
+    return guard(_rebotes_lista)
+
+
+@app.get("/api/web/rebotes")
+def web_rebotes(request: Request):
+    _solo_admin(request)
+    return guard(_rebotes_lista)
+
+
 @app.post("/api/web/solicitud/{lid}/gestionada")
 def api_web_solicitud_gestionada(request: Request, lid: int):
     """La solicitud del formulario ya se ha atendido (correo, llamada…): se asigna en Odoo y deja nota."""
