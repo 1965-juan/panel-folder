@@ -472,7 +472,13 @@ async function loadWeb(badgeOnly) {
     $('#kw-sol').textContent = d.solicitudes.length; $('#kw-sol-e').textContent = nuevos + ' sin atender · ' + d.spam + ' de spam descartadas';
     fillW('w-sol', d.solicitudes, s => simple(`<div class="c1"><span class="ref">${escH(s.nombre || 'Sin nombre')}</span>${!s.asignado ? '<span class="tag-new">SIN ATENDER</span>' : ''}</div>
       <div class="cli">${escH(s.servicio)}</div><div class="msg">${escH(s.mensaje)}</div>
-      <div class="c3"><span>${escH([s.email, s.telefono].filter(Boolean).join(' · '))}</span><span>${fdate(s.fecha)}</span></div>`, `${ODOO}/odoo/crm.lead/${s.id}`));
+      <div class="c3"><span>${escH([s.email, s.telefono].filter(Boolean).join(' · '))}</span><span>${fdate(s.fecha)}</span></div>
+      ${!s.asignado ? `<div style="margin-top:6px"><button class="btn" data-gest="${s.id}">✓ Ya está gestionada</button></div>` : `<div class="muted" style="margin-top:4px;font-size:12px">✓ Atendida · ${escH(s.asignado)}</div>`}`, `${ODOO}/odoo/crm.lead/${s.id}`));
+    document.querySelectorAll('[data-gest]').forEach(b => b.onclick = async e => {
+      e.preventDefault(); e.stopPropagation(); b.disabled = true; b.textContent = '⏳';
+      try { await jpost(`/api/web/solicitud/${b.dataset.gest}/gestionada`, {}); loadWeb(); }
+      catch (er) { alertBox(er.message); b.disabled = false; b.textContent = '✓ Ya está gestionada'; }
+    });
     fillW('w-ped', d.pedidos, o => simple(`<div class="c1"><span class="ref">${escH(o.ref)}</span><span class="tag-web">WEB</span><b>${eur(o.total)}</b></div>
       <div class="cli">${escH(o.cliente)}</div><div class="c3"><span>${o.estado === 'sale' ? 'Confirmado' : 'Pendiente de confirmar'}</span><span>${fdate(o.fecha)}</span></div>`, `${ODOO}/odoo/sale.order/${o.id}`));
     fillW('w-car', d.carritos, o => simple(`<div class="c1"><span class="ref">${escH(o.cliente)}</span><b>${eur(o.total)}</b></div>

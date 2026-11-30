@@ -2406,6 +2406,24 @@ def _lead_fields(desc):
     return (svc.group(1).strip() if svc else ""), (msg.group(1).strip() if msg else d[:400])
 
 
+@app.post("/api/web/solicitud/{lid}/gestionada")
+def api_web_solicitud_gestionada(request: Request, lid: int):
+    """La solicitud del formulario ya se ha atendido (correo, llamada…): se asigna en Odoo y deja nota."""
+    u = current_user(request)
+
+    def run():
+        cids, _ = scope(u, "all")
+        odoo.call("crm.lead", "write", cids, ids=[lid], vals={"user_id": odoo.uid()})
+        try:
+            odoo.call("crm.lead", "message_post", cids, ids=[lid], body=f"Marcada como atendida desde el panel por {u}.",
+                      message_type="comment", subtype_xmlid="mail.mt_note")
+        except Exception:
+            pass
+        return {"ok": True}
+
+    return guard(run)
+
+
 @app.get("/api/web")
 def api_web(request: Request):
     u = current_user(request)
