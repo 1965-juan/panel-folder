@@ -2406,6 +2406,53 @@ def _lead_fields(desc):
     return (svc.group(1).strip() if svc else ""), (msg.group(1).strip() if msg else d[:400])
 
 
+@app.post("/api/web/reenviar_acceso")
+async def web_reenviar_acceso(request: Request):
+    """{partner_id | cif}: vuelve a mandar al cliente el correo «Bienvenido a Folder Castellón: activa tu acceso»
+    (plantilla 56, con enlace nuevo para poner contraseña). Si aún no tiene usuario, se lo crea (Odoo manda el mismo correo)."""
+    _solo_admin(request)
+    b = await request.json()
+    T = [1, 2, 3, 4, 5]
+
+    def run():
+        if b.get("partner_id"):
+            dom = [("id", "=", int(b["partner_id"]))]
+        else:
+            cif = re.sub(r"[^A-Za-z0-9]", "", b.get("cif") or "").upper()
+            if len(cif) < 8:
+                raise HTTPException(400, "Falta el cliente o el CIF")
+            dom = ["|", ("vat", "=ilike", cif), ("vat", "=ilike", "ES" + cif)]
+        ps = odoo.search_read("res.partner", dom + [("parent_id", "=", False)], ["name", "email", "user_ids"], T, limit=2)
+        if not ps:
+            raise HTTPException(404, "No encuentro ese cliente en Odoo")
+        p = ps[0]
+        users = odoo.search_read("res.users", [("partner_id", "child_of", p["id"]), ("active", "=", True)], ["login", "login_date"], T, limit=10)
+        if not users:
+            em = (p.get("email") or "").strip().lower()
+            if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[A-Za-z]{2,}", em):
+                raise HTTPException(400, f"{p['name']} no tiene un email válido en la ficha")
+            portal, campo = _grupo_portal()
+            odoo.call("res.users", "create", [1], vals_list=[{"name": p["name"], "login": em, "partner_id": p["id"], "company_id": 1,
+                                                               "company_ids": [[6, 0, [1]]], campo: [[6, 0, [portal]]]}])
+            try:
+                _volcar_favoritos(p["id"])
+            except Exception:
+                pass
+            return {"cliente": p["name"], "enviado_a": [em], "nuevo": True}
+        env = []
+        for u in users:
+            odoo.call("mail.template", "send_mail", [1], ids=[56], res_id=u["id"], force_send=True)
+            env.append(u["login"])
+        try:
+            odoo.call("res.partner", "message_post", T, ids=[p["id"]], body="Reenviado el correo de acceso a la web desde el panel.",
+                      message_type="comment", subtype_xmlid="mail.mt_note")
+        except Exception:
+            pass
+        return {"cliente": p["name"], "enviado_a": env, "nuevo": False, "ya_entro": any(u.get("login_date") for u in users)}
+
+    return guard(run)
+
+
 @app.post("/api/web/solicitud/{lid}/gestionada")
 def api_web_solicitud_gestionada(request: Request, lid: int):
     """La solicitud del formulario ya se ha atendido (correo, llamada…): se asigna en Odoo y deja nota."""
