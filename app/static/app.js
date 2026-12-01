@@ -360,7 +360,9 @@ function dAcciones(c, d) {
     h += `<div class="d-msg" style="border:1px solid var(--line,#e4e1da);border-radius:10px;padding:10px 12px;margin:10px 0">
       <button class="btn" id="m-abre">✉️ Escribir al cliente</button>
       <div id="m-form" hidden style="margin-top:8px">
-        <label style="display:block;margin:4px 0">Para <input style="width:100%;box-sizing:border-box" id="m-para" value="${escH(d.email || '')}" placeholder="email del cliente (puedes poner varios separados por coma)"></label>
+        <div style="margin:4px 0"><b>Para</b><div id="m-lista"><small class="muted">Cargando los emails del cliente…</small></div>
+        <label style="display:block;margin:4px 0">Otro email <input style="width:100%;box-sizing:border-box" id="m-para" placeholder="persona que compra (puedes poner varios separados por coma)"></label>
+        <div id="m-gu"></div></div>
         <label style="display:block;margin:4px 0">Asunto <input style="width:100%;box-sizing:border-box" id="m-asu" value="${escH(`Su pedido ${c.ref} · Folder Castellón`)}"></label>
         <div class="marcas" style="margin:6px 0">${[
           ['📄 Falta la ORD', 'Para poder facturar su pedido nos falta el número de pedido (ORD). ¿Nos lo puede facilitar respondiendo a este correo?'],
@@ -403,18 +405,29 @@ function dAcciones(c, d) {
   }
   A.innerHTML = h;
   const mab = $('#m-abre'); if (mab) {
-    mab.onclick = () => { $('#m-form').hidden = !$('#m-form').hidden; if (!$('#m-form').hidden) $('#m-txt').focus(); };
+    mab.onclick = async () => {
+      $('#m-form').hidden = !$('#m-form').hidden; if ($('#m-form').hidden) return; $('#m-txt').focus();
+      if ($('#m-lista').dataset.ok) return;
+      let L = []; try { L = await api(`/api/ventas/${c.id}/correos?company=${company}`); } catch (e) { }
+      $('#m-lista').dataset.ok = 1;
+      $('#m-lista').innerHTML = L.map((x, i) => `<label style="display:block;margin:3px 0"><input type="checkbox" class="m-em" value="${escH(x.email)}" ${i === 0 ? 'checked' : ''}>
+        <b>${escH(x.email)}</b> <small class="muted">· ${escH(x.nombre)}${x.cargo ? ' · ' + escH(x.cargo) : ''}</small></label>`).join('') || '<small class="muted">El cliente no tiene ningún email guardado: escríbelo abajo.</small>';
+      $('#m-gu').innerHTML = htmlGuardaEmail('wg', !L.some(x => x.nombre === 'Ficha de la empresa'));
+      wireGuardaEmail($('#m-gu'), 'wg');
+    };
     A.querySelectorAll('[data-txt]').forEach(b => b.onclick = () => { const t = $('#m-txt'); t.value = t.value.replace(/\s*$/, '') + (t.value.trim().endsWith(':') ? '\n\n' : '\n\n') + b.dataset.txt + '\n'; t.focus(); });
     $('#m-env').onclick = async () => {
-      const para = $('#m-para').value.trim(), adj = $('#m-adj').value, txt = $('#m-txt').value.trim();
-      if (!para) { alertBox('Pon el email del cliente'); return; }
+      const otros = $('#m-para').value.split(/[,;\s]+/).map(x => x.trim()).filter(x => x.includes('@'));
+      const para = [...document.querySelectorAll('#m-lista .m-em:checked')].map(x => x.value).concat(otros).join(', '), adj = $('#m-adj').value, txt = $('#m-txt').value.trim();
+      if (!para) { alertBox('Marca o escribe el email del cliente'); return; }
       if (txt.replace(/^Buenos días:?/i, '').trim().length < 3) { alertBox('Escribe el mensaje'); return; }
       if (!confirm(`¿Enviar el mensaje a ${para}${adj ? ' con ' + $('#m-adj').selectedOptions[0].textContent.replace('📎 ', '') : ''}?`)) return;
       const b = $('#m-env'); b.disabled = true; b.textContent = 'Enviando…';
       try {
         await jpost(`/api/ventas/${c.id}/mensaje?company=${company}`, { para, asunto: $('#m-asu').value, texto: txt,
           adjunto: adj.startsWith('albaran') ? 'albaran' : adj, albaran_id: adj.startsWith('albaran') ? +adj.split(':')[1] : 0 });
-        alertBox(`Mensaje enviado a ${para}`); b.textContent = '✅ Enviado'; $('#m-form').hidden = true;
+        const g = await guardaEmail($('#m-gu'), 'wg', c.id, otros);
+        alertBox(`Mensaje enviado a ${para}${g ? '\n' + g : ''}`); b.textContent = '✅ Enviado'; $('#m-form').hidden = true;
       } catch (e) { alertBox(e.message); b.disabled = false; b.textContent = '📨 Enviar desde info@foldercastellon.es'; }
     };
   }
