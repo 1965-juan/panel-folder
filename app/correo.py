@@ -37,6 +37,8 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard):
     lock = threading.Lock()
     http = httpx.Client(timeout=180)
     modelo = os.environ.get("PANEL_MODEL", "claude-sonnet-5-5")
+    # clasificar un correo es fácil: modelo barato (leer el PDF de una factura sigue con el bueno)
+    modelo_clasificar = os.environ.get("PANEL_MODEL_CORREO", "claude-haiku-5-5")
 
     def con():
         c = sqlite3.connect(db, timeout=20)
@@ -69,8 +71,8 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard):
         except Exception:
             return False
 
-    def claude(system, msgs, tools=None, max_tokens=3000):
-        body = {"model": modelo, "max_tokens": max_tokens, "system": system, "messages": msgs}
+    def claude(system, msgs, tools=None, max_tokens=3000, model=None):
+        body = {"model": model or modelo, "max_tokens": max_tokens, "system": system, "messages": msgs}
         if tools:
             body["tools"] = tools
         r = http.post(os.environ.get("ANTHROPIC_BASE_URL", "https://api.anthropic.com") + "/v1/messages",
@@ -99,7 +101,7 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard):
                            '"datos": {' + DATOS_PROV + '} (solo si es factura_proveedor o vencimiento_proveedor; si no, null)}. '
                            "pedido = un cliente nos pide material; presupuesto = nos pide precio; factura_proveedor / albaran_proveedor = un proveedor nos manda su factura o albarán; "
                            "vencimiento_proveedor = un proveedor nos avisa de un recibo emitido o nos manda un listado de vencimientos o facturas pendientes de pago."}],
-                         max_tokens=1200)
+                         max_tokens=1200, model=modelo_clasificar)
             d = json_de("".join(b.get("text", "") for b in res.get("content", []) if b.get("type") == "text"))
             # factura de proveedor que solo viene en el PDF: se leen los datos del PDF (solo en este caso, para no gastar)
             if d.get("clase") in ("factura_proveedor", "vencimiento_proveedor") and not ((d.get("datos") or {}).get("documentos")):
@@ -211,8 +213,33 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard):
                           (f"Respuesta a la subsanación de la factura {num} rechazada por el Grupo Gimeno",
                            "Revisarla en Cruce de facturas › Por subsanar" if enlazado else "Buscar la factura en Cruce de facturas", mid))
             return {"ok": True, "id": mid, "subsanacion": num}
+        # boletines y publicidad: se apartan sin gastar en Claude
+        if es_boletin(email, asunto, texto, adj):
+            with lock, con() as c:
+                c.execute("UPDATE mensajes SET clase='publicidad', urgencia='baja', resumen=?, que_hacer='', estado='hecho' WHERE id=?",
+                          ("Boletín o publicidad (apartado sin pasar por Claude)", mid))
+            return {"ok": True, "id": mid, "publicidad": True}
         threading.Thread(target=clasificar, args=(mid,), daemon=True).start()
         return {"ok": True, "id": mid}
+
+    BAJA = re.compile(r"darse de baja|darte de baja|date de baja|cancelar (la |tu )?suscripci|anular (la )?suscripci|unsubscribe|"
+                      r"no deseas recibir|no quieres recibir|ver (este correo |el correo |este email )?en (el|tu) navegador|view (it )?in (your )?browser|"
+                      r"gestionar (tus )?preferencias|newsletter", re.I)
+    NEGOCIO = re.compile(r"pedido|presupuesto|factura|albar[aá]n|vencimiento|recibo|reclamaci|pago|oferta para usted personalizada", re.I)
+
+    def es_boletin(email, asunto, texto, adj):
+        """Correo masivo: trae enlace de baja/«ver en el navegador», no trae PDF y el asunto no habla de pedidos ni facturas.
+        También si ese remitente ya nos ha mandado 3 publicidades y nada útil."""
+        if any((a.get("nombre") or "").lower().endswith(".pdf") for a in adj) or NEGOCIO.search(asunto or ""):
+            return False
+        if BAJA.search((texto or "")[-6000:]) or BAJA.search((texto or "")[:1500]):
+            return True
+        try:
+            with con() as c:
+                r = c.execute("SELECT SUM(clase='publicidad'), SUM(clase NOT IN ('publicidad','otro') AND clase IS NOT NULL) FROM mensajes WHERE de=?", (email,)).fetchone()
+            return bool(r and (r[0] or 0) >= 3 and not (r[1] or 0))
+        except Exception:
+            return False
 
     # ---------- lectura directa de las cuentas (IMAP), sin n8n ----------
     cuentas_f = data_dir / "correo_cuentas.txt"
