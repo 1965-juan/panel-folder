@@ -1277,6 +1277,35 @@ def vista_email(request: Request, oid: int, tipo: str = "presupuesto", company: 
                         f'<title>Vista previa del email</title></head><body style="margin:0;background:#fff">{cab}<div style="padding:16px">{m.get("body") or ""}</div></body></html>')
 
 
+@app.get("/api/ventas/{oid}/correos")
+def api_correos_cliente(request: Request, oid: int, company: str = "all"):
+    """Todos los emails de la empresa del pedido y de sus contactos, para elegir a quién se manda."""
+    u = current_user(request)
+
+    def run():
+        cids, cd = scope(u, company)
+        so = odoo.search_read("sale.order", cd + [("id", "=", oid)], ["partner_id", "company_id"], cids)
+        if not so:
+            raise HTTPException(404, "No encontrado")
+        T = [1, 2, 3, 4, 5]
+        p = odoo.search_read("res.partner", [("id", "=", so[0]["partner_id"][0])], ["commercial_partner_id"], T)[0]
+        com = p["commercial_partner_id"][0]
+        ps = odoo.search_read("res.partner", ["|", ("id", "=", com), ("parent_id", "=", com), ("email", "!=", False)],
+                              ["name", "email", "type", "function", "parent_id"], T, limit=60)
+        out, vistos = [], set()
+        for x in sorted(ps, key=lambda x: (x["id"] != so[0]["partner_id"][0], x["id"] != com, x["name"].lower())):
+            for e in re.split(r"[,;\s]+", x["email"] or ""):
+                e = e.strip().lower()
+                if "@" in e and e not in vistos:
+                    vistos.add(e)
+                    out.append({"email": e, "nombre": x["name"] if x.get("parent_id") else "Ficha de la empresa",
+                                "cargo": x.get("function") or {"invoice": "facturación", "delivery": "entrega"}.get(x.get("type"), ""),
+                                "del_pedido": x["id"] == so[0]["partner_id"][0]})
+        return out
+
+    return guard(run)
+
+
 @app.post("/api/ventas/{oid}/email")
 async def api_email_presu(request: Request, oid: int, company: str = "all"):
     """{tipo}: 'presupuesto' manda el presupuesto en PDF al cliente; 'sin_confirmar' le pregunta si lo archivamos o necesita cambios."""
@@ -1299,19 +1328,35 @@ async def api_email_presu(request: Request, oid: int, company: str = "all"):
             raise HTTPException(404, "No encontrado")
         so = so[0]
         c = so["company_id"][0]
-        em = odoo.search_read("res.partner", [("id", "=", so["partner_id"][0])], ["email"], [c] + [x for x in cids if x != c])
-        if not em or not em[0].get("email"):
-            raise HTTPException(400, "El cliente no tiene email en su ficha")
+        # a quién: los correos que se elijan en el panel (contactos de la empresa o uno escrito a mano); si no, el de la ficha
+        para = [e.strip().lower() for e in (b.get("para") or []) if isinstance(e, str)]
+        para = list(dict.fromkeys(e for e in para if re.fullmatch(r"[^@\s,;]+@[^@\s,;]+\.[A-Za-z]{2,}", e)))
+        if b.get("para") and not para:
+            raise HTTPException(400, "Ningún email válido")
+        if not para:
+            em = odoo.search_read("res.partner", [("id", "=", so["partner_id"][0])], ["email"], [c] + [x for x in cids if x != c])
+            if not em or not em[0].get("email"):
+                raise HTTPException(400, "El cliente no tiene email en su ficha")
+            para = [em[0]["email"]]
         tpl = odoo.search_read("mail.template", [("model", "=", "sale.order"), ("name", "=", plantillas[tipo])], ["id"], [c], limit=1)
         if not tpl:
             raise HTTPException(400, f"No encuentro la plantilla «{plantillas[tipo]}» en Odoo")
-        odoo.call("mail.template", "send_mail", [c], ids=[tpl[0]["id"]], res_id=oid, force_send=True, email_values={"email_from": "Folder Castellón <info@foldercastellon.es>", "reply_to": "info@foldercastellon.es"})
+        ev = {"email_from": "Folder Castellón <info@foldercastellon.es>", "reply_to": "info@foldercastellon.es"}
+        if b.get("para"):
+            ev.update({"email_to": ",".join(para), "recipient_ids": [], "email_cc": ""})
+        odoo.call("mail.template", "send_mail", [c], ids=[tpl[0]["id"]], res_id=oid, force_send=True, email_values=ev)
+        if b.get("para"):
+            try:
+                odoo.call("sale.order", "message_post", [c], ids=[oid], body=f"Email «{plantillas[tipo]}» enviado desde el panel a: {', '.join(para)}",
+                          message_type="comment", subtype_xmlid="mail.mt_note")
+            except Exception:
+                pass
         if tipo == "presupuesto" and so["state"] == "draft":
             try:
                 odoo.call("sale.order", "write", [c], ids=[oid], vals={"state": "sent"})
             except Exception:
                 pass
-        return {"ok": True, "pedido": so["name"], "email": em[0]["email"]}
+        return {"ok": True, "pedido": so["name"], "email": ", ".join(para)}
 
     return guard(run)
 

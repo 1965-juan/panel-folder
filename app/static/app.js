@@ -420,15 +420,31 @@ function dAcciones(c, d) {
       if (r.albaranes) r.albaranes.forEach(a => window.open(albPdf(a.id, r.cid), '_blank')); }
     catch (e) { alertBox(e.message); x.disabled = false; }
   });
-  A.querySelectorAll('[data-m]').forEach(m => m.onclick = async () => {
-    const txt = m.dataset.m === 'presupuesto' ? `¿Enviar el presupuesto ${c.ref} en PDF a ${d.email}?`
-      : m.dataset.m === 'preparacion' ? `¿Avisar a ${d.email} de que su pedido ${c.ref} se está preparando?`
-      : `¿Enviar a ${d.email} el aviso de que no hemos recibido confirmación de ${c.ref}?`;
-    if (!confirm(txt)) return;
-    const t0 = m.textContent; m.disabled = true; m.textContent = 'Enviando…';
-    try { await jpost(`/api/ventas/${c.id}/email?company=${company}`, { tipo: m.dataset.m }); m.textContent = '✅ Enviado'; alertBox(`Email enviado a ${d.email}`); load(); }
-    catch (e) { alertBox(e.message); m.disabled = false; m.textContent = t0; }
-  });
+  // antes de enviar: elegir a quién (todos los emails de la empresa y sus contactos, o uno escrito a mano)
+  A.querySelectorAll('[data-m]').forEach(m => { m.disabled = false; m.onclick = async () => {
+    const tipo = m.dataset.m, que = tipo === 'presupuesto' ? `el presupuesto ${c.ref} en PDF` : tipo === 'preparacion' ? `el aviso de que ${c.ref} se está preparando` : `el aviso de que no hemos recibido confirmación de ${c.ref}`;
+    let box = m.parentElement.querySelector('.m-para');
+    if (box) { box.remove(); return; }
+    box = document.createElement('div'); box.className = 'm-para';
+    box.style.cssText = 'border:1px solid #d9cde8;border-radius:10px;padding:8px 10px;margin:8px 0;background:#faf7fd';
+    box.innerHTML = '<small class="muted">Cargando los emails del cliente…</small>';
+    m.after(box);
+    let L = []; try { L = await api(`/api/ventas/${c.id}/correos?company=${company}`); } catch (e) { }
+    box.innerHTML = `<b>¿A quién se lo enviamos?</b> <small class="muted">(${escH(que)})</small>
+      ${L.map((x, i) => `<label style="display:block;margin:3px 0"><input type="checkbox" value="${escH(x.email)}" ${i === 0 && !L.some(y => y.del_pedido && y !== x) ? 'checked' : ''}>
+        <b>${escH(x.email)}</b> <small class="muted">· ${escH(x.nombre)}${x.cargo ? ' · ' + escH(x.cargo) : ''}${x.del_pedido ? ' · contacto del presupuesto' : ''}</small></label>`).join('') || '<small class="muted">El cliente no tiene ningún email guardado.</small>'}
+      <label style="display:block;margin:6px 0 4px">Otro email <input class="m-otro" placeholder="persona que compra (puedes poner varios separados por coma)" style="width:100%;box-sizing:border-box"></label>
+      <button class="ac-go m-ok">📨 Enviar</button> <small class="muted">sale desde info@foldercastellon.es</small>`;
+    box.querySelector('.m-ok').onclick = async ev => {
+      const para = [...box.querySelectorAll('input[type=checkbox]:checked')].map(x => x.value)
+        .concat(box.querySelector('.m-otro').value.split(/[,;\s]+/).map(x => x.trim()).filter(x => x.includes('@')));
+      if (!para.length) { alertBox('Marca o escribe al menos un email'); return; }
+      if (!confirm(`¿Enviar ${que} a ${para.join(', ')}?`)) return;
+      const b = ev.target; b.disabled = true; b.textContent = 'Enviando…';
+      try { const r = await jpost(`/api/ventas/${c.id}/email?company=${company}`, { tipo, para }); alertBox(`Email enviado a ${r.email}`); box.remove(); m.textContent = '✅ Enviado'; load(); }
+      catch (e) { alertBox(e.message); b.disabled = false; b.textContent = '📨 Enviar'; }
+    };
+  }; });
   const fe = $('#f-emp'); if (fe) fe.onchange = () => { const e = (d.empresas || []).find(x => x.id === +fe.value); $('#f-dia').innerHTML = (e ? e.diarios : []).map(j => `<option value="${j.id}">${escH(j.nombre)}</option>`).join(''); };
   const fac = async borrador => {
     const ref = ($('#f-ref').value || '').trim(), env = $('#f-env').checked && !borrador;
