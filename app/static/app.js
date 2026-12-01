@@ -57,6 +57,7 @@ function card(c) {
   if (c.model === 'account.move' && !c.borrador) d.querySelector('.c3').insertAdjacentHTML('afterend', c.fac_enviada
     ? '<div title="Factura enviada al cliente" style="margin-top:5px;font-size:12px;color:#1e7a3c;font-weight:600"><span style="display:inline-block;background:#1e9e4a;color:#fff;border-radius:3px;width:15px;height:15px;line-height:15px;text-align:center;font-size:11px;font-weight:700;vertical-align:-2px;margin-right:4px">✓</span>Enviada</div>'
     : '<div title="Esta factura no se ha enviado al cliente" style="margin-top:5px;font-size:12px;color:#b00020;font-weight:700"><span style="display:inline-block;border:2px solid #b00020;border-radius:3px;width:11px;height:11px;vertical-align:-2px;margin-right:4px"></span>Sin enviar</div>');
+  if (c.reclamada) d.insertAdjacentHTML('beforeend', `<div title="Pago reclamado al cliente por email" style="margin-top:3px;font-size:12px;color:#a35a00;font-weight:600"><span style="display:inline-block;background:#f39200;color:#fff;border-radius:3px;width:15px;height:15px;line-height:15px;text-align:center;font-size:10px;vertical-align:-2px;margin-right:4px">🔔</span>Reclamada ${fdate(c.reclamada)}${c.reclamaciones > 1 ? ` (${c.reclamaciones}ª vez)` : ''}</div>`);
   if (c.web) d.querySelector('.ref').insertAdjacentHTML('afterend', '<span class="tag-web">WEB</span>');
   if (/^\s*transferencia\s*$/i.test(c.pago || '') && (c.estado === 'servido' || (c.estado === 'pedido' && c.entrega === 'partial')))
     d.querySelector('.cli').insertAdjacentHTML('afterend', `<div class="marcas"><span class="mk mk-rec" style="background:#ffe08a;color:#5a3d00;font-weight:700">💶 TRANSFERENCIA · facturar ya${c.entrega === 'partial' ? ' (falta servir algo)' : ''}</span></div>`);
@@ -258,27 +259,48 @@ async function dFacturaEmail(box, c) {
   };
   const P = box.querySelector('.m-para');
   let L = [];
-  try { L = (await api(`${base}/correos?company=${company}`)).emails || []; } catch (e) { P.innerHTML = `<small class="muted">${escH(e.message)}</small>`; return; }
+  let R = {};
+  try { R = await api(`${base}/correos?company=${company}`); L = R.emails || []; } catch (e) { P.innerHTML = `<small class="muted">${escH(e.message)}</small>`; return; }
+  const ibanTxt = R.iban ? R.iban.replace(/\s+/g, '').replace(/(.{4})/g, '$1 ').trim() : '';
+  const TXT_FAC = 'Adjuntamos la factura solicitada.';
+  const TXT_REC = `Revisando nuestras cuentas, no nos consta el pago de la factura ${c.ref}${R.fecha ? ` de fecha ${fdate(R.fecha)}` : ''}, por importe de ${eur(R.pendiente || c.pendiente)}${R.vence ? ` y vencimiento ${fdate(R.vence)}` : ''}.
+
+Se la volvemos a adjuntar por si no les hubiera llegado por correo electrónico.
+
+${ibanTxt ? `Pueden realizar el ingreso en la cuenta ${ibanTxt} (${R.empresa}), indicando el número de factura.` : 'Pueden realizar el ingreso por transferencia indicando el número de factura.'}
+
+Si ya la han abonado, les rogamos que ignoren este mensaje y disculpen las molestias.`;
+  const vencida = !!c.vencida;
   const marcado = L.findIndex(x => x.cargo === 'facturación'), def = marcado >= 0 ? marcado : 0;
   P.innerHTML = `<b>📧 Enviar ${escH(c.ref)} por email</b> <small class="muted">(va la factura en PDF adjunta)</small>
+    <div style="margin:6px 0"><label style="margin-right:12px"><input type="radio" name="f-tipo" value="factura" ${vencida ? '' : 'checked'}> Enviar la factura</label>
+      <label><input type="radio" name="f-tipo" value="reclamar" ${vencida ? 'checked' : ''}> 🔔 Reclamar el pago</label>${c.reclamada ? ` <small class="muted">· ya reclamada el ${fdate(c.reclamada)}${c.reclamaciones > 1 ? ` (${c.reclamaciones} veces)` : ''}</small>` : ''}
+      ${!ibanTxt ? '<div><small style="color:#b00020">No encuentro la cuenta bancaria de esta empresa: revisa el texto antes de enviar.</small></div>' : ''}</div>
     ${L.map((x, i) => `<label style="display:block;margin:3px 0"><input type="checkbox" value="${escH(x.email)}" ${i === def ? 'checked' : ''}>
       <b>${escH(x.email)}</b> <small class="muted">· ${escH(x.nombre)}${x.cargo ? ' · ' + escH(x.cargo) : ''}</small></label>`).join('') || '<small class="muted">El cliente no tiene ningún email guardado.</small>'}
     <label style="display:block;margin:6px 0 4px">Otro email <input class="m-otro" placeholder="puedes poner varios separados por coma" style="width:100%;box-sizing:border-box"></label>
     ${htmlGuardaEmail('fg', !L.some(x => x.nombre === 'Ficha de la empresa'))}
     <label style="display:block;margin:6px 0 4px">Texto del email <small class="muted">(puedes añadir lo que te hayan pedido)</small>
-      <textarea class="m-nota" rows="4" style="width:100%;box-sizing:border-box;font:inherit;padding:6px;border-radius:8px;border:1px solid #ccc">Adjuntamos la factura solicitada.</textarea></label>
+      <textarea class="m-nota" rows="4" style="width:100%;box-sizing:border-box;font:inherit;padding:6px;border-radius:8px;border:1px solid #ccc"></textarea></label>
     <button class="ac-go m-ok">📨 Enviar factura</button> <small class="muted">sale desde la cuenta info de Folder</small>`;
   wireGuardaEmail(P, 'fg');
+  const tipo = () => (P.querySelector('[name=f-tipo]:checked') || {}).value || 'factura';
+  const ponTipo = () => { const t = tipo(), ta = P.querySelector('.m-nota');
+    ta.value = t === 'reclamar' ? TXT_REC : TXT_FAC; ta.rows = t === 'reclamar' ? 9 : 4;
+    P.querySelector('.m-ok').textContent = t === 'reclamar' ? '🔔 Enviar reclamación' : '📨 Enviar factura'; };
+  P.querySelectorAll('[name=f-tipo]').forEach(r => r.onchange = ponTipo);
+  ponTipo();
   P.querySelector('.m-ok').onclick = async ev => {
     const otros = P.querySelector('.m-otro').value.split(/[,;\s]+/).map(x => x.trim()).filter(x => x.includes('@'));
     const para = [...P.querySelectorAll('input[type=checkbox]:checked')].map(x => x.value).concat(otros);
     if (!para.length) { alertBox('Marca o escribe al menos un email'); return; }
-    if (!confirm(`¿Enviar la factura ${c.ref} a ${para.join(', ')}?`)) return;
+    const t = tipo();
+    if (!confirm(`¿${t === 'reclamar' ? 'Reclamar el pago de' : 'Enviar'} la factura ${c.ref} a ${para.join(', ')}?`)) return;
     const b = ev.target; b.disabled = true; b.textContent = 'Enviando…';
-    try { const r = await jpost(`${base}/email?company=${company}`, { para, texto: P.querySelector('.m-nota').value });
+    try { const r = await jpost(`${base}/email?company=${company}`, { para, tipo: t, texto: P.querySelector('.m-nota').value });
       const g = await guardaEmail(P, 'fg', c.id, otros, base);
-      alertBox(`Factura enviada a ${r.para}${g ? '\n' + g : ''}`); b.textContent = '✅ Enviada · enviar otra vez'; b.disabled = false; load(); }
-    catch (e) { alertBox(e.message); b.disabled = false; b.textContent = '📨 Enviar factura'; }
+      alertBox(`${t === 'reclamar' ? 'Reclamación' : 'Factura'} enviada a ${r.para}${g ? '\n' + g : ''}`); b.textContent = '✅ Enviada · enviar otra vez'; b.disabled = false; load(); }
+    catch (e) { alertBox(e.message); b.disabled = false; b.textContent = t === 'reclamar' ? '🔔 Enviar reclamación' : '📨 Enviar factura'; }
   };
 }
 

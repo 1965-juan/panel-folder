@@ -1006,6 +1006,21 @@ def ventas_datos(u, company="all", q=""):
             "vencida": bool(r.get("invoice_date_due") and r["invoice_date_due"] < today),
             "fac_enviada": bool(r.get("is_move_sent")),
         } for r in inv]
+        # reclamaciones de pago enviadas desde el panel: fecha de la última y cuántas
+        if facturas:
+            try:
+                rec = odoo.search_read("mail.message", [("model", "=", "account.move"), ("res_id", "in", [f["id"] for f in facturas]),
+                                                        ("body", "ilike", "Reclamación de pago enviada desde el panel")],
+                                       ["res_id", "date"], cids, limit=2000, order="date desc")
+                rmap = {}
+                for m in rec:
+                    x = rmap.setdefault(m["res_id"], [m["date"][:10], 0])
+                    x[1] += 1
+                for f in facturas:
+                    if f["id"] in rmap:
+                        f["reclamada"], f["reclamaciones"] = rmap[f["id"]]
+            except Exception:
+                pass
         # facturas que se han quedado en borrador (normalmente por falta de la ORD / referencia del cliente): sin validar ni enviar
         bor = odoo.search_read(
             "account.move",
@@ -1570,11 +1585,25 @@ def _factura_y_emails(u, fid, company):
     """La factura (si el usuario la puede ver) y todos los emails de la empresa del cliente y sus contactos."""
     cids, cd = scope(u, company)
     mv = odoo.search_read("account.move", cd + [("id", "=", fid), ("move_type", "in", ["out_invoice", "out_refund"])],
-                          ["name", "state", "partner_id", "company_id", "amount_total", "invoice_date", "move_type"], cids)
+                          ["name", "state", "partner_id", "company_id", "amount_total", "amount_residual", "invoice_date",
+                           "invoice_date_due", "move_type", "partner_bank_id"], cids)
     if not mv:
         raise HTTPException(404, "No encuentro la factura")
     mv = mv[0]
     T = [1, 2, 3, 4, 5]
+    # cuenta donde nos tienen que pagar: la de la factura o, si no tiene, la del diario de banco de esa empresa
+    iban = ""
+    try:
+        if mv.get("partner_bank_id"):
+            iban = odoo.search_read("res.partner.bank", [("id", "=", mv["partner_bank_id"][0])], ["acc_number"], T)[0]["acc_number"]
+        else:
+            j = odoo.search_read("account.journal", [("type", "=", "bank"), ("company_id", "=", mv["company_id"][0]), ("bank_account_id", "!=", False)],
+                                 ["bank_account_id"], T, limit=1, order="sequence")
+            if j:
+                iban = odoo.search_read("res.partner.bank", [("id", "=", j[0]["bank_account_id"][0])], ["acc_number"], T)[0]["acc_number"]
+    except Exception:
+        pass
+    mv["iban"] = iban or ""
     pid = mv["partner_id"][0]
     com = odoo.search_read("res.partner", [("id", "=", pid)], ["commercial_partner_id"], T)[0]["commercial_partner_id"][0]
     ps = odoo.search_read("res.partner", ["|", ("id", "=", com), ("parent_id", "=", com), ("email", "!=", False)],
@@ -1597,7 +1626,9 @@ def api_factura_correos(request: Request, fid: int, company: str = "all"):
 
     def run():
         mv, out = _factura_y_emails(u, fid, company)
-        return {"factura": mv["name"], "estado": mv["state"], "emails": out}
+        return {"factura": mv["name"], "estado": mv["state"], "emails": out, "iban": mv["iban"], "empresa": mv["company_id"][1],
+                "fecha": mv.get("invoice_date") or "", "vence": mv.get("invoice_date_due") or "",
+                "total": mv.get("amount_total") or 0, "pendiente": mv.get("amount_residual") or 0}
     return guard(run)
 
 
@@ -1611,6 +1642,7 @@ async def api_factura_email(request: Request, fid: int, company: str = "all"):
     if not para or not all(re.fullmatch(r"[^@\s,;]+@[^@\s,;]+\.[A-Za-z]{2,}", x) for x in para):
         raise HTTPException(400, "Revisa los emails")
     texto = (b.get("texto") or "").strip() or "Adjuntamos la factura solicitada."
+    reclamar = b.get("tipo") == "reclamar"
 
     def run():
         mv, _ = _factura_y_emails(u, fid, company)
@@ -1630,12 +1662,13 @@ async def api_factura_email(request: Request, fid: int, company: str = "all"):
 <p>Un saludo,<br><b>Folder Castellón</b><br><span style="color:#6b6778;font-size:13px">info@foldercastellon.es · Tel. 964 27 04 31 · WhatsApp 673 10 96 93 · www.foldercastellon.com</span></p>
 </div></div>"""
         ev = {"email_to": ",".join(para), "recipient_ids": [(6, 0, [])], "email_cc": "", "body_html": html,
-              "subject": f"Factura {mv['name']} · Folder Castellón",
+              "subject": (f"Recordatorio de pago · Factura {mv['name']}" if reclamar else f"Factura {mv['name']}") + " · Folder Castellón",
               "email_from": "Folder Castellón <info@foldercastellon.es>", "reply_to": "info@foldercastellon.es"}
         odoo.call("mail.template", "send_mail", [c], ids=[std[0]["res_id"]], res_id=fid, force_send=True, email_values=ev)
         try:
             odoo.call("account.move", "write", [c], ids=[fid], vals={"is_move_sent": True})
-            odoo.call("account.move", "message_post", [c], ids=[fid], body=f"Email enviado desde el panel por {e(nombre_usuario(u))} a {e(', '.join(para))} ({doc} en PDF):<br>{e(texto).replace(chr(10), '<br>')}",
+            cab = "Reclamación de pago enviada desde el panel" if reclamar else "Email enviado desde el panel"
+            odoo.call("account.move", "message_post", [c], ids=[fid], body=f"{cab} por {e(nombre_usuario(u))} a {e(', '.join(para))} ({doc} en PDF):<br>{e(texto).replace(chr(10), '<br>')}",
                       message_type="comment", subtype_xmlid="mail.mt_note")
         except Exception:
             pass
