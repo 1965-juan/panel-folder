@@ -555,7 +555,19 @@ def short_company(name):
 
 
 SO_FIELDS = ["name", "partner_id", "date_order", "validity_date", "amount_total", "state",
-             "delivery_status", "invoice_status", "company_id", "user_id", "client_order_ref", "website_id", "write_date", "payment_term_id"]
+             "delivery_status", "invoice_status", "company_id", "user_id", "client_order_ref", "website_id", "write_date", "payment_term_id",
+             "partner_shipping_id"]
+
+
+def _entrega_corta(r):
+    """Dirección de entrega en corto cuando no es la propia empresa: «FACSA ONDA» en vez de «FACSA Sociedad…, FACSA ONDA»."""
+    sh, pa = r.get("partner_shipping_id"), r.get("partner_id")
+    if not sh or not pa or sh[0] == pa[0]:
+        return ""
+    n = sh[1] or ""
+    if n.startswith((pa[1] or "") + ", "):
+        n = n[len(pa[1]) + 2:]
+    return n.split("\n")[0].strip()
 
 
 def so_card(r, kind):
@@ -572,6 +584,7 @@ def so_card(r, kind):
         "su_ref": r.get("client_order_ref") or "",
         "web": bool(r.get("website_id")),
         "pago": (r.get("payment_term_id") or [0, ""])[1] if r.get("payment_term_id") else "",
+        "entrega_a": _entrega_corta(r),
     }
 
 
