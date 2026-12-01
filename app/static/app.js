@@ -50,6 +50,7 @@ function card(c) {
     <div class="cli"></div><div class="c3"><span class="emp"></span><span>${foot}</span></div>`;
   d.querySelector('.ref').textContent = c.ref;
   if (c.enviado || c.reclamado) d.querySelector('.cli').insertAdjacentHTML('afterend', `<div class="marcas">${c.enviado ? `<span class="mk mk-env">📧 Enviado${/\d/.test(c.enviado) ? ' ' + fdate(c.enviado) : ''}</span>` : ''}${c.reclamado ? `<span class="mk mk-rec">🔔 Reclamado ${fdate(c.reclamado)}</span>` : ''}</div>`);
+  if (c.escrito) d.querySelector('.cli').insertAdjacentHTML('afterend', `<div class="marcas">${c.ord_reclamada ? `<span class="mk mk-rec">📄 ORD reclamada ${fdate(c.ord_reclamada)}</span>` : ''}${c.escrito !== c.ord_reclamada || !c.ord_reclamada ? `<span class="mk mk-env">✉️ Escrito al cliente ${fdate(c.escrito)}${c.escritos > 1 ? ` (${c.escritos} veces)` : ''}</span>` : (c.escritos > 1 ? `<span class="mk mk-env">${c.escritos} correos</span>` : '')}</div>`);
   if (c.borrador) d.querySelector('.cli').insertAdjacentHTML('afterend', `<div class="marcas">${faltaOrd(c) ? '<span class="mk mk-rec">⚠ Falta la ORD / nº pedido del cliente (Gimeno)</span>' : `${c.su_ref ? `<span class="mk mk-env">Ref. ${escH(c.su_ref)}</span>` : ''}<span class="mk">Sin validar ni enviar</span>`}</div>`);
   if (c.web) d.querySelector('.ref').insertAdjacentHTML('afterend', '<span class="tag-web">WEB</span>');
   if (/^\s*transferencia\s*$/i.test(c.pago || '') && (c.estado === 'servido' || (c.estado === 'pedido' && c.entrega === 'partial')))

@@ -1037,6 +1037,26 @@ def ventas_datos(u, company="all", q=""):
                 mk = marca.get(c["id"], {})
                 c["enviado"] = mk.get("enviado") or ("sí" if st.get(c["id"]) == "sent" else "")
                 c["reclamado"] = mk.get("reclamado", "")
+        # pedidos y albaranes: marcar cuándo se le escribió al cliente desde el panel y si fue para reclamar la ORD
+        pa = [c["id"] for c in pedidos + albaranes if c.get("model", "sale.order") == "sale.order"]
+        if pa:
+            try:
+                notas = odoo.search_read("mail.message", [("model", "=", "sale.order"), ("res_id", "in", pa), ("message_type", "=", "comment"),
+                                                          ("body", "ilike", "Email enviado desde el panel")], ["res_id", "body", "date"], cids, limit=5000, order="date asc")
+            except Exception:
+                notas = []
+            esc = {}
+            for m in notas:
+                d = (m.get("date") or "")[:10]
+                x = esc.setdefault(m["res_id"], {"escrito": "", "ord": "", "veces": 0})
+                x["escrito"] = d
+                x["veces"] += 1
+                if re.search(r"\bORD\b|n[úu]mero de pedido", m.get("body") or "", re.I):
+                    x["ord"] = d
+            for c in pedidos + albaranes:
+                x = esc.get(c["id"])
+                if x:
+                    c["escrito"], c["ord_reclamada"], c["escritos"] = x["escrito"], x["ord"], x["veces"]
         # los de transferencia primero: se facturan nada más servirlos para que paguen
         albaranes.sort(key=lambda c: not re.fullmatch(r"\s*transferencia\s*", c.get("pago") or "", re.I))
         out = {"presupuestos": presu, "caducados": caduc, "pedidos": pedidos, "carritos": carritos,
