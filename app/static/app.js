@@ -4,6 +4,23 @@ const fdate = s => s ? s.slice(8, 10) + '/' + s.slice(5, 7) + '/' + s.slice(2, 4
 let ODOO = '', company = 'all', MODS = [];
 try { company = localStorage.getItem('pf_company') || 'all'; } catch (e) {}
 
+// email escrito a mano: opción de dejarlo guardado en Odoo (como email de la ficha o como contacto nuevo)
+const htmlGuardaEmail = (pref, fichaSinEmail) => `<div class="${pref}-gu" style="margin:2px 0 6px;font-size:.92em">Guardar ese email en Odoo:
+  <label><input type="radio" name="${pref}-gm" value="" checked> no</label>
+  <label><input type="radio" name="${pref}-gm" value="contacto"> como contacto nuevo</label>
+  ${fichaSinEmail ? `<label><input type="radio" name="${pref}-gm" value="principal"> como email principal de la ficha</label>` : ''}
+  <span class="${pref}-gc" hidden> · nombre <input class="${pref}-gn" placeholder="Ana López" style="width:9em"> cargo <input class="${pref}-gcg" placeholder="Compras" style="width:7em"></span></div>`;
+const wireGuardaEmail = (box, pref) => box.querySelectorAll(`[name=${pref}-gm]`).forEach(r => r.onchange = () => { box.querySelector(`.${pref}-gc`).hidden = r.value !== 'contacto' || !r.checked; });
+async function guardaEmail(box, pref, oid, emails) {
+  const modo = (box.querySelector(`[name=${pref}-gm]:checked`) || {}).value;
+  if (!modo || !emails.length) return '';
+  const out = [];
+  for (const email of emails) {
+    try { const r = await jpost(`/api/ventas/${oid}/guardar_email?company=${company}`, { email, modo, nombre: (box.querySelector(`.${pref}-gn`) || {}).value || '', cargo: (box.querySelector(`.${pref}-gcg`) || {}).value || '' }); out.push(r.mensaje); }
+    catch (e) { out.push('⚠️ ' + e.message); }
+  }
+  return out.join(' · ');
+}
 async function api(path) {
   const r = await fetch(path, { credentials: 'same-origin' });
   if (r.status === 401) { location.href = '/entrar'; return; }
@@ -434,16 +451,19 @@ function dAcciones(c, d) {
       ${L.map((x, i) => `<label style="display:block;margin:3px 0"><input type="checkbox" value="${escH(x.email)}" ${i === 0 && !L.some(y => y.del_pedido && y !== x) ? 'checked' : ''}>
         <b>${escH(x.email)}</b> <small class="muted">· ${escH(x.nombre)}${x.cargo ? ' · ' + escH(x.cargo) : ''}${x.del_pedido ? ' · contacto del presupuesto' : ''}</small></label>`).join('') || '<small class="muted">El cliente no tiene ningún email guardado.</small>'}
       <label style="display:block;margin:6px 0 4px">Otro email <input class="m-otro" placeholder="persona que compra (puedes poner varios separados por coma)" style="width:100%;box-sizing:border-box"></label>
+      ${htmlGuardaEmail('mg', !L.some(x => x.nombre === 'Ficha de la empresa'))}
       <label style="display:block;margin:6px 0 4px">Comentario o pregunta <small class="muted">(opcional: sale destacado encima del texto de siempre)</small>
         <textarea class="m-nota" rows="3" style="width:100%;box-sizing:border-box;font:inherit;padding:6px;border-radius:8px;border:1px solid #ccc" placeholder="Ej.: El plazo de entrega es de 5 días. ¿Lo necesitan con su logo?"></textarea></label>
       <button class="ac-go m-ok">📨 Enviar</button> <small class="muted">sale desde info@foldercastellon.es</small>`;
+    wireGuardaEmail(box, 'mg');
     box.querySelector('.m-ok').onclick = async ev => {
-      const para = [...box.querySelectorAll('input[type=checkbox]:checked')].map(x => x.value)
-        .concat(box.querySelector('.m-otro').value.split(/[,;\s]+/).map(x => x.trim()).filter(x => x.includes('@')));
+      const otros = box.querySelector('.m-otro').value.split(/[,;\s]+/).map(x => x.trim()).filter(x => x.includes('@'));
+      const para = [...box.querySelectorAll('input[type=checkbox]:checked')].map(x => x.value).concat(otros);
       if (!para.length) { alertBox('Marca o escribe al menos un email'); return; }
       if (!confirm(`¿Enviar ${que} a ${para.join(', ')}?`)) return;
       const b = ev.target; b.disabled = true; b.textContent = 'Enviando…';
-      try { const r = await jpost(`/api/ventas/${c.id}/email?company=${company}`, { tipo, para, nota: box.querySelector('.m-nota').value }); alertBox(`Email enviado a ${r.email}`); box.remove(); m.textContent = '✅ Enviado'; load(); }
+      try { const r = await jpost(`/api/ventas/${c.id}/email?company=${company}`, { tipo, para, nota: box.querySelector('.m-nota').value });
+        const g = await guardaEmail(box, 'mg', c.id, otros); alertBox(`Email enviado a ${r.email}${g ? '\n' + g : ''}`); box.remove(); m.textContent = '✅ Enviado'; load(); }
       catch (e) { alertBox(e.message); b.disabled = false; b.textContent = '📨 Enviar'; }
     };
   }; });
@@ -472,8 +492,10 @@ function dAcciones(c, d) {
       bx.innerHTML = `${L.map((x, i) => `<label style="display:block;margin:3px 0"><input type="checkbox" class="av-em" value="${escH(x.email)}" ${i === 0 ? 'checked' : ''}>
           <b>${escH(x.email)}</b> <small class="muted">· ${escH(x.nombre)}${x.cargo ? ' · ' + escH(x.cargo) : ''}</small></label>`).join('') || '<small class="muted">El cliente no tiene ningún email guardado: escríbelo abajo.</small>'}
         <label style="display:block;margin:6px 0 4px">Otro email <input id="av-otro" placeholder="persona que compra (varios separados por coma)" style="width:100%;box-sizing:border-box"></label>
+        ${htmlGuardaEmail('ag', !L.some(x => x.nombre === 'Ficha de la empresa'))}
         <label style="display:block;margin:6px 0 4px">Comentario <small class="muted">(opcional, sale encima del texto)</small>
           <textarea id="av-nota" rows="2" style="width:100%;box-sizing:border-box;font:inherit;padding:6px;border-radius:8px;border:1px solid #ccc"></textarea></label>`;
+      wireGuardaEmail(bx, 'ag');
     };
     avb.onchange = pintaAvi;
     if (d.email) { avb.checked = true; pintaAvi(); }
@@ -490,7 +512,8 @@ function dAcciones(c, d) {
     if (!confirm(`¿Pasar ${c.ref} a pedido${desc.length ? `, quitando ${desc.length} línea${desc.length > 1 ? 's' : ''} descartada${desc.length > 1 ? 's' : ''} (quedan archivadas con su precio)` : ''}${avi ? ` y avisar por email a ${aviPara.join(', ')}` : ''}?`)) return;
     b.disabled = true; b.textContent = 'Confirmando…';
     try { const r = await jpost(`/api/ventas/${c.id}/confirmar?company=${company}`, { avisar: avi, descartar: desc, para: aviPara, nota: (($('#av-nota') || {}).value || '') });
-      alertBox(`${r.pedido} ya es pedido${r.archivo ? ` · líneas descartadas archivadas en ${r.archivo}` : ''}${r.avisado ? ' · cliente avisado por email' : ''}${r.aviso ? ' · ⚠️ ' + r.aviso : ''}`);
+      const g = avi ? await guardaEmail($('#d-avi-para'), 'ag', c.id, ((($('#av-otro') || {}).value || '').split(/[,;\s]+/).map(x => x.trim()).filter(x => x.includes('@')))) : '';
+      alertBox(`${r.pedido} ya es pedido${r.archivo ? ` · líneas descartadas archivadas en ${r.archivo}` : ''}${r.avisado ? ' · cliente avisado por email' : ''}${r.aviso ? ' · ⚠️ ' + r.aviso : ''}${g ? '\n' + g : ''}`);
       $('#drawer').hidden = true; load();
     } catch (e) { alertBox(e.message); b.disabled = false; b.textContent = '✔ Aceptar: pasar a pedido'; }
   };

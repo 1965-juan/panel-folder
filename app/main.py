@@ -1300,6 +1300,49 @@ def _enviar_plantilla_so(c, oid, nombre, para, nota=""):
         pass
 
 
+@app.post("/api/ventas/{oid}/guardar_email")
+async def api_guardar_email(request: Request, oid: int, company: str = "all"):
+    """Guarda en Odoo un email escrito a mano en el panel. {email, modo: 'principal'|'contacto', nombre?, cargo?}
+    principal = email de la ficha de la empresa (si no tenía); contacto = persona nueva dentro de la empresa."""
+    u = current_user(request)
+    b = await request.json()
+    em = (b.get("email") or "").strip().lower()
+    if not re.fullmatch(r"[^@\s,;]+@[^@\s,;]+\.[A-Za-z]{2,}", em):
+        raise HTTPException(400, "Email no válido")
+
+    def run():
+        cids, cd = scope(u, company)
+        so = odoo.search_read("sale.order", cd + [("id", "=", oid)], ["partner_id", "company_id"], cids)
+        if not so:
+            raise HTTPException(404, "No encontrado")
+        T = [1, 2, 3, 4, 5]
+        c = so[0]["company_id"][0]
+        com = odoo.search_read("res.partner", [("id", "=", so[0]["partner_id"][0])], ["commercial_partner_id"], T)[0]["commercial_partner_id"]
+        ya = odoo.search_read("res.partner", ["|", ("id", "=", com[0]), ("parent_id", "=", com[0]), ("email", "=ilike", em)], ["name"], T, limit=1)
+        if ya:
+            return {"ok": True, "mensaje": f"Ese email ya estaba en Odoo ({ya[0]['name']})"}
+        if b.get("modo") == "principal":
+            actual = odoo.search_read("res.partner", [("id", "=", com[0])], ["email"], T)[0].get("email")
+            if actual and not b.get("reemplazar"):
+                raise HTTPException(400, "La ficha ya tiene un email (el de las facturas): guárdalo como contacto")
+            odoo.call("res.partner", "write", [c], ids=[com[0]], vals={"email": em})
+            msg = f"Guardado como email principal de {com[1]}"
+        else:
+            nom = re.sub(r"\s+", " ", b.get("nombre") or "").strip() or em.split("@")[0]
+            v = {"parent_id": com[0], "type": "contact", "name": nom, "email": em}
+            if (b.get("cargo") or "").strip():
+                v["function"] = b["cargo"].strip()[:60]
+            odoo.call("res.partner", "create", [c], vals_list=[v])
+            msg = f"Contacto «{nom}» creado en {com[1]}"
+        try:
+            odoo.call("res.partner", "message_post", T, ids=[com[0]], body=f"{msg} desde el panel por {u}: {em}", message_type="comment", subtype_xmlid="mail.mt_note")
+        except Exception:
+            pass
+        return {"ok": True, "mensaje": msg}
+
+    return guard(run)
+
+
 @app.get("/api/ventas/{oid}/correos")
 def api_correos_cliente(request: Request, oid: int, company: str = "all"):
     """Todos los emails de la empresa del pedido y de sus contactos, para elegir a quién se manda."""
