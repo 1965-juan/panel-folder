@@ -314,8 +314,8 @@ function dAcciones(c, d) {
   }
   if (d.estado === 'draft' || d.estado === 'sent') {
     h += `<div class="d-ok">${c.enviado || c.reclamado ? `<div class="marcas">${c.enviado ? `<span class="mk mk-env">📧 Presupuesto enviado${/\d/.test(c.enviado) ? ' el ' + fdate(c.enviado) : ''}</span>` : '<span class="mk">Sin enviar</span>'}${c.reclamado ? `<span class="mk mk-rec">🔔 Reclamado el ${fdate(c.reclamado)}</span>` : ''}</div>` : '<div class="marcas"><span class="mk">Sin enviar ni reclamar</span></div>'}<button class="ac-go" id="d-conf">✔ Aceptar: pasar a pedido</button>
-      <label><input type="checkbox" id="d-avi" ${d.email ? 'checked' : 'disabled'}> Avisar al cliente por email de que estamos preparando su material
-      ${d.email ? `<small class="muted">(${escH(d.email)})</small>` : '<small class="muted">(el cliente no tiene email)</small>'}</label>
+      <label><input type="checkbox" id="d-avi"> Avisar al cliente por email de que estamos preparando su material</label>
+      <div id="d-avi-para" hidden></div>
       <small class="d-ver">👁 Ver cómo quedan: <a target="_blank" href="/ventas/${c.id}/vista?tipo=preparacion&company=${company}">pedido en preparación</a> ·
         <a target="_blank" href="/ventas/${c.id}/vista?tipo=presupuesto&company=${company}">envío del presupuesto</a> ·
         <a target="_blank" href="/ventas/${c.id}/vista?tipo=sin_confirmar&company=${company}">sin confirmar</a></small>
@@ -462,15 +462,34 @@ function dAcciones(c, d) {
     } catch (e) { alertBox(e.message); bt.disabled = false; bt.textContent = '🧾 Facturar'; }
   };
   if ($('#f-go')) { $('#f-go').onclick = () => fac(false); $('#f-bor').onclick = () => fac(true); }
+  const avb = $('#d-avi'); if (avb) {   // aviso de «pedido en preparación»: elegir a qué emails (los del cliente u otro) y comentario
+    const pintaAvi = async () => {
+      const bx = $('#d-avi-para'); bx.hidden = !avb.checked; if (!avb.checked || bx.dataset.ok) return;
+      bx.style.cssText = 'border:1px solid #d9cde8;border-radius:10px;padding:8px 10px;margin:6px 0;background:#faf7fd';
+      bx.innerHTML = '<small class="muted">Cargando los emails del cliente…</small>';
+      let L = []; try { L = await api(`/api/ventas/${c.id}/correos?company=${company}`); } catch (e) { }
+      bx.dataset.ok = 1;
+      bx.innerHTML = `${L.map((x, i) => `<label style="display:block;margin:3px 0"><input type="checkbox" class="av-em" value="${escH(x.email)}" ${i === 0 ? 'checked' : ''}>
+          <b>${escH(x.email)}</b> <small class="muted">· ${escH(x.nombre)}${x.cargo ? ' · ' + escH(x.cargo) : ''}</small></label>`).join('') || '<small class="muted">El cliente no tiene ningún email guardado: escríbelo abajo.</small>'}
+        <label style="display:block;margin:6px 0 4px">Otro email <input id="av-otro" placeholder="persona que compra (varios separados por coma)" style="width:100%;box-sizing:border-box"></label>
+        <label style="display:block;margin:6px 0 4px">Comentario <small class="muted">(opcional, sale encima del texto)</small>
+          <textarea id="av-nota" rows="2" style="width:100%;box-sizing:border-box;font:inherit;padding:6px;border-radius:8px;border:1px solid #ccc"></textarea></label>`;
+    };
+    avb.onchange = pintaAvi;
+    if (d.email) { avb.checked = true; pintaAvi(); }
+  }
   const b = $('#d-conf'); if (b) b.onclick = async () => {
     const avi = $('#d-avi').checked;
+    const aviPara = avi ? [...document.querySelectorAll('#d-avi-para .av-em:checked')].map(x => x.value)
+      .concat((($('#av-otro') || {}).value || '').split(/[,;\s]+/).map(x => x.trim()).filter(x => x.includes('@'))) : [];
+    if (avi && !aviPara.length) { alertBox('Marca o escribe a qué email mandamos el aviso (o desmarca «Avisar al cliente»)'); return; }
     const desc = [...document.querySelectorAll('#d-lines .d-desc:checked')].map(x => +x.value);
     const todas = document.querySelectorAll('#d-lines .d-desc').length;
     if (desc.length && desc.length === todas) { alertBox('Has marcado todas las líneas para descartar. Si el cliente no aprueba nada, archiva el presupuesto.'); return; }
     if (window.__pagoMal && !confirm('⚠️ Este cliente no tiene la forma de pago completa (mira el aviso de arriba).\n\n¿Pasarlo a pedido igualmente y dejar los datos para buscar?')) return;
-    if (!confirm(`¿Pasar ${c.ref} a pedido${desc.length ? `, quitando ${desc.length} línea${desc.length > 1 ? 's' : ''} descartada${desc.length > 1 ? 's' : ''} (quedan archivadas con su precio)` : ''}${avi ? ' y avisar al cliente por email' : ''}?`)) return;
+    if (!confirm(`¿Pasar ${c.ref} a pedido${desc.length ? `, quitando ${desc.length} línea${desc.length > 1 ? 's' : ''} descartada${desc.length > 1 ? 's' : ''} (quedan archivadas con su precio)` : ''}${avi ? ` y avisar por email a ${aviPara.join(', ')}` : ''}?`)) return;
     b.disabled = true; b.textContent = 'Confirmando…';
-    try { const r = await jpost(`/api/ventas/${c.id}/confirmar?company=${company}`, { avisar: avi, descartar: desc });
+    try { const r = await jpost(`/api/ventas/${c.id}/confirmar?company=${company}`, { avisar: avi, descartar: desc, para: aviPara, nota: (($('#av-nota') || {}).value || '') });
       alertBox(`${r.pedido} ya es pedido${r.archivo ? ` · líneas descartadas archivadas en ${r.archivo}` : ''}${r.avisado ? ' · cliente avisado por email' : ''}${r.aviso ? ' · ⚠️ ' + r.aviso : ''}`);
       $('#drawer').hidden = true; load();
     } catch (e) { alertBox(e.message); b.disabled = false; b.textContent = '✔ Aceptar: pasar a pedido'; }

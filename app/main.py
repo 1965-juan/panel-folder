@@ -1277,6 +1277,29 @@ def vista_email(request: Request, oid: int, tipo: str = "presupuesto", company: 
                         f'<title>Vista previa del email</title></head><body style="margin:0;background:#fff">{cab}<div style="padding:16px">{m.get("body") or ""}</div></body></html>')
 
 
+def _enviar_plantilla_so(c, oid, nombre, para, nota=""):
+    """Manda la plantilla de Odoo «nombre» del pedido oid solo a los emails «para», con un comentario opcional encima."""
+    import html as _h
+    tpl = odoo.search_read("mail.template", [("model", "=", "sale.order"), ("name", "=", nombre)], ["id"], [c], limit=1)
+    if not tpl:
+        raise HTTPException(400, f"No encuentro la plantilla «{nombre}» en Odoo")
+    ev = {"email_from": "Folder Castellón <info@foldercastellon.es>", "reply_to": "info@foldercastellon.es",
+          "email_to": ",".join(para), "recipient_ids": [], "email_cc": ""}
+    mid = odoo.call("mail.template", "send_mail", [c], ids=[tpl[0]["id"]], res_id=oid, force_send=not nota, email_values=ev)
+    if nota:
+        mid = mid[0] if isinstance(mid, list) else mid
+        mm = odoo.search_read("mail.mail", [("id", "=", mid)], ["body_html"], [c])
+        extra = ('<div style="margin:0 0 16px;padding:12px 14px;border-left:4px solid #f39200;background:#fff8ee;font-size:14px;line-height:1.5">'
+                 + _h.escape(nota).replace("\n", "<br>") + "</div>")
+        odoo.call("mail.mail", "write", [c], ids=[mid], vals={"body_html": extra + ((mm[0].get("body_html") or "") if mm else "")})
+        odoo.call("mail.mail", "send", [c], ids=[mid])
+    try:
+        odoo.call("sale.order", "message_post", [c], ids=[oid], body=f"Email «{nombre}» enviado desde el panel a: {', '.join(para)}",
+                  message_type="comment", subtype_xmlid="mail.mt_note")
+    except Exception:
+        pass
+
+
 @app.get("/api/ventas/{oid}/correos")
 def api_correos_cliente(request: Request, oid: int, company: str = "all"):
     """Todos los emails de la empresa del pedido y de sus contactos, para elegir a quién se manda."""
@@ -1973,7 +1996,13 @@ async def api_confirmar(request: Request, oid: int, company: str = "all"):
         archivo = _descartar_lineas(so, c, [int(x) for x in b.get("descartar") or []])
         odoo.call("sale.order", "action_confirm", [c], ids=[oid])
         aviso = ""
-        if b.get("avisar"):
+        para = [e.strip().lower() for e in (b.get("para") or []) if isinstance(e, str) and re.fullmatch(r"[^@\s,;]+@[^@\s,;]+\.[A-Za-z]{2,}", e.strip())]
+        if b.get("avisar") and para:
+            try:
+                _enviar_plantilla_so(c, oid, AVISO_PREPARACION, list(dict.fromkeys(para)), (b.get("nota") or "").strip())
+            except Exception as e:
+                aviso = f"no se pudo enviar el aviso: {str(e)[:150]}"
+        elif b.get("avisar"):
             em = odoo.search_read("res.partner", [("id", "=", so["partner_id"][0])], ["email"], [c] + [x for x in cids if x != c])
             if not em or not em[0].get("email"):
                 aviso = "el cliente no tiene email: no se ha enviado el aviso"
