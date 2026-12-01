@@ -243,6 +243,19 @@ async function dFacturaEmail(box, c) {
   const base = `/api/facturas/${c.id}`;
   box.innerHTML = `<a class="btn" target="_blank" rel="noopener" href="${ODOO}/report/pdf/account.report_invoice/${c.id}?context=${encodeURIComponent(JSON.stringify({ allowed_company_ids: [c.cid] }))}">📄 Ver la factura en PDF</a>
     <div class="m-para" style="border:1px solid #d9cde8;border-radius:10px;padding:8px 10px;margin:10px 0;background:#faf7fd"><small class="muted">Cargando los emails del cliente…</small></div>`;
+  box.insertAdjacentHTML('afterbegin', `<div class="f-ven" style="margin:0 0 10px;padding:8px 10px;border:1px solid #e4e1da;border-radius:10px;background:#fff">
+    📅 <b>Vencimiento</b> <input type="date" class="f-vd" value="${escH((c.vence || '').slice(0, 10))}" min="${escH((c.fecha || '').slice(0, 10))}">
+    <button class="btn f-vg">Cambiar</button> <small class="muted">por si nos hemos equivocado</small></div>`);
+  box.querySelector('.f-vg').onclick = async ev => {
+    const f = box.querySelector('.f-vd').value;
+    if (!f || f === (c.vence || '').slice(0, 10)) { alertBox('Elige la nueva fecha de vencimiento'); return; }
+    if (!confirm(`¿Cambiar el vencimiento de ${c.ref} al ${fdate(f)}?`)) return;
+    const b = ev.target; b.disabled = true;
+    try { const r = await jpost(`${base}/vencimiento?company=${company}`, { fecha: f }); c.vence = r.vence;
+      alertBox(`${c.ref}: ahora vence el ${fdate(r.vence)}`); load(); }
+    catch (e) { alertBox(e.message); }
+    b.disabled = false;
+  };
   const P = box.querySelector('.m-para');
   let L = [];
   try { L = (await api(`${base}/correos?company=${company}`)).emails || []; } catch (e) { P.innerHTML = `<small class="muted">${escH(e.message)}</small>`; return; }

@@ -1643,6 +1643,47 @@ async def api_factura_email(request: Request, fid: int, company: str = "all"):
     return guard(run)
 
 
+@app.post("/api/facturas/{fid}/vencimiento")
+async def api_factura_vencimiento(request: Request, fid: int, company: str = "all"):
+    """Corrige la fecha de vencimiento de una factura ya confirmada. {fecha: 'YYYY-MM-DD'}.
+    Cambia el vencimiento del apunte a cobrar (lo que Odoo usa para vencida / remesas) y lo anota en la factura."""
+    u = current_user(request)
+    b = await request.json()
+    fecha = (b.get("fecha") or "").strip()
+    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", fecha):
+        raise HTTPException(400, "Fecha no válida")
+
+    def run():
+        cids, cd = scope(u, company)
+        mv = odoo.search_read("account.move", cd + [("id", "=", fid), ("move_type", "in", ["out_invoice", "out_refund"])],
+                              ["name", "state", "company_id", "invoice_date", "invoice_date_due", "payment_state"], cids)
+        if not mv:
+            raise HTTPException(404, "No encuentro la factura")
+        mv = mv[0]
+        c = mv["company_id"][0]
+        if mv.get("invoice_date") and fecha < mv["invoice_date"]:
+            raise HTTPException(400, "El vencimiento no puede ser anterior a la fecha de la factura")
+        if mv["state"] == "draft":
+            odoo.call("account.move", "write", [c], ids=[fid], vals={"invoice_date_due": fecha, "invoice_payment_term_id": False})
+        else:
+            ls = odoo.search_read("account.move.line", [("move_id", "=", fid), ("account_type", "=", "asset_receivable"), ("reconciled", "=", False)],
+                                  ["id", "date_maturity"], [c])
+            if not ls:
+                raise HTTPException(400, "Esa factura ya no tiene nada pendiente de cobro")
+            if len(ls) > 1:
+                raise HTTPException(400, f"Esta factura tiene {len(ls)} plazos de cobro: cámbiala en Odoo (pestaña Apuntes contables)")
+            odoo.call("account.move.line", "write", [c], ids=[ls[0]["id"]], vals={"date_maturity": fecha})
+        nuevo = odoo.search_read("account.move", [("id", "=", fid)], ["invoice_date_due"], [c])[0]["invoice_date_due"]
+        try:
+            odoo.call("account.move", "message_post", [c], ids=[fid],
+                      body=f"Vencimiento cambiado desde el panel por {nombre_usuario(u)}: {mv.get('invoice_date_due') or '—'} → {nuevo}",
+                      message_type="comment", subtype_xmlid="mail.mt_note")
+        except Exception:
+            pass
+        return {"ok": True, "vence": nuevo}
+    return guard(run)
+
+
 @app.post("/api/facturas/{fid}/guardar_email")
 async def api_factura_guardar_email(request: Request, fid: int, company: str = "all"):
     """Guarda en Odoo un email escrito a mano al enviar una factura (como contacto nuevo o email principal si la ficha no tenía)."""
