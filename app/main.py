@@ -921,7 +921,9 @@ def ventas_datos(u, company="all", q=""):
         except Exception:
             pass
         cids, cd = scope(u, company)
-        cli = [("partner_id", "ilike", q)] if q else []
+        # cliente o dirección de entrega (FACSA SEGORBE, FACSA ONDA…) o nº de pedido / referencia del cliente
+        cli = ["|", "|", "|", ("partner_id", "ilike", q), ("partner_shipping_id", "ilike", q), ("name", "ilike", q),
+               ("client_order_ref", "ilike", q)] if q else []
         today = dt.date.today().isoformat()
         so = odoo.search_read("sale.order", cd + cli + [("state", "in", ["draft", "sent", "sale"])],
                               SO_FIELDS, cids, limit=600, order="date_order desc")
@@ -989,7 +991,7 @@ def ventas_datos(u, company="all", q=""):
                     pedidos.append(so_card(r, "pedido"))
         inv = odoo.search_read(
             "account.move",
-            cd + [("partner_id", "ilike", q)] * bool(q) + [("move_type", "=", "out_invoice"), ("state", "=", "posted"),
+            cd + (["|", ("partner_id", "ilike", q), ("partner_shipping_id", "ilike", q)] if q else []) + [("move_type", "=", "out_invoice"), ("state", "=", "posted"),
                                                           ("payment_state", "in", ["not_paid", "partial"]), ("amount_residual", ">", 0)],
             ["name", "partner_id", "invoice_date", "invoice_date_due", "amount_total", "amount_residual",
              "payment_state", "company_id", "invoice_origin"], cids, limit=300, order="invoice_date desc")
@@ -1006,7 +1008,7 @@ def ventas_datos(u, company="all", q=""):
         # facturas que se han quedado en borrador (normalmente por falta de la ORD / referencia del cliente): sin validar ni enviar
         bor = odoo.search_read(
             "account.move",
-            cd + [("partner_id", "ilike", q)] * bool(q) + [("move_type", "in", ["out_invoice", "out_refund"]), ("state", "=", "draft")],
+            cd + (["|", ("partner_id", "ilike", q), ("partner_shipping_id", "ilike", q)] if q else []) + [("move_type", "in", ["out_invoice", "out_refund"]), ("state", "=", "draft")],
             ["name", "partner_id", "invoice_date", "create_date", "amount_total", "company_id", "invoice_origin", "ref", "move_type"],
             cids, limit=300, order="create_date desc")
         borradores = [{
