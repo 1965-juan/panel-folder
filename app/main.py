@@ -1673,6 +1673,8 @@ async def api_factura_vencimiento(request: Request, fid: int, company: str = "al
             if len(ls) > 1:
                 raise HTTPException(400, f"Esta factura tiene {len(ls)} plazos de cobro: cámbiala en Odoo (pestaña Apuntes contables)")
             odoo.call("account.move.line", "write", [c], ids=[ls[0]["id"]], vals={"date_maturity": fecha})
+            # en este Odoo el vencimiento de la factura no se recalcula solo desde el apunte: se pone también en la factura
+            odoo.call("account.move", "write", [c], ids=[fid], vals={"invoice_date_due": fecha})
         nuevo = odoo.search_read("account.move", [("id", "=", fid)], ["invoice_date_due"], [c])[0]["invoice_date_due"]
         try:
             odoo.call("account.move", "message_post", [c], ids=[fid],
