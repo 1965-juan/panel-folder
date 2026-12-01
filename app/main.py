@@ -937,8 +937,22 @@ def ventas_datos(u, company="all", q=""):
                     x[1] += max(0, l.get("qty_to_invoice") or 0)
             except Exception:
                 resto = {}
+        # albaranes ya facturados aunque el pedido no lo sepa (factura hecha en otra empresa o duplicada a mano,
+        # sin enlace a las líneas del pedido): si TODOS sus albaranes servidos están marcados «facturado», fuera
+        alb_fact = set()
+        if llenos:
+            try:
+                est = {}
+                for p in odoo.search_read("stock.picking", [("sale_id", "in", llenos), ("picking_type_code", "=", "outgoing"), ("state", "=", "done")],
+                                          ["sale_id", "invoice_state"], cids, limit=20000):
+                    est.setdefault(p["sale_id"][0], []).append(p.get("invoice_state"))
+                alb_fact = {k for k, v in est.items() if v and all(x == "invoiced" for x in v)}
+            except Exception:
+                alb_fact = set()
         for r in so:
             if r["state"] == "sale" and (r.get("invoice_status") == "invoiced" or cobrado_tpv.get(r["id"], 0) >= (r.get("amount_total") or 0) - 0.05):
+                continue
+            if r["id"] in alb_fact:
                 continue
             if r["id"] in resto:
                 falta, por_fact = resto[r["id"]]
