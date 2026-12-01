@@ -994,7 +994,7 @@ def ventas_datos(u, company="all", q=""):
             cd + (["|", ("partner_id", "ilike", q), ("partner_shipping_id", "ilike", q)] if q else []) + [("move_type", "=", "out_invoice"), ("state", "=", "posted"),
                                                           ("payment_state", "in", ["not_paid", "partial"]), ("amount_residual", ">", 0)],
             ["name", "partner_id", "invoice_date", "invoice_date_due", "amount_total", "amount_residual",
-             "payment_state", "company_id", "invoice_origin"], cids, limit=300, order="invoice_date desc")
+             "payment_state", "company_id", "invoice_origin", "is_move_sent"], cids, limit=300, order="invoice_date desc")
         facturas = [{
             "id": r["id"], "model": "account.move", "ref": r["name"],
             "cliente": r["partner_id"][1] if r.get("partner_id") else "",
@@ -1004,6 +1004,7 @@ def ventas_datos(u, company="all", q=""):
             "origen": r.get("invoice_origin") or "",
             "cid": r["company_id"][0] if r.get("company_id") else None,
             "vencida": bool(r.get("invoice_date_due") and r["invoice_date_due"] < today),
+            "fac_enviada": bool(r.get("is_move_sent")),
         } for r in inv]
         # facturas que se han quedado en borrador (normalmente por falta de la ORD / referencia del cliente): sin validar ni enviar
         bor = odoo.search_read(

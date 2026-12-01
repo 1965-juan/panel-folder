@@ -53,6 +53,9 @@ function card(c) {
   if (c.enviado || c.reclamado) d.querySelector('.cli').insertAdjacentHTML('afterend', `<div class="marcas">${c.enviado ? `<span class="mk mk-env">📧 Enviado${/\d/.test(c.enviado) ? ' ' + fdate(c.enviado) : ''}</span>` : ''}${c.reclamado ? `<span class="mk mk-rec">🔔 Reclamado ${fdate(c.reclamado)}</span>` : ''}</div>`);
   if (c.escrito) d.querySelector('.cli').insertAdjacentHTML('afterend', `<div class="marcas">${c.ord_reclamada ? `<span class="mk mk-rec">📄 ORD reclamada ${fdate(c.ord_reclamada)}</span>` : ''}${c.escrito !== c.ord_reclamada || !c.ord_reclamada ? `<span class="mk mk-env">✉️ Escrito al cliente ${fdate(c.escrito)}${c.escritos > 1 ? ` (${c.escritos} veces)` : ''}</span>` : (c.escritos > 1 ? `<span class="mk mk-env">${c.escritos} correos</span>` : '')}</div>`);
   if (c.borrador) d.querySelector('.cli').insertAdjacentHTML('afterend', `<div class="marcas">${faltaOrd(c) ? '<span class="mk mk-rec">⚠ Falta la ORD / nº pedido del cliente (Gimeno)</span>' : `${c.su_ref ? `<span class="mk mk-env">Ref. ${escH(c.su_ref)}</span>` : ''}<span class="mk">Sin validar ni enviar</span>`}</div>`);
+  if (c.model === 'account.move' && !c.borrador) d.querySelector('.ref').insertAdjacentHTML('afterend', c.fac_enviada
+    ? ' <span title="Factura enviada al cliente" style="display:inline-block;background:#1e9e4a;color:#fff;border-radius:50%;width:18px;height:18px;line-height:18px;text-align:center;font-size:12px;font-weight:700;vertical-align:2px">✓</span>'
+    : ' <span title="Esta factura no se ha enviado al cliente" style="display:inline-block;background:#fde2e1;color:#b00020;border-radius:8px;padding:0 6px;font-size:11px;font-weight:700;vertical-align:2px">SIN ENVIAR</span>');
   if (c.web) d.querySelector('.ref').insertAdjacentHTML('afterend', '<span class="tag-web">WEB</span>');
   if (/^\s*transferencia\s*$/i.test(c.pago || '') && (c.estado === 'servido' || (c.estado === 'pedido' && c.entrega === 'partial')))
     d.querySelector('.cli').insertAdjacentHTML('afterend', `<div class="marcas"><span class="mk mk-rec" style="background:#ffe08a;color:#5a3d00;font-weight:700">💶 TRANSFERENCIA · facturar ya${c.entrega === 'partial' ? ' (falta servir algo)' : ''}</span></div>`);
@@ -260,7 +263,7 @@ async function dFacturaEmail(box, c) {
     const b = ev.target; b.disabled = true; b.textContent = 'Enviando…';
     try { const r = await jpost(`${base}/email?company=${company}`, { para, texto: P.querySelector('.m-nota').value });
       const g = await guardaEmail(P, 'fg', c.id, otros, base);
-      alertBox(`Factura enviada a ${r.para}${g ? '\n' + g : ''}`); b.textContent = '✅ Enviada · enviar otra vez'; b.disabled = false; }
+      alertBox(`Factura enviada a ${r.para}${g ? '\n' + g : ''}`); b.textContent = '✅ Enviada · enviar otra vez'; b.disabled = false; load(); }
     catch (e) { alertBox(e.message); b.disabled = false; b.textContent = '📨 Enviar factura'; }
   };
 }
