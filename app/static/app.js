@@ -427,7 +427,11 @@ function dAcciones(c, d) {
         await jpost(`/api/ventas/${c.id}/mensaje?company=${company}`, { para, asunto: $('#m-asu').value, texto: txt,
           adjunto: adj.startsWith('albaran') ? 'albaran' : adj, albaran_id: adj.startsWith('albaran') ? +adj.split(':')[1] : 0 });
         const g = await guardaEmail($('#m-gu'), 'wg', c.id, otros);
-        alertBox(`Mensaje enviado a ${para}${g ? '\n' + g : ''}`); b.textContent = '✅ Enviado'; $('#m-form').hidden = true;
+        alertBox(`Mensaje enviado a ${para}${g ? '\n' + g : ''}`);
+        // se puede volver a escribir (otro recordatorio u otra persona): el botón vuelve a quedar listo
+        $('#m-form').hidden = true; $('#m-para').value = ''; $('#m-txt').value = 'Buenos días:\n\n';
+        mab.textContent = `✉️ Escribir al cliente (último enviado a ${para.split(',')[0]}${para.includes(',') ? '…' : ''})`;
+        b.disabled = false; b.textContent = '📨 Enviar desde info@foldercastellon.es';
       } catch (e) { alertBox(e.message); b.disabled = false; b.textContent = '📨 Enviar desde info@foldercastellon.es'; }
     };
   }
