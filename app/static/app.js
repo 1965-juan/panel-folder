@@ -331,7 +331,12 @@ function dAcciones(c, d) {
     h += esPedido
       ? `<div class="d-alb"><small class="muted">${d.albaranes.map(a => `Albarán ${escH(a.nombre)} · ${est[a.estado] || a.estado}`).join(' · ')}</small></div>`
       : `<div class="d-alb">${d.albaranes.map(a => `<a class="btn" target="_blank" rel="noopener" href="${albPdf(a.id, c.cid)}">🖨 Albarán ${escH(a.nombre)}</a>
-      <small class="muted">${est[a.estado] || a.estado}</small>`).join(' ')}</div>`;
+      <small class="muted">${est[a.estado] || a.estado}</small>
+      ${a.estado === 'done' && a.fecha ? `<span class="alb-fec"><button class="btn" data-albfec="${a.id}" title="Cambiar la fecha del albarán (si aún no está facturado)">📅 ${fdate(a.fecha)}</button></span>` : ''}`).join(' ')}</div>`;
+  }
+  if (c.estado === 'pedido' && (d.albaranes || []).some(a => !['done', 'cancel'].includes(a.estado))) {
+    h += `<div class="d-alb"><label>📅 Fecha del albarán al servir <input type="date" id="s-fec" value="${new Date().toISOString().slice(0, 10)}" max="${new Date().toISOString().slice(0, 10)}"></label>
+      <small class="muted">· si se sirve hoy algo del día anterior (o de fin de mes), pon esa fecha</small></div>`;
   }
   if (c.model === 'sale.order') {   // escribir al cliente sobre su pedido, con el albarán con membrete o el pedido
     const albs = (d.albaranes || []).filter(a => a.estado !== 'cancel');
@@ -396,10 +401,21 @@ function dAcciones(c, d) {
       } catch (e) { alertBox(e.message); b.disabled = false; b.textContent = '📨 Enviar desde info@foldercastellon.es'; }
     };
   }
+  A.querySelectorAll('[data-albfec]').forEach(bt => bt.onclick = () => {
+    const sp = bt.parentElement, id = bt.dataset.albfec, hoy = new Date().toISOString().slice(0, 10);
+    sp.innerHTML = `<input type="date" max="${hoy}" value="${hoy}"> <button class="btn">Cambiar fecha</button>`;
+    sp.querySelector('button').onclick = async () => {
+      const f = sp.querySelector('input').value; if (!f) return;
+      if (!confirm(`¿Poner el albarán con fecha ${fdate(f)}?`)) return;
+      try { const r = await jpost(`/api/albaranes/${id}/fecha?company=${company}`, { fecha: f }); alertBox(r.mensaje); $('#drawer').hidden = true; load(); }
+      catch (e) { alertBox(e.message); }
+    };
+  });
   A.querySelectorAll('[data-ac]').forEach(x => x.onclick = async () => {
-    if (!confirm(x.dataset.q)) return;
+    const sf = $('#s-fec'), fs = x.dataset.ac === 'servir' && sf ? sf.value : '';
+    if (!confirm(x.dataset.q + (fs && fs !== new Date().toISOString().slice(0, 10) ? `\n\nEl albarán saldrá con fecha ${fdate(fs)}.` : ''))) return;
     x.disabled = true;
-    try { const r = await jpost(`/api/ventas/${c.id}/accion?company=${company}`, { accion: x.dataset.ac });
+    try { const r = await jpost(`/api/ventas/${c.id}/accion?company=${company}`, { accion: x.dataset.ac, fecha: fs });
       alertBox(r.mensaje); $('#drawer').hidden = true; load();
       if (r.albaranes) r.albaranes.forEach(a => window.open(albPdf(a.id, r.cid), '_blank')); }
     catch (e) { alertBox(e.message); x.disabled = false; }

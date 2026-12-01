@@ -1099,7 +1099,7 @@ def api_detalle(request: Request, oid: int, company: str = "all"):
             hist.append({"fecha": (m.get("date") or "")[:16], "quien": m["author_id"][1] if m.get("author_id") else "",
                          "texto": txt})
         pk = odoo.search_read("stock.picking", [("sale_id", "=", oid), ("picking_type_code", "=", "outgoing"), ("state", "!=", "cancel")],
-                              ["name", "state"], cids, order="id")
+                              ["name", "state", "date_done"], cids, order="id")
         so = odoo.search_read("sale.order", [("id", "=", oid)], ["partner_id", "state", "company_id", "invoice_status", "client_order_ref", "partner_invoice_id"], cids)[0]
         em = odoo.search_read("res.partner", [("id", "=", so["partner_id"][0])], ["email", "commercial_partner_id"], cids) if so.get("partner_id") else []
         # stock de cada artículo en almacén y tiendas, y lo pendiente de recibir de proveedor
@@ -1137,7 +1137,7 @@ def api_detalle(request: Request, oid: int, company: str = "all"):
                 l["stock"] = [{"donde": nom, "hay": round(stk.get((p, nom), 0), 2)} for nom, emp, loc in _ped.STOCKS if emp in allowed]
                 l["pendiente"] = pend.get(p, [])
         out = {"lineas": [l for l in lines if not l.get("display_type")], "historial": hist,
-               "albaranes": [{"id": x["id"], "nombre": x["name"], "estado": x["state"]} for x in pk],
+               "albaranes": [{"id": x["id"], "nombre": x["name"], "estado": x["state"], "fecha": (x.get("date_done") or "")[:10]} for x in pk],
                "email": (em[0].get("email") if em else "") or "", "estado": so["state"], "facturar": False}
         if so["state"] == "sale" and so.get("invoice_status") == "to invoice" and not sin_facturas(u):
             c = so["company_id"][0]
@@ -1809,13 +1809,16 @@ async def api_venta_accion(request: Request, oid: int, company: str = "all"):
             for m in odoo.search_read("stock.move", [("picking_id", "in", ids), ("state", "not in", ["done", "cancel"])], ["product_uom_qty"], [c], limit=2000):
                 odoo.call("stock.move", "write", [c], ids=[m["id"]], vals={"quantity": m["product_uom_qty"], "picked": True})
             ctx = {"skip_backorder": True, "picking_ids_not_to_backorder": ids, "skip_sms": True, "skip_expired": True}
+            fecha_alb = _fecha_albaran_ok(b.get("fecha"))
             res = odoo.call("stock.picking", "button_validate", [c], ids=ids, context=ctx)
             hechos = odoo.search_read("stock.picking", [("id", "in", ids)], ["name", "state"], [c])
             ok = [p for p in hechos if p["state"] == "done"]
             if len(ok) < len(hechos):
                 falta = ", ".join(p["name"] for p in hechos if p["state"] != "done")
                 raise HTTPException(400, f"Odoo no ha dejado validar {falta}" + (" (pide confirmar algo: ábrelo en Odoo)" if isinstance(res, dict) else ""))
-            return {"ok": True, "mensaje": f"{so['name']} servido: albarán {', '.join(p['name'] for p in ok)} validado. Pasa a Albaranes (pendiente de facturar).",
+            if fecha_alb:
+                _fechar_albaranes(c, [p["id"] for p in ok], fecha_alb, u)
+            return {"ok": True, "mensaje": f"{so['name']} servido: albarán {', '.join(p['name'] for p in ok)} validado" + (f" con fecha {fecha_alb[8:]}/{fecha_alb[5:7]}" if fecha_alb else "") + ". Pasa a Albaranes (pendiente de facturar).",
                     "albaranes": [{"id": p["id"], "nombre": p["name"]} for p in ok], "cid": c}
         # cerrar_resto
         pk = odoo.search_read("stock.picking", [("sale_id", "=", oid), ("state", "not in", ["done", "cancel"])], ["name"], [c])
@@ -1823,6 +1826,71 @@ async def api_venta_accion(request: Request, oid: int, company: str = "all"):
             return {"ok": True, "mensaje": f"{so['name']}: no queda nada pendiente de servir en Odoo; sigue en Albaranes para facturar"}
         odoo.call("stock.picking", "action_cancel", [c], ids=[p["id"] for p in pk])
         return {"ok": True, "mensaje": f"{so['name']}: cancelado lo pendiente ({', '.join(p['name'] for p in pk)}); lo servido queda para facturar"}
+
+    return guard(run)
+
+
+def _fecha_albaran_ok(f):
+    """'' si es hoy o no viene; si no, la fecha (YYYY-MM-DD) comprobada: no futura y como mucho 45 días atrás."""
+    f = (f or "").strip()
+    if not f or f == dt.date.today().isoformat():
+        return ""
+    try:
+        d = dt.date.fromisoformat(f)
+    except ValueError:
+        raise HTTPException(400, "Fecha del albarán no válida")
+    if d > dt.date.today():
+        raise HTTPException(400, "El albarán no puede llevar fecha futura")
+    if (dt.date.today() - d).days > 45:
+        raise HTTPException(400, "Como mucho se puede poner una fecha de hace 45 días")
+    return f
+
+
+def _fechar_albaranes(c, ids, fecha, u):
+    """Pone la fecha a albaranes ya servidos (albarán, sus movimientos y líneas de stock).
+    A las 11:00 UTC para que en hora española caiga ese mismo día."""
+    hora = f"{fecha} 11:00:00"
+    odoo.call("stock.picking", "write", [c], ids=ids, vals={"date_done": hora, "date": hora, "scheduled_date": hora})
+    mv = [m["id"] for m in odoo.search_read("stock.move", [("picking_id", "in", ids)], ["id"], [c], limit=5000)]
+    if mv:
+        odoo.call("stock.move", "write", [c], ids=mv, vals={"date": hora})
+        ml = [m["id"] for m in odoo.search_read("stock.move.line", [("move_id", "in", mv)], ["id"], [c], limit=10000)]
+        if ml:
+            odoo.call("stock.move.line", "write", [c], ids=ml, vals={"date": hora})
+    for i in ids:
+        try:
+            odoo.call("stock.picking", "message_post", [c], ids=[i], body=f"Fecha del albarán puesta al {fecha[8:]}/{fecha[5:7]}/{fecha[:4]} desde el panel por {u}.",
+                      message_type="comment", subtype_xmlid="mail.mt_note")
+        except Exception:
+            pass
+
+
+@app.post("/api/albaranes/{pid}/fecha")
+async def api_albaran_fecha(request: Request, pid: int, company: str = "all"):
+    """Cambia la fecha de un albarán ya servido cuyo pedido aún no está facturado. {fecha: YYYY-MM-DD}"""
+    u = current_user(request)
+    b = await request.json()
+
+    def run():
+        cids, _ = scope(u, company)
+        p = odoo.search_read("stock.picking", [("id", "=", pid)], ["name", "state", "company_id", "sale_id"], cids)
+        if not p:
+            raise HTTPException(404, "No encuentro el albarán")
+        p = p[0]
+        if p["state"] != "done":
+            raise HTTPException(400, "Solo se cambia la fecha de albaranes ya servidos (al servir puedes elegir la fecha)")
+        c = p["company_id"][0]
+        if p.get("sale_id"):
+            so = odoo.search_read("sale.order", [("id", "=", p["sale_id"][0])], ["invoice_ids"], [c])
+            ids_f = (so[0].get("invoice_ids") or []) if so else []
+            fact = odoo.search_read("account.move", [("id", "in", ids_f), ("state", "=", "posted")], ["name"], [c]) if ids_f else []
+            if fact:
+                raise HTTPException(400, f"Ese pedido ya tiene factura ({', '.join(f['name'] for f in fact)}): no se cambia la fecha del albarán")
+        f = (b.get("fecha") or "").strip()
+        if f != dt.date.today().isoformat():
+            f = _fecha_albaran_ok(f)
+        _fechar_albaranes(c, [pid], f, u)
+        return {"ok": True, "mensaje": f"Albarán {p['name']} con fecha {f[8:]}/{f[5:7]}/{f[:4]}"}
 
     return guard(run)
 
