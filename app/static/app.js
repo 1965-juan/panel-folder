@@ -49,6 +49,7 @@ function card(c) {
   d.innerHTML = `<div class="c1"><span class="ref"></span>${right}</div>
     <div class="cli"></div><div class="c3"><span class="emp"></span><span>${foot}</span></div>`;
   d.querySelector('.ref').textContent = c.ref;
+  if (c.model === 'account.move') d.querySelector('.ref').style.cssText = 'font-size:.82em;letter-spacing:-.2px;white-space:nowrap';
   if (c.entrega_a) d.querySelector('.cli').insertAdjacentHTML('afterend', `<div class="entrega-a" style="font-weight:600;color:#4c1d70;font-size:.92em;margin-top:1px">📍 ${escH(c.entrega_a)}</div>`);
   if (c.enviado || c.reclamado) d.querySelector('.cli').insertAdjacentHTML('afterend', `<div class="marcas">${c.enviado ? `<span class="mk mk-env">📧 Enviado${/\d/.test(c.enviado) ? ' ' + fdate(c.enviado) : ''}</span>` : ''}${c.reclamado ? `<span class="mk mk-rec">🔔 Reclamado ${fdate(c.reclamado)}</span>` : ''}</div>`);
   if (c.escrito) d.querySelector('.cli').insertAdjacentHTML('afterend', `<div class="marcas">${c.ord_reclamada ? `<span class="mk mk-rec">📄 ORD reclamada ${fdate(c.ord_reclamada)}</span>` : ''}${c.escrito !== c.ord_reclamada || !c.ord_reclamada ? `<span class="mk mk-env">✉️ Escrito al cliente ${fdate(c.escrito)}${c.escritos > 1 ? ` (${c.escritos} veces)` : ''}</span>` : (c.escritos > 1 ? `<span class="mk mk-env">${c.escritos} correos</span>` : '')}</div>`);
