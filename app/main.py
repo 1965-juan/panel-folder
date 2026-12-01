@@ -1565,6 +1565,115 @@ async def api_mensaje_cliente(request: Request, oid: int, company: str = "all"):
     return guard(run)
 
 
+def _factura_y_emails(u, fid, company):
+    """La factura (si el usuario la puede ver) y todos los emails de la empresa del cliente y sus contactos."""
+    cids, cd = scope(u, company)
+    mv = odoo.search_read("account.move", cd + [("id", "=", fid), ("move_type", "in", ["out_invoice", "out_refund"])],
+                          ["name", "state", "partner_id", "company_id", "amount_total", "invoice_date", "move_type"], cids)
+    if not mv:
+        raise HTTPException(404, "No encuentro la factura")
+    mv = mv[0]
+    T = [1, 2, 3, 4, 5]
+    pid = mv["partner_id"][0]
+    com = odoo.search_read("res.partner", [("id", "=", pid)], ["commercial_partner_id"], T)[0]["commercial_partner_id"][0]
+    ps = odoo.search_read("res.partner", ["|", ("id", "=", com), ("parent_id", "=", com), ("email", "!=", False)],
+                          ["name", "email", "type", "function", "parent_id"], T, limit=60)
+    out, vistos = [], set()
+    for x in sorted(ps, key=lambda x: (x["id"] != pid, x["id"] != com, x.get("type") != "invoice", x["name"].lower())):
+        for e in re.split(r"[,;\s]+", x["email"] or ""):
+            e = e.strip().lower()
+            if "@" in e and e not in vistos:
+                vistos.add(e)
+                out.append({"email": e, "nombre": x["name"] if x.get("parent_id") else "Ficha de la empresa",
+                            "cargo": x.get("function") or {"invoice": "facturación", "delivery": "entrega"}.get(x.get("type"), ""),
+                            "de_la_factura": x["id"] == pid})
+    return mv, out
+
+
+@app.get("/api/facturas/{fid}/correos")
+def api_factura_correos(request: Request, fid: int, company: str = "all"):
+    u = current_user(request)
+
+    def run():
+        mv, out = _factura_y_emails(u, fid, company)
+        return {"factura": mv["name"], "estado": mv["state"], "emails": out}
+    return guard(run)
+
+
+@app.post("/api/facturas/{fid}/email")
+async def api_factura_email(request: Request, fid: int, company: str = "all"):
+    """Envía la factura en PDF desde info@ a los emails elegidos. {para:[...], texto}: el texto va en el cuerpo
+    («Adjuntamos la factura solicitada.» + lo que se añada). Queda anotado en la factura y marcada como enviada."""
+    u = current_user(request)
+    b = await request.json()
+    para = [x.strip().lower() for x in (b.get("para") or []) if x and x.strip()]
+    if not para or not all(re.fullmatch(r"[^@\s,;]+@[^@\s,;]+\.[A-Za-z]{2,}", x) for x in para):
+        raise HTTPException(400, "Revisa los emails")
+    texto = (b.get("texto") or "").strip() or "Adjuntamos la factura solicitada."
+
+    def run():
+        mv, _ = _factura_y_emails(u, fid, company)
+        if mv["state"] != "posted":
+            raise HTTPException(400, "La factura está en borrador: confírmala antes de enviarla")
+        c = mv["company_id"][0]
+        std = odoo.search_read("ir.model.data", [("module", "=", "account"), ("name", "=", "email_template_edi_invoice")], ["res_id"], [c], limit=1)
+        if not std:
+            raise HTTPException(400, "No encuentro la plantilla de facturas en Odoo")
+        e = lambda t: str(t).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+        doc = "el abono" if mv.get("move_type") == "out_refund" else "la factura"
+        cuerpo = "".join(f"<p>{e(p).replace(chr(10), '<br>')}</p>" for p in re.split(r"\n\s*\n", texto))
+        html = f"""<div style="font-family:Arial,Helvetica,sans-serif;color:#1f1b2e;max-width:600px;margin:auto;font-size:15px;line-height:1.5">
+<div style="background:#3A1F73;color:#fff;padding:14px 20px;border-radius:8px 8px 0 0"><b style="font-size:19px">Folder Castellón</b>
+<span style="float:right;font-size:13px;opacity:.85">Factura {e(mv['name'])}</span></div>
+<div style="border:1px solid #e4e1da;border-top:0;padding:18px 20px;border-radius:0 0 8px 8px"><p>Buenos días:</p>{cuerpo}
+<p>Un saludo,<br><b>Folder Castellón</b><br><span style="color:#6b6778;font-size:13px">info@foldercastellon.es · Tel. 964 27 04 31 · WhatsApp 673 10 96 93 · www.foldercastellon.com</span></p>
+</div></div>"""
+        ev = {"email_to": ",".join(para), "recipient_ids": [(6, 0, [])], "email_cc": "", "body_html": html,
+              "subject": f"Factura {mv['name']} · Folder Castellón",
+              "email_from": "Folder Castellón <info@foldercastellon.es>", "reply_to": "info@foldercastellon.es"}
+        odoo.call("mail.template", "send_mail", [c], ids=[std[0]["res_id"]], res_id=fid, force_send=True, email_values=ev)
+        try:
+            odoo.call("account.move", "write", [c], ids=[fid], vals={"is_move_sent": True})
+            odoo.call("account.move", "message_post", [c], ids=[fid], body=f"Email enviado desde el panel por {e(nombre_usuario(u))} a {e(', '.join(para))} ({doc} en PDF):<br>{e(texto).replace(chr(10), '<br>')}",
+                      message_type="comment", subtype_xmlid="mail.mt_note")
+        except Exception:
+            pass
+        return {"ok": True, "para": ", ".join(para)}
+    return guard(run)
+
+
+@app.post("/api/facturas/{fid}/guardar_email")
+async def api_factura_guardar_email(request: Request, fid: int, company: str = "all"):
+    """Guarda en Odoo un email escrito a mano al enviar una factura (como contacto nuevo o email principal si la ficha no tenía)."""
+    u = current_user(request)
+    b = await request.json()
+    em = (b.get("email") or "").strip().lower()
+    if not re.fullmatch(r"[^@\s,;]+@[^@\s,;]+\.[A-Za-z]{2,}", em):
+        raise HTTPException(400, "Email no válido")
+
+    def run():
+        mv, _ = _factura_y_emails(u, fid, company)
+        T, c = [1, 2, 3, 4, 5], mv["company_id"][0]
+        com = odoo.search_read("res.partner", [("id", "=", mv["partner_id"][0])], ["commercial_partner_id"], T)[0]["commercial_partner_id"]
+        ya = odoo.search_read("res.partner", ["|", ("id", "=", com[0]), ("parent_id", "=", com[0]), ("email", "=ilike", em)], ["name"], T, limit=1)
+        if ya:
+            return {"ok": True, "mensaje": f"Ese email ya estaba en Odoo ({ya[0]['name']})"}
+        if b.get("modo") == "principal":
+            if odoo.search_read("res.partner", [("id", "=", com[0])], ["email"], T)[0].get("email"):
+                raise HTTPException(400, "La ficha ya tiene un email: guárdalo como contacto")
+            odoo.call("res.partner", "write", [c], ids=[com[0]], vals={"email": em})
+            msg = f"Guardado como email principal de {com[1]}"
+        else:
+            nom = re.sub(r"\s+", " ", b.get("nombre") or "").strip() or em.split("@")[0]
+            v = {"parent_id": com[0], "type": "contact", "name": nom, "email": em}
+            if (b.get("cargo") or "").strip():
+                v["function"] = b["cargo"].strip()[:60]
+            odoo.call("res.partner", "create", [c], vals_list=[v])
+            msg = f"Contacto «{nom}» creado en {com[1]}"
+        return {"ok": True, "mensaje": msg}
+    return guard(run)
+
+
 def _email_carrito(u, oid, company):
     """Carrito de la web sin terminar: email al cliente ofreciendo ayuda para completarlo. Queda anotado en el pedido."""
     cids, cd = scope(u, company)

@@ -11,12 +11,12 @@ const htmlGuardaEmail = (pref, fichaSinEmail) => `<div class="${pref}-gu" style=
   ${fichaSinEmail ? `<label><input type="radio" name="${pref}-gm" value="principal"> como email principal de la ficha</label>` : ''}
   <span class="${pref}-gc" hidden> · nombre <input class="${pref}-gn" placeholder="Ana López" style="width:9em"> cargo <input class="${pref}-gcg" placeholder="Compras" style="width:7em"></span></div>`;
 const wireGuardaEmail = (box, pref) => box.querySelectorAll(`[name=${pref}-gm]`).forEach(r => r.onchange = () => { box.querySelector(`.${pref}-gc`).hidden = r.value !== 'contacto' || !r.checked; });
-async function guardaEmail(box, pref, oid, emails) {
+async function guardaEmail(box, pref, oid, emails, base) {
   const modo = (box.querySelector(`[name=${pref}-gm]:checked`) || {}).value;
   if (!modo || !emails.length) return '';
   const out = [];
   for (const email of emails) {
-    try { const r = await jpost(`/api/ventas/${oid}/guardar_email?company=${company}`, { email, modo, nombre: (box.querySelector(`.${pref}-gn`) || {}).value || '', cargo: (box.querySelector(`.${pref}-gcg`) || {}).value || '' }); out.push(r.mensaje); }
+    try { const r = await jpost(`${base || `/api/ventas/${oid}`}/guardar_email?company=${company}`, { email, modo, nombre: (box.querySelector(`.${pref}-gn`) || {}).value || '', cargo: (box.querySelector(`.${pref}-gcg`) || {}).value || '' }); out.push(r.mensaje); }
     catch (e) { out.push('⚠️ ' + e.message); }
   }
   return out.join(' · ');
@@ -234,6 +234,37 @@ async function dGestProv(c, d) {
   };
 }
 
+// factura ya confirmada: enviarla por email eligiendo a quién y con el texto «Adjuntamos la factura solicitada.» (editable)
+async function dFacturaEmail(box, c) {
+  const base = `/api/facturas/${c.id}`;
+  box.innerHTML = `<a class="btn" target="_blank" rel="noopener" href="${ODOO}/report/pdf/account.report_invoice/${c.id}?context=${encodeURIComponent(JSON.stringify({ allowed_company_ids: [c.cid] }))}">📄 Ver la factura en PDF</a>
+    <div class="m-para" style="border:1px solid #d9cde8;border-radius:10px;padding:8px 10px;margin:10px 0;background:#faf7fd"><small class="muted">Cargando los emails del cliente…</small></div>`;
+  const P = box.querySelector('.m-para');
+  let L = [];
+  try { L = (await api(`${base}/correos?company=${company}`)).emails || []; } catch (e) { P.innerHTML = `<small class="muted">${escH(e.message)}</small>`; return; }
+  const marcado = L.findIndex(x => x.cargo === 'facturación'), def = marcado >= 0 ? marcado : 0;
+  P.innerHTML = `<b>📧 Enviar ${escH(c.ref)} por email</b> <small class="muted">(va la factura en PDF adjunta)</small>
+    ${L.map((x, i) => `<label style="display:block;margin:3px 0"><input type="checkbox" value="${escH(x.email)}" ${i === def ? 'checked' : ''}>
+      <b>${escH(x.email)}</b> <small class="muted">· ${escH(x.nombre)}${x.cargo ? ' · ' + escH(x.cargo) : ''}</small></label>`).join('') || '<small class="muted">El cliente no tiene ningún email guardado.</small>'}
+    <label style="display:block;margin:6px 0 4px">Otro email <input class="m-otro" placeholder="puedes poner varios separados por coma" style="width:100%;box-sizing:border-box"></label>
+    ${htmlGuardaEmail('fg', !L.some(x => x.nombre === 'Ficha de la empresa'))}
+    <label style="display:block;margin:6px 0 4px">Texto del email <small class="muted">(puedes añadir lo que te hayan pedido)</small>
+      <textarea class="m-nota" rows="4" style="width:100%;box-sizing:border-box;font:inherit;padding:6px;border-radius:8px;border:1px solid #ccc">Adjuntamos la factura solicitada.</textarea></label>
+    <button class="ac-go m-ok">📨 Enviar factura</button> <small class="muted">sale desde la cuenta info de Folder</small>`;
+  wireGuardaEmail(P, 'fg');
+  P.querySelector('.m-ok').onclick = async ev => {
+    const otros = P.querySelector('.m-otro').value.split(/[,;\s]+/).map(x => x.trim()).filter(x => x.includes('@'));
+    const para = [...P.querySelectorAll('input[type=checkbox]:checked')].map(x => x.value).concat(otros);
+    if (!para.length) { alertBox('Marca o escribe al menos un email'); return; }
+    if (!confirm(`¿Enviar la factura ${c.ref} a ${para.join(', ')}?`)) return;
+    const b = ev.target; b.disabled = true; b.textContent = 'Enviando…';
+    try { const r = await jpost(`${base}/email?company=${company}`, { para, texto: P.querySelector('.m-nota').value });
+      const g = await guardaEmail(P, 'fg', c.id, otros, base);
+      alertBox(`Factura enviada a ${r.para}${g ? '\n' + g : ''}`); b.textContent = '✅ Enviada · enviar otra vez'; b.disabled = false; }
+    catch (e) { alertBox(e.message); b.disabled = false; b.textContent = '📨 Enviar factura'; }
+  };
+}
+
 async function openDetail(c) {
   $('#d-title').textContent = `${c.ref} · ${c.cliente}`;
   $('#d-sub').textContent = `${c.empresa} · ${fdate(c.fecha)} · ${eur(c.total)}`;
@@ -246,7 +277,8 @@ async function openDetail(c) {
       ? (faltaOrd(c)
         ? '<tr><td colspan="5">Factura en borrador <b>sin la ORD</b> (Grupo Gimeno · pdf-facturas). Ábrela en Odoo, pon la ORD en «Referencia del cliente», pulsa <b>Confirmar</b> y luego <b>Enviar</b>.</td></tr>'
         : '<tr><td colspan="5">Factura en borrador. Ábrela en Odoo, pulsa <b>Confirmar</b> y luego <b>Enviar</b>.</td></tr>')
-      : '<tr><td colspan="5">Para ver la factura, ábrela en Odoo.</td></tr>';
+      : '<tr><td colspan="5"><div id="f-mail"></div></td></tr>';
+    if (!c.borrador) dFacturaEmail($('#f-mail'), c);
     return;
   }
   try {
