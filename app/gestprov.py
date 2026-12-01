@@ -1,0 +1,368 @@
+"""GestProv ⇄ panel ⇄ Odoo (solo INGRAF).
+
+GestProv (lucky-tanuki-5a3a81.netlify.app) es el portal donde Juan pide precio y trabajos a sus proveedores
+de imprenta; los proveedores entran con su PIN y ponen allí el precio. Guarda todo en un único documento de
+Firestore (proyecto gestprov-folder, documento gestprov/data): p = proveedores, ped = pedidos, m = mensajes.
+
+Ciclo sin nada a mano (cada pedido de GestProv = UNA línea de un presupuesto/pedido de Odoo):
+  1. Desde la línea del presupuesto en el panel → «Pedir precio a proveedor» crea el PED-xxx en GestProv.
+  2. El proveedor pone el precio en GestProv.
+  3. Sincronización (cada mañana al arrancar el día, o con el botón): el precio pasa al coste de la línea en Odoo.
+  4. Pedido aceptado por el cliente → en GestProv «aceptado» + pedido de compra en INGRAF a ese proveedor.
+  5. Entregado (GestProv o servido en el panel) → se recibe la compra en Odoo (albarán de compra).
+  6. Compra facturada en Odoo → en GestProv «facturado».
+GestProv se escribe leyendo y escribiendo con la marca de tiempo del documento (si alguien lo ha cambiado
+mientras, se vuelve a leer), y solo se tocan los campos ped y m.
+"""
+import datetime as dt
+import json
+import re
+import sqlite3
+import threading
+import time
+
+import httpx
+from fastapi import HTTPException, Request
+
+URL = "https://firestore.googleapis.com/v1/projects/gestprov-folder/databases/(default)/documents/gestprov/data"
+WEB = "https://lucky-tanuki-5a3a81.netlify.app/"
+INGRAF = 5
+T = [1, 2, 3, 4, 5]
+ESTADOS = {"pending": "pendiente de precio", "quoted": "presupuestado", "accepted": "aceptado", "production": "en producción",
+           "delivered": "entregado", "invoiced": "facturado", "overdue": "retrasado", "discarded": "descartado"}
+# proveedores de GestProv → ficha de proveedor en Odoo (por nombre; se puede cambiar en gestprov_proveedores.json)
+MAPA_DEF = {"GRAFIC BOB": 7195, "PRINT ALCALANS": 9897, "DIGITAL AMAT": 20722, "ZAMIT": 11175}
+
+
+# ---------- Firestore (valores con tipo) ----------
+def _de(v):
+    if v is None:
+        return None
+    k, x = next(iter(v.items()))
+    if k == "mapValue":
+        return {a: _de(b) for a, b in (x.get("fields") or {}).items()}
+    if k == "arrayValue":
+        return [_de(b) for b in x.get("values") or []]
+    if k == "integerValue":
+        return int(x)
+    if k == "doubleValue":
+        return float(x)
+    if k == "nullValue":
+        return None
+    return x
+
+
+def _a(v):
+    if v is None:
+        return {"nullValue": None}
+    if isinstance(v, bool):
+        return {"booleanValue": v}
+    if isinstance(v, int):
+        return {"integerValue": str(v)}
+    if isinstance(v, float):
+        return {"doubleValue": v}
+    if isinstance(v, dict):
+        return {"mapValue": {"fields": {k: _a(x) for k, x in v.items()}}}
+    if isinstance(v, (list, tuple)):
+        return {"arrayValue": {"values": [_a(x) for x in v]}}
+    return {"stringValue": str(v)}
+
+
+def setup(app, *, odoo, data_dir, current_user, es_admin):
+    lock = threading.Lock()
+    db_f = data_dir / "gestprov.db"
+    mapa_f = data_dir / "gestprov_proveedores.json"
+    ESTADO = {"ultima": "", "resumen": "", "error": ""}
+
+    def con():
+        c = sqlite3.connect(str(db_f), timeout=20)
+        c.row_factory = sqlite3.Row
+        c.execute("""CREATE TABLE IF NOT EXISTS enlaces (gp_id INTEGER PRIMARY KEY, ref TEXT, so_id INTEGER, so_name TEXT,
+                     line_id INTEGER, company INTEGER, prov_gp INTEGER, estado TEXT, importe REAL, coste_puesto REAL,
+                     po_id INTEGER, recibido INTEGER DEFAULT 0, facturado INTEGER DEFAULT 0, creado REAL, notas TEXT)""")
+        return c
+
+    def mapa():
+        try:
+            m = json.loads(mapa_f.read_text(encoding="utf-8"))
+        except Exception:
+            m = {}
+        return {**MAPA_DEF, **m}
+
+    # ---------- leer / escribir GestProv ----------
+    def leer(campos=("p", "ped", "m")):
+        q = "&".join(f"mask.fieldPaths={c}" for c in campos)
+        r = httpx.get(f"{URL}?{q}", timeout=40)
+        r.raise_for_status()
+        j = r.json()
+        return {k: _de(v) for k, v in (j.get("fields") or {}).items()}, j.get("updateTime")
+
+    def escribir(cambio):
+        """cambio(datos) modifica datos['ped'] / datos['m'] y devuelve lo que haya que devolver.
+        Se escribe solo si nadie ha tocado GestProv entre la lectura y la escritura (si no, se repite)."""
+        for _ in range(4):
+            d, ut = leer(("ped", "m"))
+            d.setdefault("ped", []); d.setdefault("m", [])
+            res = cambio(d)
+            body = {"fields": {"ped": _a(d["ped"]), "m": _a(d["m"])}}
+            r = httpx.patch(f"{URL}?updateMask.fieldPaths=ped&updateMask.fieldPaths=m&currentDocument.updateTime={ut}", json=body, timeout=60)
+            if r.status_code == 200:
+                return res
+            if r.status_code in (400, 409, 412) and "precondition" in r.text.lower():
+                time.sleep(1.5)   # alguien ha guardado en GestProv entre medias: se vuelve a leer y a aplicar
+                continue
+            raise HTTPException(502, f"GestProv no ha aceptado el cambio ({r.status_code})")
+        raise HTTPException(409, "GestProv está cambiando ahora mismo: prueba otra vez en un momento")
+
+    hoy = lambda: dt.date.today().isoformat()
+
+    # ---------- desde el panel: pedir precio ----------
+    @app.get("/api/gestprov/pedido/{so_id}")
+    def gp_info(request: Request, so_id: int):
+        current_user(request)
+        try:
+            d, _ = leer(("p", "ped"))
+        except Exception as e:
+            raise HTTPException(502, f"No puedo leer GestProv: {str(e)[:120]}")
+        provs = [{"id": p["id"], "nombre": p.get("nombre") or "", "categoria": p.get("categoria") or "", "odoo": mapa().get(p.get("nombre") or "")}
+                 for p in d.get("p") or []]
+        pnom = {p["id"]: p["nombre"] for p in provs}
+        ped = {x["id"]: x for x in d.get("ped") or []}
+        with con() as c:
+            en = [dict(r) for r in c.execute("SELECT * FROM enlaces WHERE so_id=?", (so_id,))]
+        lineas = {}
+        for e in en:
+            x = ped.get(e["gp_id"]) or {}
+            lineas.setdefault(str(e["line_id"]), []).append({
+                "gp_id": e["gp_id"], "ref": e["ref"], "proveedor": pnom.get(e["prov_gp"], "?"), "estado": x.get("estado") or e["estado"],
+                "estado_txt": ESTADOS.get(x.get("estado") or e["estado"], x.get("estado") or ""), "importe": x.get("importe"),
+                "compra": bool(e["po_id"]), "recibido": bool(e["recibido"])})
+        # proveedor sugerido por producto (línea de venta → producto)
+        sug = {}
+        try:
+            ls = odoo.search_read("sale.order.line", [("order_id", "=", so_id)], ["product_id"], T)
+            prods = {l["id"]: (l.get("product_id") or [0])[0] for l in ls}
+            with con() as c:
+                hist = [dict(r) for r in c.execute("SELECT line_id, prov_gp FROM enlaces ORDER BY creado")]
+            if hist:
+                hp = {l["id"]: (l.get("product_id") or [0])[0] for l in odoo.search_read(
+                    "sale.order.line", [("id", "in", [h["line_id"] for h in hist])], ["product_id"], T)}
+                porprod = {}
+                for h in hist:
+                    if hp.get(h["line_id"]):
+                        porprod[hp[h["line_id"]]] = h["prov_gp"]
+                sug = {str(l): porprod.get(p) for l, p in prods.items() if porprod.get(p)}
+        except Exception:
+            pass
+        return {"proveedores": provs, "lineas": lineas, "sugerido": sug, "web": WEB, "ultima_sync": ESTADO["ultima"]}
+
+    @app.post("/api/gestprov/pedir")
+    async def gp_pedir(request: Request):
+        """{line_id, proveedor_id, descripcion, fecha_limite, prioridad, notas} → PED-xxx nuevo en GestProv unido a la línea."""
+        u = current_user(request)
+        b = await request.json()
+        lid, pid = int(b.get("line_id") or 0), int(b.get("proveedor_id") or 0)
+        desc = re.sub(r"\s+", " ", b.get("descripcion") or "").strip()
+        if not lid or not pid or len(desc) < 3:
+            raise HTTPException(400, "Falta el proveedor o la descripción del trabajo")
+        l = odoo.search_read("sale.order.line", [("id", "=", lid)], ["order_id", "company_id"], T)
+        if not l:
+            raise HTTPException(404, "No encuentro la línea")
+        so = odoo.search_read("sale.order", [("id", "=", l[0]["order_id"][0])], ["name", "company_id"], T)[0]
+        fl = (b.get("fecha_limite") or "")[:10] or (dt.date.today() + dt.timedelta(days=7)).isoformat()
+
+        def cambio(d):
+            ped = d["ped"]
+            n = max([int(re.sub(r"\D", "", x.get("ref") or "0") or 0) for x in ped] + [0]) + 1
+            nid = int(time.time() * 1000)
+            nuevo = {"id": nid, "ref": f"PED-{n:03d}", "descripcion": desc, "proveedorId": pid, "estado": "pending", "importe": None,
+                     "fechaCreacion": hoy(), "fechaLimite": fl, "fechaEntrega": None, "prioridad": b.get("prioridad") or "normal",
+                     "notas": ((b.get("notas") or "").strip() + f"\nPedido Odoo {so['name']}").strip(),
+                     "odooPedido": so["name"], "odooLinea": lid}
+            ped.append(nuevo)
+            return nuevo
+
+        nuevo = escribir(cambio)
+        with con() as c:
+            c.execute("INSERT INTO enlaces (gp_id, ref, so_id, so_name, line_id, company, prov_gp, estado, creado, notas) VALUES (?,?,?,?,?,?,?,?,?,?)",
+                      (nuevo["id"], nuevo["ref"], so["id"], so["name"], lid, so["company_id"][0], pid, "pending", time.time(), f"por {u}"))
+        try:
+            odoo.call("sale.order", "message_post", [so["company_id"][0]], ids=[so["id"]],
+                      body=f"Precio pedido en GestProv: {nuevo['ref']} · {desc}", message_type="comment", subtype_xmlid="mail.mt_note")
+        except Exception:
+            pass
+        return {"ok": True, "ref": nuevo["ref"], "gp_id": nuevo["id"]}
+
+    @app.post("/api/gestprov/avisar")
+    async def gp_avisar(request: Request):
+        """{gp_id, via:'email'|'whatsapp'}: email desde info@ al proveedor, o datos para abrir WhatsApp. Se apunta en GestProv."""
+        current_user(request)
+        b = await request.json()
+        gid = int(b.get("gp_id") or 0)
+        d, _ = leer(("p", "ped"))
+        x = next((p for p in d.get("ped") or [] if p.get("id") == gid), None)
+        if not x:
+            raise HTTPException(404, "Ese pedido ya no está en GestProv")
+        pv = next((p for p in d.get("p") or [] if p.get("id") == x.get("proveedorId")), {})
+        texto = (f"Hola {pv.get('contacto') or pv.get('nombre') or ''}, te pasamos un trabajo para que nos des precio:\n\n"
+                 f"{x['ref']} · {x['descripcion']}\nFecha límite: {x.get('fechaLimite') or '-'}\n\n"
+                 f"Pon el precio en el portal de proveedores: {WEB}\n\nGracias. Folder Castellón")
+        if b.get("via") == "email":
+            em = (pv.get("email") or "").strip()
+            if "@" not in em:
+                raise HTTPException(400, "Ese proveedor no tiene email en GestProv")
+            e = lambda t: str(t).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+            html = "<div style='font-family:Arial,sans-serif;font-size:15px;line-height:1.5'>" + "".join(f"<p>{e(p).replace(chr(10), '<br>')}</p>" for p in texto.split("\n\n")) + "</div>"
+            r = odoo.call("mail.mail", "create", [INGRAF], vals_list=[{"email_to": em, "subject": f"Petición de precio {x['ref']} · Folder Castellón",
+                                                                        "body_html": html, "email_from": "Folder Castellón <info@foldercastellon.es>",
+                                                                        "reply_to": "info@foldercastellon.es", "auto_delete": False}])
+            odoo.call("mail.mail", "send", [INGRAF], ids=[r[0] if isinstance(r, list) else r])
+            res = {"ok": True, "enviado": em}
+        else:
+            tel = re.sub(r"\D", "", pv.get("telefono") or "")
+            if not tel:
+                raise HTTPException(400, "Ese proveedor no tiene teléfono en GestProv")
+            if len(tel) == 9:
+                tel = "34" + tel
+            res = {"ok": True, "telefono": tel, "texto": texto}
+
+        def cambio(dd):
+            dd["m"].append({"id": int(time.time() * 1000), "fecha": hoy(), "proveedorId": x.get("proveedorId"), "tipo": "solicitud",
+                            "pedidoRef": x["ref"], "enviado": True})
+        try:
+            escribir(cambio)
+        except Exception:
+            pass
+        return res
+
+    # ---------- sincronización GestProv ⇄ Odoo ----------
+    def _poner_estado(gid, estado, fecha_campo=None):
+        def cambio(d):
+            for x in d["ped"]:
+                if x.get("id") == gid:
+                    x["estado"] = estado
+                    if fecha_campo:
+                        x[fecha_campo] = hoy()
+        escribir(cambio)
+
+    def sincronizar():
+        hechos = []
+        d, _ = leer(("p", "ped"))
+        ped = {x["id"]: x for x in d.get("ped") or []}
+        pnom = {p["id"]: p.get("nombre") or "" for p in d.get("p") or []}
+        mp = mapa()
+        with con() as c:
+            en = [dict(r) for r in c.execute("SELECT * FROM enlaces WHERE facturado=0")]
+        for e in en:
+            try:
+                x = ped.get(e["gp_id"])
+                if not x:
+                    continue
+                est, imp = x.get("estado"), x.get("importe")
+                cid = e["company"] or INGRAF
+                l = odoo.search_read("sale.order.line", [("id", "=", e["line_id"])], ["product_uom_qty", "qty_delivered", "product_id", "order_id", "state"], [cid])
+                if not l:
+                    continue
+                l = l[0]
+                so = odoo.search_read("sale.order", [("id", "=", e["so_id"])], ["state", "name"], [cid])[0]
+                qty = l.get("product_uom_qty") or 1
+                # 1) precio del proveedor → coste de la línea (margen)
+                if imp not in (None, "") and float(imp) > 0 and float(imp) != (e["coste_puesto"] or 0):
+                    odoo.call("sale.order.line", "write", [cid], ids=[e["line_id"]], vals={"purchase_price": round(float(imp) / qty, 4)})
+                    with con() as c:
+                        c.execute("UPDATE enlaces SET coste_puesto=?, importe=? WHERE gp_id=?", (float(imp), float(imp), e["gp_id"]))
+                    hechos.append(f"{e['ref']}: coste {float(imp):.2f} € en {so['name']}")
+                # 2) presupuesto cancelado → descartado en GestProv
+                if so["state"] == "cancel" and est not in ("discarded", "invoiced", "delivered"):
+                    _poner_estado(e["gp_id"], "discarded")
+                    hechos.append(f"{e['ref']}: descartado (presupuesto cancelado)")
+                    continue
+                # 3) cliente acepta → aceptado en GestProv
+                if so["state"] == "sale" and est in ("pending", "quoted") and imp:
+                    _poner_estado(e["gp_id"], "accepted", "fechaAceptacion")
+                    est = "accepted"
+                    hechos.append(f"{e['ref']}: aceptado (pedido {so['name']})")
+                # 4) compra a proveedor en INGRAF
+                if so["state"] == "sale" and est in ("accepted", "production", "delivered") and imp and not e["po_id"]:
+                    prov = mp.get(pnom.get(e["prov_gp"], ""))
+                    if not prov:
+                        hechos.append(f"⚠️ {e['ref']}: el proveedor {pnom.get(e['prov_gp'])} no tiene ficha en Odoo asignada")
+                    else:
+                        po = odoo.call("purchase.order", "create", [cid], vals_list=[{
+                            "partner_id": prov, "company_id": cid, "origin": f"{so['name']} · {e['ref']}", "partner_ref": e["ref"],
+                            "order_line": [[0, 0, {"product_id": l["product_id"][0], "product_qty": qty, "price_unit": round(float(imp) / qty, 4),
+                                                   "name": f"{e['ref']} · {x.get('descripcion') or ''}"[:250]}]]}])
+                        po = po[0] if isinstance(po, list) else po
+                        odoo.call("purchase.order", "button_confirm", [cid], ids=[po])
+                        with con() as c:
+                            c.execute("UPDATE enlaces SET po_id=? WHERE gp_id=?", (po, e["gp_id"]))
+                        e["po_id"] = po
+                        n = odoo.search_read("purchase.order", [("id", "=", po)], ["name"], [cid])[0]["name"]
+                        hechos.append(f"{e['ref']}: compra {n} a {pnom.get(e['prov_gp'])} por {float(imp):.2f} €")
+                # 5) entregado → recibir la compra (albarán de compra); y al revés, servido en Odoo → entregado en GestProv
+                servido = (l.get("qty_delivered") or 0) >= qty - 0.0001
+                if servido and est in ("accepted", "production"):
+                    _poner_estado(e["gp_id"], "delivered", "fechaEntrega")
+                    est = "delivered"
+                    hechos.append(f"{e['ref']}: entregado (servido al cliente)")
+                if e["po_id"] and not e["recibido"] and est in ("delivered", "invoiced"):
+                    pk = odoo.search_read("stock.picking", [("purchase_id", "=", e["po_id"]), ("state", "not in", ["done", "cancel"])], ["id"], [cid])
+                    for p in pk:
+                        for m in odoo.search_read("stock.move", [("picking_id", "=", p["id"]), ("state", "not in", ["done", "cancel"])], ["product_uom_qty"], [cid]):
+                            odoo.call("stock.move", "write", [cid], ids=[m["id"]], vals={"quantity": m["product_uom_qty"], "picked": True})
+                        odoo.call("stock.picking", "button_validate", [cid], ids=[p["id"]],
+                                  context={"skip_backorder": True, "picking_ids_not_to_backorder": [p["id"]], "skip_sms": True})
+                    if not pk:   # sin albarán (artículo de servicio): se da por recibido en la línea
+                        for pl in odoo.search_read("purchase.order.line", [("order_id", "=", e["po_id"])], ["product_qty"], [cid]):
+                            try:
+                                odoo.call("purchase.order.line", "write", [cid], ids=[pl["id"]], vals={"qty_received": pl["product_qty"]})
+                            except Exception:
+                                pass
+                    with con() as c:
+                        c.execute("UPDATE enlaces SET recibido=1 WHERE gp_id=?", (e["gp_id"],))
+                    hechos.append(f"{e['ref']}: compra recibida (pendiente de cuadrar con la factura del proveedor)")
+                # 6) compra facturada → facturado en GestProv
+                if e["po_id"]:
+                    po = odoo.search_read("purchase.order", [("id", "=", e["po_id"])], ["invoice_status"], [cid])
+                    if po and po[0].get("invoice_status") == "invoiced":
+                        if est != "invoiced":
+                            _poner_estado(e["gp_id"], "invoiced", "fechaFactura")
+                            hechos.append(f"{e['ref']}: facturado por el proveedor")
+                        with con() as c:
+                            c.execute("UPDATE enlaces SET facturado=1 WHERE gp_id=?", (e["gp_id"],))
+                with con() as c:
+                    c.execute("UPDATE enlaces SET estado=? WHERE gp_id=?", (est, e["gp_id"]))
+            except Exception as ex:
+                hechos.append(f"⚠️ {e['ref']}: {str(ex)[:140]}")
+        ESTADO.update(ultima=time.strftime("%d/%m/%Y %H:%M"), resumen="\n".join(hechos) or "Sin cambios", error="")
+        return hechos
+
+    @app.post("/api/gestprov/sincronizar")
+    def gp_sync(request: Request):
+        current_user(request)
+        with lock:
+            try:
+                h = sincronizar()
+            except HTTPException:
+                raise
+            except Exception as e:
+                ESTADO["error"] = str(e)[:200]
+                raise HTTPException(502, f"No se pudo sincronizar con GestProv: {str(e)[:150]}")
+        return {"ok": True, "cambios": h, "ultima": ESTADO["ultima"]}
+
+    def bucle():
+        """Una vez al día, por la mañana (a partir de las 7:30), y también al arrancar el panel si hoy aún no se ha hecho."""
+        hecho = ""
+        time.sleep(90)
+        while True:
+            try:
+                ahora = dt.datetime.now()
+                if hecho != ahora.date().isoformat() and (ahora.hour, ahora.minute) >= (7, 30):
+                    with lock:
+                        sincronizar()
+                    hecho = ahora.date().isoformat()
+            except Exception as e:
+                ESTADO["error"] = str(e)[:200]
+            time.sleep(600)
+
+    threading.Thread(target=bucle, daemon=True).start()

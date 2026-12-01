@@ -2895,6 +2895,11 @@ from . import zona_vip as _vip  # noqa: E402
 
 _vip.setup(app, odoo=odoo, data_dir=DATA, current_user=current_user, es_admin=es_admin)
 
+# GestProv (portal de proveedores de INGRAF en Netlify) unido a presupuestos, compras y coste
+from . import gestprov as _gp  # noqa: E402
+
+_gp.setup(app, odoo=odoo, data_dir=DATA, current_user=current_user, es_admin=es_admin)
+
 # ---------- etiquetas de tienda ----------
 from . import etiquetas as _etq  # noqa: E402
 

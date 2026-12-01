@@ -185,6 +185,55 @@ async function pagoAviso(box, pid, q, cb) {
   pinta();
 }
 
+// GestProv: cada línea de un presupuesto/pedido de INGRAF puede ir a un proveedor (PED-xxx en el portal de proveedores)
+async function dGestProv(c, d) {
+  let g; try { g = await api(`/api/gestprov/pedido/${c.id}`); } catch (e) { return; }
+  const col = { pending: '#8a6d00', quoted: '#1e5fa8', accepted: '#1e8e3e', production: '#1e8e3e', delivered: '#4c1d70', invoiced: '#666', discarded: '#999', overdue: '#b00020' };
+  d.lineas.forEach(l => {
+    const tr = document.querySelector(`#d-lines tr[data-lid="${l.id}"]`); if (!tr) return;
+    const row = document.createElement('tr'); row.className = 'd-gp';
+    const ps = g.lineas[String(l.id)] || [];
+    const margen = x => x.importe ? ` · venta ${eur(l.price_subtotal)} · margen ${eur(l.price_subtotal - x.importe)} (${l.price_subtotal ? Math.round((l.price_subtotal - x.importe) / l.price_subtotal * 100) : 0} %)` : '';
+    row.innerHTML = `<td colspan="5" style="font-size:.9em;padding-top:0">
+      ${ps.map(x => `<div>🏭 <b>${escH(x.ref)}</b> · ${escH(x.proveedor)} · <span style="color:${col[x.estado] || '#333'};font-weight:600">${escH(x.estado_txt)}</span>${x.importe ? ` · coste <b>${eur(x.importe)}</b>` : ''}${margen(x)}${x.compra ? ' · 🛒 compra creada' : ''}${x.recibido ? ' · 📦 recibida' : ''}
+        <a href="#" class="lnk gp-av" data-g="${x.gp_id}" data-v="whatsapp">📲 WhatsApp</a> <a href="#" class="lnk gp-av" data-g="${x.gp_id}" data-v="email">📧 email</a></div>`).join('')}
+      <a href="#" class="lnk gp-t">🏭 ${ps.length ? 'Pedir a otro proveedor' : 'Pedir precio a proveedor (GestProv)'}</a> <a href="${g.web}" target="_blank" rel="noopener" class="lnk">abrir GestProv</a>
+      <div class="gp-f" hidden style="border:1px solid #d9cde8;border-radius:10px;padding:8px 10px;margin:6px 0;background:#faf7fd">
+        <label>Proveedor <select class="gp-p">${g.proveedores.map(p => `<option value="${p.id}" ${String(g.sugerido[String(l.id)]) === String(p.id) ? 'selected' : ''}>${escH(p.nombre)}${p.categoria ? ' · ' + escH(p.categoria) : ''}</option>`).join('')}</select></label>
+        <label style="display:block;margin:4px 0">Trabajo <input class="gp-d" style="width:100%;box-sizing:border-box" value="${escH(`${(c.cliente || '').split(/[ ,]/)[0].toUpperCase()} : ${l.product_uom_qty} ${l.product_id ? l.product_id[1].replace(/^\[[^\]]+\]\s*/, '') : l.name}`)}"></label>
+        <label>Fecha límite <input type="date" class="gp-fl" value="${new Date(Date.now() + 7 * 864e5).toISOString().slice(0, 10)}"></label>
+        <label>Prioridad <select class="gp-pr"><option value="normal">normal</option><option value="alta">alta</option><option value="urgente">urgente</option></select></label>
+        <label style="display:block;margin:4px 0">Notas para el proveedor <input class="gp-n" style="width:100%;box-sizing:border-box" placeholder="medidas, papel, acabados…"></label>
+        <button class="ac-go gp-ok">Crear en GestProv</button></div></td>`;
+    tr.after(row);
+    row.querySelector('.gp-t').onclick = e => { e.preventDefault(); row.querySelector('.gp-f').hidden = !row.querySelector('.gp-f').hidden; };
+    row.querySelector('.gp-ok').onclick = async ev => {
+      const b = ev.target; b.disabled = true; b.textContent = 'Creando…';
+      try {
+        const r = await jpost('/api/gestprov/pedir', { line_id: l.id, proveedor_id: +row.querySelector('.gp-p').value, descripcion: row.querySelector('.gp-d').value,
+          fecha_limite: row.querySelector('.gp-fl').value, prioridad: row.querySelector('.gp-pr').value, notas: row.querySelector('.gp-n').value });
+        alertBox(`${r.ref} creado en GestProv. Avisa al proveedor con 📲 WhatsApp o 📧 email.`); openDetail(c);
+      } catch (e) { alertBox(e.message); b.disabled = false; b.textContent = 'Crear en GestProv'; }
+    };
+    row.querySelectorAll('.gp-av').forEach(a => a.onclick = async e => {
+      e.preventDefault();
+      try {
+        const r = await jpost('/api/gestprov/avisar', { gp_id: +a.dataset.g, via: a.dataset.v });
+        if (r.telefono) window.open(`https://wa.me/${r.telefono}?text=${encodeURIComponent(r.texto)}`, '_blank');
+        else alertBox(`Petición de precio enviada a ${r.enviado}`);
+      } catch (er) { alertBox(er.message); }
+    });
+  });
+  const pie = document.createElement('tr');
+  pie.innerHTML = `<td colspan="5" style="font-size:.85em" class="muted">GestProv se sincroniza cada mañana${g.ultima_sync ? ` (última: ${escH(g.ultima_sync)})` : ''} · <a href="#" class="lnk gp-sync">🔄 sincronizar ahora</a></td>`;
+  $('#d-lines tbody').appendChild(pie);
+  pie.querySelector('.gp-sync').onclick = async e => {
+    e.preventDefault(); e.target.textContent = 'Sincronizando…';
+    try { const r = await jpost('/api/gestprov/sincronizar', {}); alertBox(r.cambios.length ? r.cambios.join('\n') : 'GestProv: sin cambios'); openDetail(c); }
+    catch (er) { alertBox(er.message); e.target.textContent = '🔄 sincronizar ahora'; }
+  };
+}
+
 async function openDetail(c) {
   $('#d-title').textContent = `${c.ref} · ${c.cliente}`;
   $('#d-sub').textContent = `${c.empresa} · ${fdate(c.fecha)} · ${eur(c.total)}`;
@@ -223,6 +272,7 @@ async function openDetail(c) {
         const x = tr.querySelector('.d-del-l'); if (x) x.onclick = e => { e.preventDefault(); if (confirm(`¿Quitar «${l.product_id ? l.product_id[1] : l.name}» del pedido?`)) dLinea(c, { accion: 'quitar', line_id: l.id }); };
       } else tr.innerHTML = `<td></td><td>${l.product_uom_qty}</td><td>${l.qty_delivered}</td><td>${eur(l.price_unit)}</td><td>${eur(l.price_subtotal)}</td>`;
       tr.firstChild.textContent = l.product_id ? l.product_id[1] : l.name;
+      tr.dataset.lid = l.id;
       tb.appendChild(tr);
       if (l.stock || (l.pendiente && l.pendiente.length)) {
         const t2 = document.createElement('tr'); t2.className = 'd-stk';
@@ -236,6 +286,7 @@ async function openDetail(c) {
         if (tg) tg.onclick = e => { e.preventDefault(); const bx = t2.querySelector('.d-pv'); bx.hidden = !bx.hidden; if (!bx.hidden && !bx.dataset.ok) dPedirProv(bx, c, l); };
       }
     });
+    if (c.cid === 5 && ['draft', 'sent', 'sale'].includes(d.estado)) dGestProv(c, d);   // INGRAF: trabajos a proveedores por GestProv
     if (edita) {
       const tr = document.createElement('tr'); tr.className = 'd-add';
       tr.innerHTML = `<td colspan="5"><input class="d-aq" placeholder="＋ Añadir artículo: nombre, referencia o código de barras" autocomplete="off" style="width:100%"><div class="d-as"></div></td>`;
