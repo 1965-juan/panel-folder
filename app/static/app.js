@@ -434,6 +434,8 @@ function dAcciones(c, d) {
       ${L.map((x, i) => `<label style="display:block;margin:3px 0"><input type="checkbox" value="${escH(x.email)}" ${i === 0 && !L.some(y => y.del_pedido && y !== x) ? 'checked' : ''}>
         <b>${escH(x.email)}</b> <small class="muted">· ${escH(x.nombre)}${x.cargo ? ' · ' + escH(x.cargo) : ''}${x.del_pedido ? ' · contacto del presupuesto' : ''}</small></label>`).join('') || '<small class="muted">El cliente no tiene ningún email guardado.</small>'}
       <label style="display:block;margin:6px 0 4px">Otro email <input class="m-otro" placeholder="persona que compra (puedes poner varios separados por coma)" style="width:100%;box-sizing:border-box"></label>
+      <label style="display:block;margin:6px 0 4px">Comentario o pregunta <small class="muted">(opcional: sale destacado encima del texto de siempre)</small>
+        <textarea class="m-nota" rows="3" style="width:100%;box-sizing:border-box;font:inherit;padding:6px;border-radius:8px;border:1px solid #ccc" placeholder="Ej.: El plazo de entrega es de 5 días. ¿Lo necesitan con su logo?"></textarea></label>
       <button class="ac-go m-ok">📨 Enviar</button> <small class="muted">sale desde info@foldercastellon.es</small>`;
     box.querySelector('.m-ok').onclick = async ev => {
       const para = [...box.querySelectorAll('input[type=checkbox]:checked')].map(x => x.value)
@@ -441,7 +443,7 @@ function dAcciones(c, d) {
       if (!para.length) { alertBox('Marca o escribe al menos un email'); return; }
       if (!confirm(`¿Enviar ${que} a ${para.join(', ')}?`)) return;
       const b = ev.target; b.disabled = true; b.textContent = 'Enviando…';
-      try { const r = await jpost(`/api/ventas/${c.id}/email?company=${company}`, { tipo, para }); alertBox(`Email enviado a ${r.email}`); box.remove(); m.textContent = '✅ Enviado'; load(); }
+      try { const r = await jpost(`/api/ventas/${c.id}/email?company=${company}`, { tipo, para, nota: box.querySelector('.m-nota').value }); alertBox(`Email enviado a ${r.email}`); box.remove(); m.textContent = '✅ Enviado'; load(); }
       catch (e) { alertBox(e.message); b.disabled = false; b.textContent = '📨 Enviar'; }
     };
   }; });
