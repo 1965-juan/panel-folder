@@ -2208,7 +2208,7 @@ def _fechar_albaranes(c, ids, fecha, u):
     """Pone la fecha a albaranes ya servidos (albarán, sus movimientos y líneas de stock).
     A las 11:00 UTC para que en hora española caiga ese mismo día."""
     hora = f"{fecha} 11:00:00"
-    odoo.call("stock.picking", "write", [c], ids=ids, vals={"date_done": hora, "date": hora, "scheduled_date": hora})
+    odoo.call("stock.picking", "write", [c], ids=ids, vals={"date_done": hora, "scheduled_date": hora})
     mv = [m["id"] for m in odoo.search_read("stock.move", [("picking_id", "in", ids)], ["id"], [c], limit=5000)]
     if mv:
         odoo.call("stock.move", "write", [c], ids=mv, vals={"date": hora})
