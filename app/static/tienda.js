@@ -25,8 +25,53 @@ async function tiOpen() {
       <td class="ti-cb"><button class="ac-go" data-c="${o.id}">💶 Cobrar</button></td></tr>`).join('')}</tbody></table>`
     : '<p class="empty">No hay nada servido pendiente de cobrar</p>';
   $('#ti-cob').querySelectorAll('[data-c]').forEach(b => b.onclick = () => { const o = cob.find(x => x.id === +b.dataset.c); tiPaso(o, { so_id: o.id }); });
-  if (!TI.solo_cobro) tiRepo();
+  if (!TI.solo_cobro) { tiRepo(); tiLlega(); } else $('#ti-llega').hidden = true;
   $('#ti-info').textContent = TI.solo_cobro ? `${cob.length} pendientes de cobrar` : `${rep.length} reposiciones · ${TI.encargos.length} encargos pendientes`;
+}
+// lo que almacén ha enviado: la tienda confirma lo que ha llegado de verdad (si falta algo, en Odoo vuelve al almacén)
+async function tiLlega() {
+  const B = $('#ti-llega');
+  let R; try { R = await api(`/api/tienda/recepciones?t=${TI ? TI.tienda : ''}`); } catch (e) { B.hidden = false; B.innerHTML = `<p class="err">${escH(e.message)}</p>`; return; }
+  const P = R.pendientes || [];
+  B.hidden = !P.length;
+  if (!P.length) { B.innerHTML = ''; return; }
+  B.innerHTML = `<h3>📦 Os ha llegado de almacén: confirmad cuando lo tengáis</h3>
+    <p class="muted ti-ay">Contad lo que ha llegado. Si está todo, pulsad <b>✅ Ha llegado todo</b>. Si falta o sobra algo, cambiad el número de esa línea y pulsad <b>Confirmar</b>.</p>` +
+    P.map(p => `<div class="ti-card" data-p="${p.id}" style="border:2px solid #f39200">
+      <div class="ti-h"><b>${escH(p.ref)}</b><span class="muted">enviado ${coDate(p.fecha.slice(0, 10))}</span></div>
+      <table class="co-t ti-t"><thead><tr><th>Artículo</th><th class="num">Enviado</th><th class="num">Ha llegado</th></tr></thead><tbody>
+      ${p.lineas.map(l => `<tr><td>${escH(l.articulo)}</td><td class="num">${+l.enviado}</td>
+        <td class="num"><input type="number" min="0" step="any" value="${+l.enviado}" data-m="${l.move_id}" data-e="${+l.enviado}" style="width:70px;font-size:1.05em;text-align:right"></td></tr>`).join('')}
+      </tbody></table>
+      <div style="display:flex;gap:10px;align-items:center;margin-top:8px;flex-wrap:wrap">
+        <button class="ac-go ll-ok" style="font-size:1.05em;padding:8px 16px">✅ Ha llegado todo</button>
+        <button class="btn ll-dif" hidden>Confirmar con estas cantidades</button>
+        <span class="muted ll-msg"></span></div></div>`).join('');
+  B.querySelectorAll('[data-p]').forEach(card => {
+    const pid = +card.dataset.p, ok = card.querySelector('.ll-ok'), dif = card.querySelector('.ll-dif'), msg = card.querySelector('.ll-msg');
+    const ins = [...card.querySelectorAll('input[data-m]')];
+    const cambia = () => {
+      const d = ins.filter(i => +i.value !== +i.dataset.e);
+      ins.forEach(i => i.style.background = +i.value !== +i.dataset.e ? '#fff3df' : '');
+      dif.hidden = !d.length; ok.hidden = !!d.length;
+      msg.textContent = d.length ? `${d.length} línea(s) distinta(s) de lo enviado` : '';
+    };
+    ins.forEach(i => i.oninput = cambia);
+    const enviar = async conCant => {
+      const recibido = {};
+      if (conCant) ins.forEach(i => recibido[i.dataset.m] = i.value === '' ? 0 : +i.value);
+      if (conCant && !confirm('¿Confirmar con estas cantidades? Lo que falta se devuelve en el sistema al almacén y se le avisa.')) return;
+      ok.disabled = dif.disabled = true; msg.textContent = 'Guardando…';
+      try {
+        const r = await jpost('/api/tienda/recepcion', { t: TI.tienda, picking_id: pid, recibido: conCant ? recibido : null });
+        card.innerHTML = `<p>✅ <b>Recepción confirmada.</b> ${r.diferencias.length ? 'Diferencias apuntadas: ' + escH(r.diferencias.join(' · ')) : 'Todo correcto.'}</p>`;
+        setTimeout(tiLlega, 2500);
+      } catch (e) { msg.textContent = e.message; ok.disabled = dif.disabled = false; }
+    };
+    ok.onclick = () => enviar(false);
+    dif.onclick = () => enviar(true);
+  });
+  const info = $('#ti-info'); if (info && !/por confirmar/.test(info.textContent)) info.textContent = `📦 ${P.length} por confirmar · ` + info.textContent;
 }
 async function tiRepo() {
   let R; try { R = await api(`/api/tienda/repo?t=${TI ? TI.tienda : ''}`); } catch (e) { $('#ti-borr').innerHTML = `<p class="err">${escH(e.message)}</p>`; return; }

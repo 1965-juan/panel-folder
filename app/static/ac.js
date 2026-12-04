@@ -220,6 +220,12 @@ let acCargando = false;
 async function acLoad() {
   if (acCargando) return; acCargando = true; $('#ac-list').classList.add('cargando');
   try { const d = await api(`/api/ac/datos?company=${company}`); AC = d; acRender(); } catch (e) { showErr(e.message); }
+  // reposiciones que una tienda ha confirmado con diferencias (últimos 7 días)
+  try {
+    const D = await api('/api/tienda/recepciones/diferencias?dias=7'), bx = $('#ac-difrec');
+    bx.hidden = !D.length;
+    bx.innerHTML = D.length ? `<b>⚠️ Las tiendas han recibido distinto de lo enviado</b> (últimos 7 días):` + D.map(r => `<div style="margin-top:4px"><b>${escH(r.picking)}</b> · ${escH(r.tienda)} · ${new Date(r.cuando * 1000).toLocaleDateString('es-ES')}<br><small>${escH(r.diferencias).replace(/\n/g, '<br>')}${r.ajuste ? ` · ajuste ${escH(r.ajuste)}` : ''}</small></div>`).join('') : '';
+  } catch (e) { }
   acCargando = false; $('#ac-list').classList.remove('cargando');
 }
 async function acProv(g, l) {

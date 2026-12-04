@@ -368,6 +368,100 @@ def setup(app, *, odoo, current_user, scope, guard, odoo_url, tienda_de, data_di
                 raise HTTPException(400, "Acción no válida")
         return {"ok": True}
 
+    # ---------- confirmar en la tienda lo que llega del almacén ----------
+    # Cuando almacén valida una reposición, en Odoo el material ya está en la tienda. La tienda confirma lo que le ha llegado de verdad:
+    # si falta algo, se devuelve en Odoo al almacén (sigue allí físicamente); si llega de más, se trae del almacén. Así cuadra el stock.
+    RECEPCION_DESDE = "2026-12-04 00:00:00"   # las reposiciones validadas antes de esta fecha no se piden confirmar
+
+    def con_rec():
+        c = con()
+        c.execute("""CREATE TABLE IF NOT EXISTS repo_recibidas (picking_id INTEGER PRIMARY KEY, tienda TEXT, picking TEXT, usuario TEXT, cuando REAL,
+                     diferencias TEXT, ajuste TEXT)""")
+        return c
+
+    def por_recibir(t):
+        T = TIENDAS[t]
+        if not T.get("destino"):
+            return []
+        pks = odoo.search_read("stock.picking", [("state", "=", "done"), ("location_id", "=", AC_STOCK), ("location_dest_id", "=", T["destino"]),
+                                                 ("date_done", ">=", RECEPCION_DESDE), ("origin", "not ilike", "Panel: ajuste recepción")],
+                               ["name", "date_done", "origin", "move_ids"], company_ids=[T["empresa"]], order="date_done desc", limit=60)
+        with con_rec() as c:
+            hechas = {r["picking_id"] for r in c.execute("SELECT picking_id FROM repo_recibidas WHERE tienda=?", (t,)).fetchall()}
+        pks = [p for p in pks if p["id"] not in hechas]
+        mids = [m for p in pks for m in p["move_ids"]]
+        mv = odoo.search_read("stock.move", [("id", "in", mids), ("state", "=", "done")], ["picking_id", "product_id", "quantity"],
+                              company_ids=[T["empresa"]]) if mids else []
+        por = {}
+        for m in mv:
+            if (m.get("quantity") or 0) > 0:
+                por.setdefault(m["picking_id"][0], []).append({"move_id": m["id"], "product_id": m["product_id"][0], "articulo": m["product_id"][1], "enviado": m["quantity"]})
+        return [{"id": p["id"], "ref": p["name"], "fecha": (p.get("date_done") or "")[:16], "lineas": por.get(p["id"], [])} for p in pks if por.get(p["id"])]
+
+    @app.get("/api/tienda/recepciones")
+    def recepciones(request: Request, t: str = ""):
+        u, t = ctx(request, t)
+        return guard(lambda: {"pendientes": por_recibir(t)})
+
+    @app.post("/api/tienda/recepcion")
+    async def recepcion(request: Request):
+        """{t, picking_id, recibido: {move_id: cantidad}}. Sin 'recibido' = ha llegado todo bien."""
+        b = await request.json()
+        u, t = ctx(request, b.get("t") or "")
+        T = TIENDAS[t]
+        pid = int(b["picking_id"])
+
+        def run():
+            p = next((x for x in por_recibir(t) if x["id"] == pid), None)
+            if not p:
+                raise HTTPException(400, "Esa reposición ya está confirmada o no es de esta tienda")
+            rec = {int(k): float(v or 0) for k, v in (b.get("recibido") or {}).items()}
+            menos, mas, dif = [], [], []
+            for l in p["lineas"]:
+                q = rec.get(l["move_id"], l["enviado"])
+                if q < 0:
+                    raise HTTPException(400, "Las cantidades no pueden ser negativas")
+                d = round(q - l["enviado"], 4)
+                if d:
+                    dif.append(f"{l['articulo']}: enviado {l['enviado']:g}, llegado {q:g}")
+                    (mas if d > 0 else menos).append((l, abs(d)))
+            hechos = []
+            for lista, desde, hacia, txt in ((menos, T["destino"], AC_STOCK, "no llegado, vuelve a almacén"), (mas, AC_STOCK, T["destino"], "llegado de más")):
+                if not lista:
+                    continue
+                vals = {"picking_type_id": TRASLADO_AC, "location_id": desde, "location_dest_id": hacia, "company_id": T["empresa"], "move_type": "direct",
+                        "origin": f"Panel: ajuste recepción {p['ref']} ({txt})",
+                        "move_ids": [[0, 0, {"product_id": l["product_id"], "product_uom_qty": q, "location_id": desde, "location_dest_id": hacia,
+                                             "name": f"Ajuste recepción {p['ref']}", "company_id": T["empresa"]}] for l, q in lista]}
+                nid = odoo.call("stock.picking", "create", [T["empresa"]], vals_list=[vals])
+                nid = nid[0] if isinstance(nid, list) else nid
+                odoo.call("stock.picking", "action_confirm", [T["empresa"]], ids=[nid])
+                for m in odoo.search_read("stock.move", [("picking_id", "=", nid)], ["product_uom_qty"], company_ids=[T["empresa"]]):
+                    odoo.call("stock.move", "write", [T["empresa"]], ids=[m["id"]], vals={"quantity": m["product_uom_qty"], "picked": True})
+                odoo.call("stock.picking", "button_validate", [T["empresa"]], ids=[nid], context={"skip_backorder": True, "skip_sms": True})
+                hechos.append(odoo.search_read("stock.picking", [("id", "=", nid)], ["name"], company_ids=[T["empresa"]])[0]["name"])
+            quien = str(u).upper()
+            nota = (f"Recepción confirmada en {T['nombre']} desde el panel por {quien}: " +
+                    ("ha llegado todo correcto." if not dif else "con diferencias:<br>" + "<br>".join(dif) + (f"<br>Ajuste: {', '.join(hechos)}" if hechos else "")))
+            try:
+                odoo.call("stock.picking", "message_post", [T["empresa"]], ids=[pid], body=nota, message_type="comment", subtype_xmlid="mail.mt_note")
+            except Exception:
+                pass
+            with lock, con_rec() as c:
+                c.execute("INSERT OR REPLACE INTO repo_recibidas (picking_id, tienda, picking, usuario, cuando, diferencias, ajuste) VALUES (?,?,?,?,?,?,?)",
+                          (pid, t, p["ref"], u, time.time(), "\n".join(dif), ", ".join(hechos)))
+            return {"ok": True, "diferencias": dif, "ajuste": hechos}
+        return guard(run)
+
+    @app.get("/api/tienda/recepciones/diferencias")
+    def recepciones_dif(request: Request, dias: int = 30):
+        """Para almacén/administración: reposiciones que la tienda ha confirmado con diferencias."""
+        current_user(request)
+        with con_rec() as c:
+            rs = [dict(r) for r in c.execute("SELECT * FROM repo_recibidas WHERE diferencias != '' AND cuando >= ? ORDER BY cuando DESC",
+                                             (time.time() - dias * 86400,)).fetchall()]
+        return rs
+
     @app.post("/api/tienda/repo/lanzar")
     async def repo_lanzar(request: Request):
         """Lanza la reposición: crea en Odoo el mismo traslado que hace el botón «Reposición» del TPV (AC → tienda) y lo confirma.
