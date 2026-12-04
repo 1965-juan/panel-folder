@@ -45,7 +45,7 @@ async function tiLlega() {
       </tbody></table>
       <div style="display:flex;gap:10px;align-items:center;margin-top:8px;flex-wrap:wrap">
         <button class="ac-go ll-ok" style="font-size:1.05em;padding:8px 16px">✅ Ha llegado todo</button>
-        <button class="btn ll-dif" hidden>Confirmar con estas cantidades</button>
+        <button class="btn ll-dif" style="display:none">Confirmar con estas cantidades</button>
         <span class="muted ll-msg"></span></div></div>`).join('');
   B.querySelectorAll('[data-p]').forEach(card => {
     const pid = +card.dataset.p, ok = card.querySelector('.ll-ok'), dif = card.querySelector('.ll-dif'), msg = card.querySelector('.ll-msg');
@@ -53,7 +53,7 @@ async function tiLlega() {
     const cambia = () => {
       const d = ins.filter(i => +i.value !== +i.dataset.e);
       ins.forEach(i => i.style.background = +i.value !== +i.dataset.e ? '#fff3df' : '');
-      dif.hidden = !d.length; ok.hidden = !!d.length;
+      dif.style.display = d.length ? '' : 'none'; ok.style.display = d.length ? 'none' : '';
       msg.textContent = d.length ? `${d.length} línea(s) distinta(s) de lo enviado` : '';
     };
     ins.forEach(i => i.oninput = cambia);
