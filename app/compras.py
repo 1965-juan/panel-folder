@@ -989,7 +989,7 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard, es_admin, de
             raise HTTPException(400, "No sé qué artículos trae el albarán: recíbelo a mano en Recepciones")
         resto = dict(cantidades)
         pk = pks[0]
-        mvs = odoo.search_read("stock.move", [("id", "in", pk["move_ids"])], ["product_id", "product_uom_qty"], company_ids=c1)
+        mvs = odoo.search_read("stock.move", [("id", "in", pk["move_ids"]), ("state", "not in", ["cancel", "done"])], ["product_id", "product_uom_qty"], company_ids=c1)
         hay = False
         lineas_rec = []
         for m in mvs:
@@ -1502,7 +1502,8 @@ th{{background:#f6f1fb}}tr.mal td{{background:#fdecea}}ul{{margin:4px 0;padding-
             c1 = [pk["company_id"][0]]
             if not any(v > 0 for v in cant.values()):
                 raise HTTPException(400, "No has puesto ninguna cantidad recibida")
-            mvs = {m["id"]: m for m in odoo.search_read("stock.move", [("id", "in", pk["move_ids"])],
+            # las líneas canceladas (p. ej. lo pasado a otro pedido) o ya hechas no se tocan: Odoo no deja escribir en ellas
+            mvs = {m["id"]: m for m in odoo.search_read("stock.move", [("id", "in", pk["move_ids"]), ("state", "not in", ["cancel", "done"])],
                                                           ["product_id", "product_uom_qty", "purchase_line_id"], company_ids=c1)}
             # qué hacer con lo que no ha llegado, línea a línea: pendiente (misma entrada) | cancelar | po:<id> (otro pedido) | nuevo (pedido nuevo sin lanzar)
             glob = "cancelar" if b.get("faltan") == "cancelar" else "pendiente"
@@ -1512,7 +1513,7 @@ th{{background:#f6f1fb}}tr.mal td{{background:#fdecea}}ul{{margin:4px 0;padding-
                 f = round(m["product_uom_qty"] - cant.get(mid, 0), 4)
                 if f > 0:
                     faltas[mid] = (f, dest_in.get(mid) or glob)
-            for mid in pk["move_ids"]:
+            for mid in mvs:
                 q = cant.get(mid, 0)
                 odoo.call("stock.move", "write", c1, ids=[mid], vals={"quantity": q, "picked": q > 0})
             if b.get("albaran"):
