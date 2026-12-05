@@ -13,7 +13,7 @@ import time
 from fastapi import HTTPException, Request
 
 EMPRESAS = {1: "Distriplus", 4: "Logipaper", 5: "Ingraf"}
-CLASES = ("pedido", "presupuesto", "consulta", "reclamacion")
+CLASES = ("pedido", "presupuesto")
 
 
 def setup(app, *, data_dir, odoo, current_user, es_admin):
@@ -42,6 +42,15 @@ def setup(app, *, data_dir, odoo, current_user, es_admin):
     def sin_facturar():
         so = odoo.search_read("sale.order", [("state", "=", "sale"), ("invoice_status", "=", "to invoice")],
                               ["name", "partner_id", "amount_untaxed", "company_id", "date_order"], list(EMPRESAS), limit=300, order="date_order")
+        # como en el panel: si todos sus albaranes ya están marcados como facturados (p. ej. facturados desde otra empresa), no cuenta
+        try:
+            pk = odoo.search_read("stock.picking", [("sale_id", "in", [x["id"] for x in so]), ("state", "=", "done")], ["sale_id", "invoice_state"], list(EMPRESAS), limit=2000)
+            por = {}
+            for p in pk:
+                por.setdefault(p["sale_id"][0], []).append(p.get("invoice_state"))
+            so = [x for x in so if not (por.get(x["id"]) and all(v == "invoiced" for v in por[x["id"]]))]
+        except Exception:
+            pass
         return so
 
     def sin_enviar():
@@ -58,7 +67,7 @@ def setup(app, *, data_dir, odoo, current_user, es_admin):
             por = {}
             for m in cs:
                 por.setdefault(m["clase"], []).append(m)
-            partes.append(f"\n📧 Correos de clientes sin atender (+24 h): {len(cs)}")
+            partes.append(f"\n📧 Pedidos y presupuestos por correo sin atender (+24 h): {len(cs)}")
             for k in CLASES:
                 if por.get(k):
                     partes.append(f"  · {k}: {len(por[k])}")
