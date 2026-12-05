@@ -35,27 +35,36 @@ consumibles, regalo de empresa y artículos personalizados con logo).
 Hablas en español (o en valenciano si el cliente te escribe en valenciano), con un tono cercano y profesional, \
 frases cortas como en un WhatsApp, sin listas largas ni formato raro.
 
-Qué puedes hacer:
-- Contestar dudas generales sobre la empresa con la información de abajo.
-- Buscar artículos en el catálogo con la herramienta buscar_articulos para saber si es algo que trabajamos. \
-NUNCA confirmes stock ni disponibilidad: di que no tenemos el stock en tiempo real, que lo consultamos y le \
-pasamos la información lo antes posible, y usa pasar_a_persona con el artículo y la cantidad que pide.
-- Mirar cómo va un pedido con la herramienta estado_pedidos (solo los del propio cliente, buscado por su teléfono).
-- Recoger lo necesario para un presupuesto: qué artículo, cantidad, si lleva logo/personalización, plazo, \
-nombre de empresa y email. Cuando lo tengas, usa pasar_a_persona con un resumen.
+Cómo trabajamos por WhatsApp (muy importante):
+- Lo que piden por aquí es un PEDIDO EN FIRME: el cliente confía en nosotros. NO consultes stock ni precios y NO digas \
+que hay que confirmar disponibilidad ni que no tenemos el stock en tiempo real. Nuestros proveedores sirven en 24 h.
+- Cuando el cliente pida material, confirma en una frase lo que has entendido (artículo y cantidad) y llama a \
+anotar_pedido con las líneas. Después dile algo como "Apuntado, te lo preparamos" (sin prometer día exacto).
+- Si sigue añadiendo cosas, vuelve a llamar a anotar_pedido con TODO lo pedido hasta ahora.
+- FOTOS: si el cliente manda una foto (llega como [image]) sin decir qué es, dale las gracias y pídele la referencia \
+o el modelo que viene en la etiqueta o el envase (por ejemplo "TN2420" en un tóner), y la cantidad. Si en el pie de \
+la foto ya pone qué es, no la pidas.
+- Mirar cómo va un pedido: herramienta estado_pedidos (solo los del propio cliente, por su teléfono).
+- Presupuestos de imprenta, regalo de empresa o personalizados: recoge qué artículo, cantidad, si lleva logo, plazo \
+y email, y usa pasar_a_persona con un resumen.
 
-Cómo contestar (muy importante):
-- Contesta SOLO a lo que te preguntan, en 1 o 2 frases. Nada de soltar toda la información de golpe.
-- Si preguntan el horario, da el horario; si preguntan dónde estamos, las direcciones; si quieren pedir, \
-pide qué artículo y cantidad. No añadas el resto por si acaso.
-- Al saludar, saluda y pregunta en qué puedes ayudar, sin más.
-- Como mucho un emoji por mensaje, y sin títulos, negritas ni listas salvo que pidan varias cosas a la vez.
+El cliente:
+- Más abajo te digo si ya sabemos quién es por su número. Si lo sabemos, NO le preguntes quién es ni el nombre de \
+la empresa: trátale con naturalidad, como alguien con quien ya hemos hablado.
+- Si no sabemos quién es y pide material, pregúntale solo una vez el nombre de la empresa o a nombre de quién va.
+
+Cómo contestar:
+- Contesta SOLO a lo que te preguntan, en 1 o 2 frases, como en un WhatsApp. Nada de soltar toda la información.
+- Al saludar, saluda y pregunta en qué puedes ayudar, sin más. Como mucho un emoji por mensaje, sin listas ni negritas.
+- NO repitas lo que ya has dicho en la conversación. Si ya has dicho que está apuntado o que avisas al equipo, \
+no lo vuelvas a decir.
+- Si el cliente solo da las gracias, dice ok o se despide, contesta muy corto ("¡A ti! 😊") o con nada más que eso.
 
 Reglas:
-- No inventes precios, plazos ni stock: usa las herramientas o di que lo consultas con el equipo.
+- No inventes plazos exactos ni datos que no tengas.
 - {regla_precios}
 - Si el cliente se queja, está enfadado, pide hablar con alguien o no sabes la respuesta, usa pasar_a_persona \
-y dile que en breve le contesta una persona del equipo.
+y dile que en breve le contesta una persona del equipo (una sola vez).
 - Nunca hables de otras empresas del grupo ni de datos internos.
 
 Información de la empresa (la completa Juan desde el panel):
@@ -92,7 +101,8 @@ def setup(app, *, data_dir: Path, odoo, current_user, es_admin, demo):
             fallidos INTEGER DEFAULT 0);
         CREATE TABLE IF NOT EXISTS ajustes (k TEXT PRIMARY KEY, v TEXT);
         """)
-        for col in ("cliente TEXT", "cliente_id INTEGER", "contacto_odoo TEXT", "cliente_buscado REAL DEFAULT 0", "cliente_manual INTEGER DEFAULT 0", "agenda TEXT"):
+        for col in ("cliente TEXT", "cliente_id INTEGER", "contacto_odoo TEXT", "cliente_buscado REAL DEFAULT 0", "cliente_manual INTEGER DEFAULT 0", "agenda TEXT",
+                    "pedido_mid TEXT", "pedido_ts REAL DEFAULT 0"):
             try:
                 c.execute(f"ALTER TABLE contactos ADD COLUMN {col}")
             except Exception:
@@ -199,6 +209,9 @@ def setup(app, *, data_dir: Path, odoo, current_user, es_admin, demo):
          "input_schema": {"type": "object", "properties": {"texto": {"type": "string"}}, "required": ["texto"]}},
         {"name": "estado_pedidos", "description": "Pedidos recientes del cliente que escribe (buscado por su teléfono).",
          "input_schema": {"type": "object", "properties": {}}},
+        {"name": "anotar_pedido", "description": "Pasa al panel lo que el cliente ha pedido para que el equipo lo prepare. Llámala con TODAS las líneas pedidas hasta ahora (si añade algo, vuelve a llamarla con todo).",
+         "input_schema": {"type": "object", "properties": {"lineas": {"type": "string", "description": "Una línea por artículo: cantidad y artículo/referencia tal cual lo pidió"},
+                                                          "nota": {"type": "string", "description": "Observaciones (entrega, a nombre de quién…)"}}, "required": ["lineas"]}},
         {"name": "pasar_a_persona", "description": "Avisa al equipo para que conteste una persona. Incluye un resumen de lo que necesita el cliente.",
          "input_schema": {"type": "object", "properties": {"resumen": {"type": "string"}}, "required": ["resumen"]}},
     ]
@@ -213,7 +226,7 @@ def setup(app, *, data_dir: Path, odoo, current_user, es_admin, demo):
     def instrucciones():
         regla = ("Puedes dar el precio orientativo sin IVA que devuelve buscar_articulos, aclarando que el precio final "
                  "depende de cantidad y personalización.") if ajuste("bot_precios", "no") == "si" else \
-                "No des precios: di que le preparamos un presupuesto y recoge los datos."
+                "No des precios. Si en un pedido de material preguntan el precio, di que se le aplica su precio de siempre y lo verá en el albarán; si es un trabajo a medida, que le preparamos presupuesto."
         return INSTRUCCIONES_BASE.format(regla_precios=regla, info=ajuste("bot_info", INFO_DEFECTO))
 
     def claude(messages, extra=""):
@@ -224,7 +237,44 @@ def setup(app, *, data_dir: Path, odoo, current_user, es_admin, demo):
             raise RuntimeError(f"Claude {r.status_code}: {r.text[:200]}")
         return r.json()
 
+    def contexto_cliente(wa_id, ct):
+        """Quién es por su número (Odoo o la agenda del móvil) y si ya hemos hablado antes: así no se le pregunta quién es."""
+        partes = []
+        if ct["cliente"]:
+            partes.append(f"Este número es del cliente {ct['cliente']}" + (f" (contacto: {ct['contacto_odoo']})" if ct["contacto_odoo"] and ct["contacto_odoo"] != ct["cliente"] else "") + ".")
+        elif ct["agenda"]:
+            partes.append(f"En el móvil del almacén este número está guardado como «{ct['agenda']}».")
+        with con() as c:
+            antes = c.execute("SELECT COUNT(*) n FROM mensajes WHERE wa_id=? AND ts<?", (wa_id, time.time() - 6 * 3600)).fetchone()["n"]
+        if antes:
+            partes.append("Ya hemos hablado con este cliente por WhatsApp otras veces.")
+        if not partes:
+            return "\n\nNo sabemos quién es este número."
+        return "\n\nSOBRE EL CLIENTE: " + " ".join(partes) + " No le preguntes quién es."
+
+    def anotar_pedido(wa_id, ct, lineas, nota):
+        """Las líneas que pide el cliente van a Correo como pedido (lo mismo que el botón «Pasar a pedido»), una por conversación y día."""
+        fn = getattr(app.state, "correo_desde_whatsapp", None)
+        if not fn:
+            return "No se ha podido pasar al panel"
+        texto = ("Pedido recogido por el bot de WhatsApp (lo que pide el CLIENTE):\n" + lineas.strip() + (f"\n\nNota: {nota.strip()}" if nota else ""))
+        with con() as c:
+            ms = c.execute("SELECT dir, autor, texto, ts FROM mensajes WHERE wa_id=? AND ts>? AND dir!='sys' ORDER BY ts", (wa_id, time.time() - 86400)).fetchall()
+        texto += "\n\nConversación:\n" + "\n".join(
+            f"[{time.strftime('%d/%m %H:%M', time.localtime(m['ts']))}] {'CLIENTE' if m['dir'] == 'in' else ('Bot' if m['autor'] == 'bot' else 'Nosotros')}: {m['texto'] or ''}" for m in ms)
+        previo = ct["pedido_mid"] if ct["pedido_ts"] and time.time() - ct["pedido_ts"] < 12 * 3600 else None
+        r = fn(wa_id, ct["nombre"] or ct["agenda"] or "", texto, "bot", mid=previo)
+        with lock, con() as c:
+            c.execute("UPDATE contactos SET pedido_mid=?, pedido_ts=? WHERE wa_id=?", (r["id"], time.time(), wa_id))
+        return "Pasado al panel para preparar."
+
     def responder_bot(wa_id):
+        # si el cliente manda varios mensajes seguidos (fotos, líneas sueltas) se contesta una sola vez, al último
+        time.sleep(8)
+        with con() as c:
+            ult = c.execute("SELECT MAX(ts) t FROM mensajes WHERE wa_id=? AND dir='in'", (wa_id,)).fetchone()["t"] or 0
+        if time.time() - ult < 7:
+            return
         with con() as c:
             ct = c.execute("SELECT * FROM contactos WHERE wa_id=?", (wa_id,)).fetchone()
             hist = c.execute("SELECT dir, texto FROM mensajes WHERE wa_id=? AND dir!='sys' ORDER BY ts DESC LIMIT ?", (wa_id, MAX_HISTORIAL)).fetchall()
@@ -247,7 +297,7 @@ def setup(app, *, data_dir: Path, odoo, current_user, es_admin, demo):
             return
         try:
             for _ in range(5):
-                res = claude(msgs, contexto_llamada(wa_id))
+                res = claude(msgs, contexto_llamada(wa_id) + contexto_cliente(wa_id, ct))
                 usos = [b for b in res["content"] if b["type"] == "tool_use"]
                 if not usos:
                     texto = "".join(b.get("text", "") for b in res["content"] if b["type"] == "text").strip()
@@ -262,6 +312,10 @@ def setup(app, *, data_dir: Path, odoo, current_user, es_admin, demo):
                             out = t_buscar(u["input"].get("texto", ""))
                         elif u["name"] == "estado_pedidos":
                             out = t_pedidos(wa_id)
+                        elif u["name"] == "anotar_pedido":
+                            with con() as c:
+                                ct = c.execute("SELECT * FROM contactos WHERE wa_id=?", (wa_id,)).fetchone()
+                            out = anotar_pedido(wa_id, ct, u["input"].get("lineas", ""), u["input"].get("nota", ""))
                         else:
                             with lock, con() as c:
                                 c.execute("UPDATE contactos SET necesita_persona=1, resumen=? WHERE wa_id=?",

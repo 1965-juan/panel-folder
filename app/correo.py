@@ -539,9 +539,16 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard):
 
     app.state.contacto_whatsapp = contacto_whatsapp
 
-    def desde_whatsapp(wa_id, nombre, texto, usuario):
+    def desde_whatsapp(wa_id, nombre, texto, usuario, mid=None):
         """Una conversación de WhatsApp pasa a Correo como pedido, con el cliente sacado del teléfono,
-        para usar el mismo 'Preparar pedido' (cliente + histórico + líneas)."""
+        para usar el mismo 'Preparar pedido' (cliente + histórico + líneas).
+        Con mid (el bot ya lo pasó hace poco y aún no se ha preparado): se actualiza ese mismo, no se crea otro."""
+        if mid:
+            with lock, con() as c:
+                r = c.execute("UPDATE mensajes SET texto=?, recibido=? WHERE id=? AND estado='nuevo'", (texto[:60000], time.time(), mid))
+                if r.rowcount:
+                    fila = c.execute("SELECT nombre, partner_id FROM mensajes WHERE id=?", (mid,)).fetchone()
+                    return {"id": mid, "cliente": fila["nombre"], "encontrado": bool(fila["partner_id"]), "actualizado": True}
         clientes = []
         try:
             clientes = cliente_por_telefono(wa_id)
