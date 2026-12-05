@@ -382,6 +382,7 @@ async function openDetail(c) {
       }
     });
     if (c.cid === 5 && ['draft', 'sent', 'sale'].includes(d.estado)) dGestProv(c, d);   // INGRAF: trabajos a proveedores por GestProv
+    if (c.cid === 5 && c.pid) dImprenta(c, d, edita);   // INGRAF: artículos personalizados del cliente (IMPTMI01…)
     // ORD / nº de pedido del cliente y comentario del presupuesto: se ven y se pueden cambiar
     {
       const tr = document.createElement('tr'); tr.className = 'd-datos';
@@ -423,6 +424,41 @@ async function openDetail(c) {
       $('#d-hist').appendChild(li);
     });
   } catch (e) { tb.innerHTML = `<tr><td colspan="5">${e.message}</td></tr>`; }
+}
+
+// imprenta: cada cliente tiene sus artículos con ref IMPT + su código + nº (IMPTMI01, IMPTMI02…)
+async function dImprenta(c, d, edita) {
+  let R;
+  try { R = await api(`/api/imprenta/cliente/${c.pid}`); } catch (e) { return; }
+  const tb = $('#d-lines tbody');
+  const esDe = ref => R.codigo && new RegExp(`^IMPT${R.codigo}\\d{2,3}$`).test(ref || '');
+  // en cada línea: su ref de cliente o el botón para codificarla
+  d.lineas.forEach(l => {
+    if (!l.product_id) return;
+    const tr = tb.querySelector(`tr[data-lid="${l.id}"]`); if (!tr) return;
+    const m = (l.product_id[1] || '').match(/^\[([^\]]+)\]/), ref = m ? m[1] : '';
+    if (esDe(ref)) { tr.firstChild.insertAdjacentHTML('beforeend', ` <span class="pill" style="background:#ede7f6;color:#4a2991">🏷️ ${escH(R.cliente.split(' ')[0])}</span>`); return; }
+    const a = document.createElement('a'); a.href = '#'; a.className = 'lnk'; a.style.cssText = 'display:block;font-size:12px';
+    a.textContent = `🏷️ Codificar para este cliente${R.codigo ? ` (IMPT${R.codigo}…)` : ''}`;
+    a.title = 'Es un artículo hecho para este cliente: pasa a tener la ref IMPT + su código + nº y saldrá en «Artículos de este cliente»';
+    a.onclick = async e => { e.preventDefault();
+      let cod = R.codigo;
+      if (!cod) { cod = prompt(`Código para ${R.cliente} (2 a 4 letras, por ejemplo sus iniciales o su marca).\nSus artículos serán IMPT${R.sugerido}01, IMPT${R.sugerido}02…`, R.sugerido); if (!cod) return; }
+      try { const r = await jpost('/api/imprenta/codificar', { product_id: l.product_id[0], partner_id: c.pid, codigo: cod });
+        alertBox(r.ya ? `Ya era ${r.ref}` : `«${l.product_id[1].replace(/^\[[^\]]+\]\s*/, '')}» ahora es ${r.ref}`); openDetail(c); }
+      catch (er) { alertBox(er.message); } };
+    tr.firstChild.appendChild(a);
+  });
+  // lista de los artículos de este cliente para añadirlos con un clic
+  if (!R.articulos.length && !R.codigo) return;
+  const tr = document.createElement('tr'); tr.className = 'd-impt';
+  tr.innerHTML = `<td colspan="5" style="padding-top:8px"><b>🏷️ Artículos de ${escH(R.cliente)}</b> <small class="muted">(código ${escH(R.codigo)})</small>
+    ${R.articulos.map(a => `<div class="d-ao" style="display:flex;justify-content:space-between;gap:8px;align-items:center;padding:3px 0;border-bottom:1px dashed #eee">
+      <span><b>${escH(a.ref)}</b> ${escH(a.nombre)} <small class="muted">${a.coste ? 'coste ' + eur(a.coste) : ''}</small></span>
+      ${edita ? `<span><input type="number" min="1" step="any" value="1" style="width:60px"> <button class="ac-go" data-p="${a.id}">Añadir</button></span>` : ''}</div>`).join('') || '<div class="muted">Aún no tiene artículos codificados.</div>'}</td>`;
+  const add = tb.querySelector('.d-add');
+  add ? tb.insertBefore(tr, add) : tb.appendChild(tr);
+  tr.querySelectorAll('[data-p]').forEach(bt => bt.onclick = () => dLinea(c, { accion: 'anadir', product_id: +bt.dataset.p, qty: bt.parentElement.querySelector('input').value }));
 }
 
 // cambios en las líneas del pedido (como en Odoo) y se vuelve a pintar con lo que queda en Odoo

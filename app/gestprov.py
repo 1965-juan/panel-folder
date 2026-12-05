@@ -172,6 +172,66 @@ def setup(app, *, odoo, data_dir, current_user, es_admin):
 
     threading.Thread(target=_reordenar_una_vez, daemon=True).start()
 
+    # ---------- artículos personalizados de imprenta por cliente: IMPT + código del cliente + nº (IMPTMI01) ----------
+    QUITAR = re.compile(r"\b(s\.?l\.?u?|s\.?a\.?u?|s\.?l\.?p|s\.?c\.?|c\.?b|sociedad|limitada|de|del|la|el|los|las|y)\b\.?", re.I)
+
+    def _cliente(partner_id):
+        p = odoo.search_read("res.partner", [("id", "=", partner_id)], ["commercial_partner_id"], T)
+        if not p:
+            raise HTTPException(404, "No encuentro el cliente")
+        cp = p[0]["commercial_partner_id"]
+        return cp[0], cp[1], (odoo.search_read("res.partner", [("id", "=", cp[0])], ["ref"], T)[0].get("ref") or "").strip().upper()
+
+    def _sugerir(nombre):
+        pal = [w for w in re.findall(r"[A-Za-zÁÉÍÓÚÑáéíóúñ]+", QUITAR.sub(" ", nombre or "")) if len(w) > 1]
+        s = "".join(w[0] for w in pal[:2]).upper() or (nombre or "XX")[:2].upper()
+        return s.translate(str.maketrans("ÁÉÍÓÚÑ", "AEIOUN"))
+
+    def _articulos_cliente(codigo):
+        if not codigo:
+            return []
+        ps = odoo.search_read("product.product", [("default_code", "=like", f"IMPT{codigo}%")], ["default_code", "name", "list_price", "standard_price"], T, limit=200, order="default_code")
+        return [{"id": p["id"], "ref": p["default_code"], "nombre": p["name"], "pvp": p.get("list_price"), "coste": p.get("standard_price")}
+                for p in ps if re.fullmatch(rf"IMPT{re.escape(codigo)}\d{{2,3}}", p["default_code"] or "")]
+
+    @app.get("/api/imprenta/cliente/{partner_id}")
+    def imp_cliente(request: Request, partner_id: int):
+        current_user(request)
+        cid, nom, cod = _cliente(partner_id)
+        return {"cliente_id": cid, "cliente": nom, "codigo": cod, "sugerido": cod or _sugerir(nom), "articulos": _articulos_cliente(cod)}
+
+    @app.post("/api/imprenta/codificar")
+    async def imp_codificar(request: Request):
+        """{product_id, partner_id, codigo?}: el artículo pasa a ser de ese cliente con la ref IMPT+código+nº (IMPTMI01).
+        Si el cliente aún no tiene código se le pone (en Odoo, campo Referencia de la ficha del cliente)."""
+        u = current_user(request)
+        b = await request.json()
+        pid = int(b.get("product_id") or 0)
+        cid, nom, cod = _cliente(int(b.get("partner_id") or 0))
+        if not cod:
+            cod = re.sub(r"[^A-Z]", "", str(b.get("codigo") or "").upper().translate(str.maketrans("ÁÉÍÓÚÑ", "AEIOUN")))
+            if not 2 <= len(cod) <= 4:
+                raise HTTPException(400, "El código del cliente tiene que ser de 2 a 4 letras (por ejemplo MI)")
+            otro = odoo.search_read("res.partner", [("ref", "=", cod), ("id", "!=", cid)], ["name"], T, limit=1)
+            if otro:
+                raise HTTPException(400, f"El código {cod} ya es de {otro[0]['name']}: elige otro")
+            odoo.call("res.partner", "write", T, ids=[cid], vals={"ref": cod})
+        pr = odoo.search_read("product.product", [("id", "=", pid)], ["default_code", "name"], T)
+        if not pr:
+            raise HTTPException(404, "No encuentro el artículo")
+        if re.fullmatch(rf"IMPT{cod}\d{{2,3}}", pr[0].get("default_code") or ""):
+            return {"ok": True, "ref": pr[0]["default_code"], "codigo": cod, "ya": True}
+        usados = [int(re.sub(r"\D", "", a["ref"][4 + len(cod):]) or 0) for a in _articulos_cliente(cod)]
+        ref = f"IMPT{cod}{(max(usados) if usados else 0) + 1:02d}"
+        odoo.call("product.product", "write", T, ids=[pid], vals={"default_code": ref})
+        try:
+            tmpl = odoo.search_read("product.product", [("id", "=", pid)], ["product_tmpl_id"], T)[0]["product_tmpl_id"][0]
+            odoo.call("product.template", "message_post", T, ids=[tmpl], body=f"Artículo de imprenta de {nom}: ref {ref} (antes {pr[0].get('default_code') or 'sin ref'}) · desde el panel por {u}",
+                      message_type="comment", subtype_xmlid="mail.mt_note")
+        except Exception:
+            pass
+        return {"ok": True, "ref": ref, "codigo": cod}
+
     @app.post("/api/gestprov/pedir")
     async def gp_pedir(request: Request):
         """{line_id, proveedor_id, descripcion, fecha_limite, prioridad, notas} → PED-xxx nuevo en GestProv unido a la línea."""
@@ -261,6 +321,23 @@ def setup(app, *, odoo, data_dir, current_user, es_admin):
                         x[fecha_campo] = hoy()
         escribir(cambio)
 
+    def _precio_en_ficha(l, e, imp, qty, cid, pnom, mp):
+        """Precio que da el proveedor en GestProv → coste del artículo y precio de compra de ese proveedor (por la cantidad pedida)."""
+        if not l.get("product_id"):
+            return
+        pid = l["product_id"][0]
+        unit = round(imp / qty, 4)
+        tmpl = odoo.search_read("product.product", [("id", "=", pid)], ["product_tmpl_id"], [cid])[0]["product_tmpl_id"][0]
+        odoo.call("product.product", "write", [cid], ids=[pid], vals={"standard_price": unit})
+        prov = mp.get(pnom.get(e["prov_gp"]) or "")
+        if prov:
+            si = odoo.search_read("product.supplierinfo", [("product_tmpl_id", "=", tmpl), ("partner_id", "=", prov), ("min_qty", "=", qty)], ["id"], [cid], limit=1)
+            v = {"price": unit, "min_qty": qty, "partner_id": prov, "product_tmpl_id": tmpl, "company_id": cid}
+            if si:
+                odoo.call("product.supplierinfo", "write", [cid], ids=[si[0]["id"]], vals={"price": unit})
+            else:
+                odoo.call("product.supplierinfo", "create", [cid], vals_list=[v])
+
     def sincronizar():
         hechos = []
         d, _ = leer(("p", "ped"))
@@ -285,6 +362,11 @@ def setup(app, *, odoo, data_dir, current_user, es_admin):
                 # 1) precio del proveedor → coste de la línea (margen)
                 if imp not in (None, "") and float(imp) > 0 and float(imp) != (e["coste_puesto"] or 0):
                     odoo.call("sale.order.line", "write", [cid], ids=[e["line_id"]], vals={"purchase_price": round(float(imp) / qty, 4)})
+                    # y a la ficha del artículo: coste y precio de ese proveedor (la próxima vez ya sale con su coste)
+                    try:
+                        _precio_en_ficha(l, e, float(imp), qty, cid, pnom, mp)
+                    except Exception as ex:
+                        print("[gestprov] ficha:", ex, flush=True)
                     with con() as c:
                         c.execute("UPDATE enlaces SET coste_puesto=?, importe=? WHERE gp_id=?", (float(imp), float(imp), e["gp_id"]))
                     hechos.append(f"{e['ref']}: coste {float(imp):.2f} € en {so['name']}")
