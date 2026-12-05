@@ -875,6 +875,23 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard):
                         "quien": (s.get("create_uid") or [0, ""])[1], "seguro": fuerte or (dt <= 3 * 86400 and m["clase"] in ("pedido", "presupuesto")), "otros": len(cand) - 1})
         return out
 
+    def cerrar_ya_en_odoo():
+        """Cada 30 min: los correos de pedido/presupuesto que ya tienen su presupuesto o pedido en Odoo (cruce seguro) pasan a hechos solos."""
+        time.sleep(120)
+        while True:
+            try:
+                its = [x for x in ya_en_odoo([1, 4, 5]) if x.get("seguro")]
+                if its:
+                    with lock, con() as c:
+                        for it in its:
+                            c.execute("UPDATE mensajes SET estado='hecho', pedido=?, usuario='auto', que_hacer=? WHERE id=? AND estado='nuevo'",
+                                      (it["pedido"], f"Ya estaba en Odoo: {it['pedido']} (cerrado solo)", it["id"]))
+            except Exception as e:
+                print("ya_en_odoo auto:", e)
+            time.sleep(1800)
+
+    threading.Thread(target=cerrar_ya_en_odoo, daemon=True).start()
+
     @app.get("/api/correo_ya_en_odoo")
     def ya_en_odoo_lista(request: Request):
         u = current_user(request)

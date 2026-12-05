@@ -70,6 +70,94 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard, odoo_url):
          "saber qué es 'el tóner de siempre' o qué suele pedir.", "input_schema": {"type": "object", "properties": {"cliente": {"type": "string"}, "partner_id": {"type": "integer"},
                                                                                                                  "texto": {"type": "string"}}}},
     ]
+    HERR += [
+        {"name": "buscar_correos", "description": "Busca en los correos recibidos y enviados de todas las cuentas (archivo del panel). Filtra por texto (asunto, cuerpo, "
+         "remitente o destinatario: nombre de cliente, dominio, nº de pedido, artículo, importe…), por sentido (recibidos/enviados) y por fechas. Devuelve id, fecha, "
+         "de, para, asunto y un trozo del texto. Úsalo para '¿qué precio le di a X?', '¿qué nos pidió Y?', '¿le mandé el presupuesto a Z?'.",
+         "input_schema": {"type": "object", "properties": {"texto": {"type": "string"}, "sentido": {"type": "string", "enum": ["todos", "recibidos", "enviados"]},
+                                                          "desde": {"type": "string", "description": "AAAA-MM-DD"}, "hasta": {"type": "string"},
+                                                          "limite": {"type": "integer"}}, "required": ["texto"]}},
+        {"name": "leer_correo", "description": "Texto completo de un correo encontrado con buscar_correos (por su id).",
+         "input_schema": {"type": "object", "properties": {"id": {"type": "string"}}, "required": ["id"]}},
+    ]
+    CORREO_HERR = {"buscar_correos", "leer_correo"}
+
+    def _ts(s, fin=False):
+        import time as _t
+        try:
+            return _t.mktime(_t.strptime(s[:10], "%Y-%m-%d")) + (86399 if fin else 0)
+        except Exception:
+            return None
+
+    def correos_buscar(a):
+        import sqlite3
+        palabras = [p for p in re.split(r"\s+", (a.get("texto") or "").strip()) if p][:6]
+        if not palabras:
+            return "Dime qué buscar"
+        lim = max(1, min(int(a.get("limite") or 25), 60))
+        d, h = _ts(a.get("desde") or ""), _ts(a.get("hasta") or "", True)
+        sentido = a.get("sentido") or "todos"
+        out = []
+        f = data_dir / "seguimiento.db"
+        if f.exists():
+            c = sqlite3.connect(f, timeout=20)
+            c.row_factory = sqlite3.Row
+            q = "SELECT id, enviado, de, nombre, para, asunto, ts, substr(texto,1,600) AS t FROM hist WHERE 1=1"
+            args = []
+            for p in palabras:
+                q += " AND (asunto LIKE ? OR texto LIKE ? OR de LIKE ? OR nombre LIKE ? OR para LIKE ?)"
+                args += [f"%{p}%"] * 5
+            if sentido != "todos":
+                q += " AND enviado=?"; args.append(1 if sentido == "enviados" else 0)
+            if d:
+                q += " AND ts>=?"; args.append(d)
+            if h:
+                q += " AND ts<=?"; args.append(h)
+            for r in c.execute(q + " ORDER BY ts DESC LIMIT ?", args + [lim]).fetchall():
+                out.append({"id": "h:" + r["id"], "enviado": bool(r["enviado"]), "fecha": __import__("time").strftime("%d/%m/%Y %H:%M", __import__("time").localtime(r["ts"] or 0)),
+                            "de": f"{r['nombre'] or ''} <{r['de']}>", "para": r["para"], "asunto": r["asunto"], "texto": re.sub(r"\s+", " ", r["t"] or "")[:400]})
+            c.close()
+        f2 = data_dir / "correo.db"
+        if f2.exists() and sentido != "enviados" and len(out) < lim:
+            c = sqlite3.connect(f2, timeout=20)
+            c.row_factory = sqlite3.Row
+            q = "SELECT id, de, nombre, asunto, recibido, resumen, substr(texto,1,600) AS t, estado, pedido FROM mensajes WHERE 1=1"
+            args = []
+            for p in palabras:
+                q += " AND (asunto LIKE ? OR texto LIKE ? OR de LIKE ? OR nombre LIKE ?)"
+                args += [f"%{p}%"] * 4
+            if d:
+                q += " AND recibido>=?"; args.append(d)
+            if h:
+                q += " AND recibido<=?"; args.append(h)
+            vistos = {(o["asunto"], o["de"]) for o in out}
+            for r in c.execute(q + " ORDER BY recibido DESC LIMIT ?", args + [lim]).fetchall():
+                de = f"{r['nombre'] or ''} <{r['de']}>"
+                if (r["asunto"], de) in vistos:
+                    continue
+                out.append({"id": "c:" + r["id"], "enviado": False, "fecha": __import__("time").strftime("%d/%m/%Y %H:%M", __import__("time").localtime(r["recibido"] or 0)),
+                            "de": de, "asunto": r["asunto"], "resumen": r["resumen"], "estado_panel": r["estado"], "pedido": r["pedido"],
+                            "texto": re.sub(r"\s+", " ", r["t"] or "")[:400]})
+            c.close()
+        return out[:lim] or "No hay correos con eso"
+
+    def correo_leer(a):
+        import sqlite3
+        i = str(a.get("id") or "")
+        if i.startswith("h:"):
+            c = sqlite3.connect(data_dir / "seguimiento.db", timeout=20); c.row_factory = sqlite3.Row
+            r = c.execute("SELECT enviado, de, nombre, para, asunto, ts, texto, adjuntos FROM hist WHERE id=?", (i[2:],)).fetchone(); c.close()
+        elif i.startswith("c:"):
+            c = sqlite3.connect(data_dir / "correo.db", timeout=20); c.row_factory = sqlite3.Row
+            r = c.execute("SELECT de, nombre, asunto, fecha, texto, adjuntos, resumen, datos FROM mensajes WHERE id=?", (i[2:],)).fetchone(); c.close()
+        else:
+            return "id no válido"
+        if not r:
+            return "No encuentro ese correo"
+        d = dict(r)
+        d["texto"] = (d.get("texto") or "")[:6000]
+        return d
+
     MODELOS_LECTURA = {"sale.order", "sale.order.line", "account.move", "res.partner", "product.product", "stock.picking", "purchase.order",
                        "purchase.order.line", "pos.order", "crm.lead"}
     CONTABLES = {"account.move"}
@@ -207,6 +295,10 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard, odoo_url):
             return consulta(a, cids, restringido)
         if nombre == "historial_cliente":
             return historial(a, cids)
+        if nombre in CORREO_HERR:
+            if restringido:
+                return "Los correos solo los puede consultar administración."
+            return correos_buscar(a) if nombre == "buscar_correos" else correo_leer(a)
         oculta = grupo() if restringido else []
         if nombre in ESCRITURA and not a.get("confirmado"):
             return "NO HECHO: primero explica al usuario exactamente qué vas a cambiar y espera a que diga que sí."
@@ -370,6 +462,8 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard, odoo_url):
                    "volver a enviárselo (reponer) y si ya estaba facturado si se hace abono; resume y pregunta '¿lo hago?' antes de devolucion_cliente. "
                    "Si te piden algo que no puedes hacer (por ejemplo validar entregas o traspasos), explica cómo hacerlo en el "
                    "Panel AC o en Odoo y no lo intentes. Cuando des listas, usa viñetas cortas y **negritas** para lo importante."
+                   + ("" if restringido else " CORREOS: con buscar_correos y leer_correo consultas todo lo recibido y enviado (precios dados, qué pidió un cliente, "
+                      "si se le mandó algo); di siempre de qué correo sale cada dato (fecha y asunto). Para costes, presupuestos y pedidos cruza con Odoo.")
                    + (" Trabajas solo con DISTRIPLUS: no menciones nunca otras empresas ni ventas entre empresas." if restringido else ""))
         hechos = []
 
@@ -378,7 +472,7 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard, odoo_url):
             for _ in range(10):
                 r = http.post(os.environ.get("ANTHROPIC_BASE_URL", "https://api.anthropic.com") + "/v1/messages", headers={
                     "x-api-key": clave(), "anthropic-version": "2023-06-01", "content-type": "application/json"},
-                    json={"model": modelo, "max_tokens": 4000, "system": sistema, "tools": HERR, "messages": msgs})
+                    json={"model": modelo, "max_tokens": 4000, "system": sistema, "tools": [h for h in HERR if not (restringido and h["name"] in CORREO_HERR)], "messages": msgs})
                 if r.status_code != 200:
                     raise HTTPException(502, f"Claude respondió {r.status_code}: {r.text[:300]}")
                 res = r.json()
