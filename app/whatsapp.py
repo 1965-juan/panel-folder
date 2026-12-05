@@ -264,6 +264,8 @@ def setup(app, *, data_dir: Path, odoo, current_user, es_admin, demo):
         r = fn(wa_id, ct["nombre"] or ct["agenda"] or "", texto, "bot", mid=previo)
         with lock, con() as c:
             c.execute("UPDATE contactos SET pedido_mid=?, pedido_ts=? WHERE wa_id=?", (r["id"], time.time(), wa_id))
+        tg_aviso(f"🛒 Pedido por WhatsApp · {ct['cliente'] or ct['agenda'] or ct['nombre'] or ''} (+{wa_id})" + (" (actualizado)" if r.get("actualizado") else "") +
+                 f"\n{lineas.strip()}" + (f"\nNota: {nota.strip()}" if nota else "") + "\n\nEstá en el panel › Correo para preparar.")
         return "Pasado al panel para preparar."
 
     def responder_bot(wa_id):
@@ -318,6 +320,7 @@ def setup(app, *, data_dir: Path, odoo, current_user, es_admin, demo):
                             with lock, con() as c:
                                 c.execute("UPDATE contactos SET necesita_persona=1, resumen=? WHERE wa_id=?",
                                           (u["input"].get("resumen", ""), wa_id))
+                            tg_aviso(f"💬 WhatsApp · {ct['cliente'] or ct['agenda'] or ct['nombre'] or ''} (+{wa_id})\nNecesita que le conteste una persona:\n{u['input'].get('resumen', '')}\n\nContesta desde el móvil o el panel › WhatsApp.")
                             out = "Aviso enviado al equipo."
                     except Exception as e:
                         out = f"Error consultando: {e}"
@@ -641,6 +644,85 @@ def setup(app, *, data_dir: Path, odoo, current_user, es_admin, demo):
         for k in ("bot_activo", "bot_precios", "bot_info", "llamadas_auto", "llamadas_plantilla", "aviso_texto"):
             if k in b:
                 set_ajuste(k, str(b[k]))
+        return {"ok": True}
+
+    # ---------- avisos por Telegram (Juan y almacén) ----------
+    tg_file = data_dir / "telegram_bot.txt"
+
+    def tg_token():
+        return leer_clave(tg_file, r"\d{6,}:[A-Za-z0-9_\-]{30,}")
+
+    def tg_chats():
+        try:
+            return json.loads(ajuste("tg_chats", "[]")) or []
+        except Exception:
+            return []
+
+    def tg_aviso(texto):
+        """Manda el aviso a todos los chats elegidos (en segundo plano; si falla, no para nada)."""
+        tok, chats = tg_token(), tg_chats()
+        if not tok or not chats:
+            return
+
+        def run():
+            for ch in chats:
+                try:
+                    http.post(f"https://api.telegram.org/bot{tok}/sendMessage", json={"chat_id": ch["id"], "text": texto[:3900], "disable_web_page_preview": True}, timeout=20)
+                except Exception as e:
+                    print("[telegram]", e, flush=True)
+        threading.Thread(target=run, daemon=True).start()
+
+    app.state.tg_aviso = tg_aviso
+
+    @app.get("/api/wa/telegram")
+    def wa_tg(request: Request):
+        solo_admin(request)
+        return {"token": bool(tg_token()), "chats": tg_chats()}
+
+    @app.post("/api/wa/telegram/token")
+    async def wa_tg_token(request: Request):
+        """Juan pega el token del bot de Telegram (el mismo que usa n8n). Se guarda en el NAS y no se devuelve nunca."""
+        solo_admin(request)
+        t = ((await request.json()).get("token") or "").strip()
+        if not re.fullmatch(r"\d{6,}:[A-Za-z0-9_\-]{30,}", t):
+            raise HTTPException(400, "Eso no parece un token de bot de Telegram (número:letras)")
+        r = http.get(f"https://api.telegram.org/bot{t}/getMe", timeout=20)
+        if r.status_code != 200 or not r.json().get("ok"):
+            raise HTTPException(400, "Telegram no acepta ese token")
+        tg_file.write_text(t)
+        return {"ok": True, "bot": r.json()["result"].get("username")}
+
+    @app.get("/api/wa/telegram/buscar")
+    def wa_tg_buscar(request: Request):
+        """Chats que han escrito al bot (hay que mandarle cualquier mensaje antes) para elegir a quién avisar."""
+        solo_admin(request)
+        tok = tg_token()
+        if not tok:
+            raise HTTPException(400, "Falta el token del bot")
+        r = http.get(f"https://api.telegram.org/bot{tok}/getUpdates", params={"limit": 100}, timeout=20).json()
+        if not r.get("ok"):
+            raise HTTPException(400, "Telegram: " + str(r.get("description") or "error") + ("  (si n8n usa este bot con un webhook, usa el botón con el id a mano)" if "webhook" in str(r.get("description") or "") else ""))
+        out, vistos = [], set()
+        for u in r.get("result", []):
+            ch = (u.get("message") or u.get("my_chat_member") or u.get("channel_post") or {}).get("chat") or {}
+            if ch.get("id") and ch["id"] not in vistos:
+                vistos.add(ch["id"])
+                out.append({"id": ch["id"], "nombre": " ".join(x for x in (ch.get("first_name"), ch.get("last_name"), ch.get("title")) if x) or str(ch["id"])})
+        return out
+
+    @app.put("/api/wa/telegram/chats")
+    async def wa_tg_chats(request: Request):
+        solo_admin(request)
+        chats = [{"id": int(c["id"]), "nombre": str(c.get("nombre") or "")[:60]} for c in ((await request.json()).get("chats") or []) if str(c.get("id", "")).lstrip("-").isdigit()]
+        set_ajuste("tg_chats", json.dumps(chats, ensure_ascii=False))
+        return {"ok": True, "chats": chats}
+
+    @app.post("/api/wa/telegram/prueba")
+    def wa_tg_prueba(request: Request):
+        solo_admin(request)
+        if not tg_token() or not tg_chats():
+            raise HTTPException(400, "Falta el token o elegir a quién avisar")
+        tg_aviso("✅ Prueba del Panel Folder: así llegarán los avisos de WhatsApp.")
         return {"ok": True}
 
     @app.post("/api/wa/clave")

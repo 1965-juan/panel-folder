@@ -1086,7 +1086,29 @@ async function waBotLoad() {
     $('#l-auto').checked = a.llamadas_auto === 'si'; $('#l-pl').value = a.llamadas_plantilla; $('#l-txt').value = a.aviso_texto; $('#l-tok').value = a.llamadas_token;
     $('#b-con').textContent = `WhatsApp: ${WAST.conectado ? 'conectado' : 'sin conectar'} · Claude: ${WAST.claude ? 'clave puesta' : 'falta la clave'} · modelo ${a.modelo}`;
   } catch (e) { alertBox(e.message); }
+  tgLoad();
 }
+// avisos por Telegram: lista de chats con casilla
+let TG = [];
+function tgPinta(lista, marcados) {
+  const ids = new Set(marcados.map(c => String(c.id)));
+  const todos = [...marcados, ...lista.filter(c => !ids.has(String(c.id)))];
+  TG = todos;
+  $('#tg-list').innerHTML = todos.length ? todos.map(c => `<label class="chk"><input type="checkbox" data-tg="${escH(String(c.id))}" ${ids.has(String(c.id)) ? 'checked' : ''}> ${escH(c.nombre)} <small class="muted">(${escH(String(c.id))})</small></label>`).join('')
+    : '<small class="muted">Aún no hay nadie elegido. Pulsa «Buscar quién ha escrito al bot».</small>';
+}
+async function tgLoad() {
+  try { const t = await api('/api/wa/telegram');
+    $('#tg-st').textContent = t.token ? `Token puesto · avisando a ${t.chats.length} persona(s)` : 'Falta el token del bot';
+    tgPinta([], t.chats); } catch (e) { }
+}
+$('#tg-tok-go').onclick = async () => { const k = $('#tg-tok').value.trim(); if (!k) return alertBox('Pega primero el token');
+  try { const r = await jpost('/api/wa/telegram/token', { token: k }); $('#tg-tok').value = ''; alertBox('Token guardado: bot @' + r.bot); tgLoad(); } catch (e) { alertBox(e.message); } };
+$('#tg-buscar').onclick = async () => { try { const l = await api('/api/wa/telegram/buscar'); const marc = TG.filter(c => $(`[data-tg="${c.id}"]`)?.checked);
+  tgPinta(l, marc); if (!l.length) alertBox('Nadie ha escrito todavía al bot. Que cada uno le mande un «hola» desde su Telegram y vuelve a buscar.'); } catch (e) { alertBox(e.message); } };
+$('#tg-save').onclick = async () => { const chats = TG.filter(c => document.querySelector(`[data-tg="${c.id}"]`)?.checked);
+  try { await jpost('/api/wa/telegram/chats', { chats }, 'PUT'); alertBox(`Guardado: avisos a ${chats.map(c => c.nombre).join(', ') || 'nadie'}`); tgLoad(); } catch (e) { alertBox(e.message); } };
+$('#tg-test').onclick = async () => { try { await jpost('/api/wa/telegram/prueba', {}); alertBox('Aviso de prueba enviado'); } catch (e) { alertBox(e.message); } };
 $('#b-save').onclick = async () => { await jpost('/api/wa/ajustes', { bot_activo: $('#b-act').checked ? 'si' : 'no', bot_precios: $('#b-pre').checked ? 'si' : 'no', bot_info: $('#b-info').value, llamadas_auto: $('#l-auto').checked ? 'si' : 'no', llamadas_plantilla: $('#l-pl').value.trim(), aviso_texto: $('#l-txt').value }, 'PUT'); alertBox('Guardado'); waBadge(); };
 $('#b-key-go').onclick = async () => { const k = $('#b-key').value.trim(); if (!k) return alertBox('Pega primero la clave');
   try { const r = await jpost('/api/wa/clave', { clave: k }); $('#b-key').value = ''; $('#b-key-st').textContent = '✅ guardada'; alertBox(r.ok_api ? 'Clave guardada y comprobada con 360dialog ✅' : 'Clave guardada, pero 360dialog no la acepta: revisa que la copiaste entera'); WAST.conectado = true; waBotLoad(); }

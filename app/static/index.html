@@ -300,6 +300,16 @@
         <label>Nombre de la plantilla aprobada<input id="l-pl"></label>
         <label>Código para n8n (cabecera X-Panel-Token)<input id="l-tok" readonly onclick="this.select()"></label>
         <button id="b-save" class="btn">Guardar</button>
+        <h3>Avisos por Telegram</h3>
+        <p class="muted">Cuando un cliente pide hablar con una persona o hace un pedido por WhatsApp, llega un aviso a los Telegram que marques (el tuyo, el del almacén…).
+          Cada persona tiene que escribir antes cualquier cosa al bot de Telegram (por ejemplo «hola») para que aparezca en la lista.</p>
+        <p id="tg-st" class="muted"></p>
+        <label>Token del bot de Telegram <small class="muted">(el mismo que usa n8n; solo hace falta una vez)</small><input id="tg-tok" type="password" autocomplete="off" placeholder="123456789:AA…"></label>
+        <button id="tg-tok-go" class="btn">Guardar token</button>
+        <div id="tg-list" style="margin:8px 0"></div>
+        <button id="tg-buscar" class="btn">🔎 Buscar quién ha escrito al bot</button>
+        <button id="tg-save" class="btn">Guardar a quién avisar</button>
+        <button id="tg-test" class="btn">📨 Enviar aviso de prueba</button>
         <h3>Conexión</h3><p id="b-con" class="muted"></p>
         <label>Clave de 360dialog (API key) <small class="muted" id="b-key-st"></small><input id="b-key" type="password" autocomplete="off" placeholder="Pega aquí la API key de 360dialog"></label>
         <button id="b-key-go" class="btn">Guardar clave</button>
