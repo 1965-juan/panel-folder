@@ -255,11 +255,45 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard):
                 pr = l.get("price_unit") or 0
                 dto = l.get("discount") or 0
                 lineas.append({"articulo": (m.get("product_id") or [0, "—"])[1], "cantidad": m["quantity"], "ud": (m.get("product_uom") or [0, ""])[1],
-                               "precio": pr, "dto": dto, "importe": round(m["quantity"] * pr * (1 - dto / 100), 2)})
+                               "precio": pr, "dto": dto, "importe": round(m["quantity"] * pr * (1 - dto / 100), 2),
+                               "sale_line_id": (m.get("sale_line_id") or [0])[0] or None})
             p = pk[0]
+            ord_ = ""
+            if p.get("sale_id"):
+                ord_ = odoo.search_read("sale.order", [("id", "=", p["sale_id"][0])], ["client_order_ref"], company_ids=TODAS)[0].get("client_order_ref") or ""
             return {"id": pid, "nombre": p["name"], "cliente": (p.get("partner_id") or [0, ""])[1], "fecha": (p.get("date_done") or "")[:10],
-                    "pedido": (p.get("sale_id") or [0, ""])[1], "almacen": (p.get("location_id") or [0, ""])[1], "lineas": lineas,
+                    "pedido": (p.get("sale_id") or [0, ""])[1], "sale_id": (p.get("sale_id") or [0])[0] or None, "ord": ord_,
+                    "almacen": (p.get("location_id") or [0, ""])[1], "lineas": lineas,
                     "total": round(sum(l["importe"] for l in lineas), 2)}
+        return guard(run)
+
+    @app.post("/api/facturar/albaran/{pid}/cambiar")
+    async def cambiar_albaran(pid: int, request: Request):
+        """Antes de facturar: {ord?} pone la ORD en el pedido; {sale_line_id, dto} cambia el descuento de una línea (si no está facturada)."""
+        u, cids = ctx(request)
+        b = await request.json()
+
+        def run():
+            pk = odoo.search_read("stock.picking", [("id", "=", pid)], ["sale_id", "company_id"], company_ids=TODAS)
+            if not pk or not pk[0].get("sale_id"):
+                raise HTTPException(404, "Este albarán no viene de un pedido")
+            so_id, c = pk[0]["sale_id"][0], pk[0]["company_id"][0]
+            if "ord" in b:
+                odoo.call("sale.order", "write", [c], ids=[so_id], vals={"client_order_ref": str(b.get("ord") or "").strip()[:120] or False})
+            if b.get("sale_line_id"):
+                try:
+                    dto = float(str(b.get("dto") or 0).replace(",", "."))
+                except ValueError:
+                    raise HTTPException(400, "Descuento no válido")
+                if not 0 <= dto <= 100:
+                    raise HTTPException(400, "El descuento va de 0 a 100 %")
+                l = odoo.search_read("sale.order.line", [("id", "=", int(b["sale_line_id"])), ("order_id", "=", so_id)], ["qty_invoiced"], company_ids=TODAS)
+                if not l:
+                    raise HTTPException(404, "Esa línea no es de este pedido")
+                if (l[0].get("qty_invoiced") or 0) > 0:
+                    raise HTTPException(400, "Esa línea ya está (en parte) facturada: el descuento se cambia en la factura")
+                odoo.call("sale.order.line", "write", [c], ids=[int(b["sale_line_id"])], vals={"discount": dto})
+            return {"ok": True}
         return guard(run)
 
     @app.get("/api/facturar/factura/{mid}")
