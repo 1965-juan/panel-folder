@@ -156,6 +156,22 @@ def setup(app, *, odoo, data_dir, current_user, es_admin):
             pass
         return {"proveedores": provs, "lineas": lineas, "sugerido": sug, "web": WEB, "ultima_sync": ESTADO["ultima"]}
 
+    def _reordenar_una_vez():
+        """Los pedidos creados desde el panel antes de este arreglo quedaron al final de la lista de GestProv:
+        se ordena todo de más nuevo a más antiguo (el id es la fecha de creación), una sola vez."""
+        marca = data_dir / "gestprov_reordenado.txt"
+        if marca.exists():
+            return
+        try:
+            def cambio(d):
+                d["ped"].sort(key=lambda x: int(x.get("id") or 0), reverse=True)
+            escribir(cambio)
+            marca.write_text(time.strftime("%Y-%m-%d %H:%M"))
+        except Exception as e:
+            print("[gestprov] reordenar:", e, flush=True)
+
+    threading.Thread(target=_reordenar_una_vez, daemon=True).start()
+
     @app.post("/api/gestprov/pedir")
     async def gp_pedir(request: Request):
         """{line_id, proveedor_id, descripcion, fecha_limite, prioridad, notas} → PED-xxx nuevo en GestProv unido a la línea."""
@@ -179,7 +195,7 @@ def setup(app, *, odoo, data_dir, current_user, es_admin):
                      "fechaCreacion": hoy(), "fechaLimite": fl, "fechaEntrega": None, "prioridad": b.get("prioridad") or "normal",
                      "notas": ((b.get("notas") or "").strip() + f"\nPedido Odoo {so['name']}").strip(),
                      "odooPedido": so["name"], "odooLinea": lid}
-            ped.append(nuevo)
+            ped.insert(0, nuevo)   # GestProv enseña la lista tal cual: los nuevos van arriba, como los que crea la propia app
             return nuevo
 
         nuevo = escribir(cambio)

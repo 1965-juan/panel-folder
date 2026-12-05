@@ -345,6 +345,30 @@ async function openDetail(c) {
       tr.firstChild.textContent = l.product_id ? l.product_id[1] : l.name;
       tr.dataset.lid = l.id;
       tb.appendChild(tr);
+      // notas debajo del artículo (salen en el PDF del presupuesto, como en Odoo)
+      (l.notas || []).forEach(n => {
+        const tn = document.createElement('tr'); tn.className = 'd-nota';
+        tn.innerHTML = `<td colspan="5" style="padding:2px 8px 6px 18px;color:#5a4a7a;font-style:italic;white-space:pre-wrap">📝 <span></span>
+          ${edita ? ' <a href="#" class="lnk d-nt-e" style="font-style:normal">cambiar</a> · <a href="#" class="lnk d-nt-q" style="font-style:normal;color:#b00020">quitar</a>' : ''}</td>`;
+        tn.querySelector('span').textContent = n.texto;
+        if (edita) {
+          tn.querySelector('.d-nt-e').onclick = e => { e.preventDefault(); const t = prompt('Nota debajo del artículo:', n.texto); if (t !== null) dLinea(c, { accion: 'nota_editar', nota_id: n.id, texto: t }); };
+          tn.querySelector('.d-nt-q').onclick = e => { e.preventDefault(); if (confirm('¿Quitar esta nota?')) dLinea(c, { accion: 'nota_quitar', nota_id: n.id }); };
+        }
+        tb.appendChild(tn);
+      });
+      if (edita && !fija) {
+        const ta = document.createElement('tr'); ta.className = 'd-nota-add';
+        ta.innerHTML = `<td colspan="5" style="padding:0 8px 4px 18px"><a href="#" class="lnk" style="font-size:12px">📝 Añadir nota debajo</a></td>`;
+        ta.querySelector('a').onclick = e => { e.preventDefault();
+          ta.firstChild.innerHTML = `<textarea rows="2" style="width:100%;box-sizing:border-box;font:inherit" placeholder="Texto que saldrá debajo de este artículo en el presupuesto (medidas, colores, acabado…)"></textarea>
+            <button class="ac-go" style="margin-top:4px">Guardar nota</button> <a href="#" class="lnk">cancelar</a>`;
+          const tx = ta.querySelector('textarea'); tx.focus();
+          ta.querySelector('button').onclick = () => { if (tx.value.trim()) dLinea(c, { accion: 'nota', line_id: l.id, texto: tx.value }); };
+          ta.querySelector('a').onclick = ev => { ev.preventDefault(); openDetail(c); };
+        };
+        tb.appendChild(ta);
+      }
       if (l.stock || (l.pendiente && l.pendiente.length)) {
         const t2 = document.createElement('tr'); t2.className = 'd-stk';
         t2.innerHTML = `<td colspan="5">${(l.stock || []).map(s => `<span class="${s.hay > 0 ? 'si' : 'no'}">${escH(s.donde)} <b>${+s.hay}</b></span>`).join('')}
@@ -358,6 +382,25 @@ async function openDetail(c) {
       }
     });
     if (c.cid === 5 && ['draft', 'sent', 'sale'].includes(d.estado)) dGestProv(c, d);   // INGRAF: trabajos a proveedores por GestProv
+    // ORD / nº de pedido del cliente y comentario del presupuesto: se ven y se pueden cambiar
+    {
+      const tr = document.createElement('tr'); tr.className = 'd-datos';
+      tr.innerHTML = `<td colspan="5" style="padding-top:10px">
+        <label style="display:block;font-weight:600">📄 ORD / nº de pedido del cliente
+          <input class="d-ord" value="${escH(d.ord || '')}" placeholder="Ej. ORD483338" style="width:100%;box-sizing:border-box;font-weight:normal" ${edita ? '' : 'readonly'}></label>
+        <label style="display:block;font-weight:600;margin-top:6px">💬 Comentario del presupuesto <small class="muted" style="font-weight:normal">(sale al final del PDF)</small>
+          <textarea class="d-com" rows="3" style="width:100%;box-sizing:border-box;font:inherit;font-weight:normal" ${edita ? '' : 'readonly'} placeholder="Plazo de entrega, forma de pago, condiciones, observaciones…">${escH(d.comentario || '')}</textarea></label>
+        ${edita ? '<button class="ac-go d-dat-ok" style="margin-top:4px">Guardar ORD y comentario</button> <span class="muted d-dat-msg"></span>' : ''}</td>`;
+      tb.appendChild(tr);
+      const okb = tr.querySelector('.d-dat-ok');
+      if (okb) okb.onclick = async () => {
+        okb.disabled = true;
+        try { await jpost(`/api/ventas/${c.id}/datos?company=${company}`, { ord: tr.querySelector('.d-ord').value, comentario: tr.querySelector('.d-com').value });
+          tr.querySelector('.d-dat-msg').textContent = '✅ Guardado'; load(); }
+        catch (e) { alertBox(e.message); }
+        okb.disabled = false;
+      };
+    }
     if (edita) {
       const tr = document.createElement('tr'); tr.className = 'd-add';
       tr.innerHTML = `<td colspan="5"><input class="d-aq" placeholder="＋ Añadir artículo: nombre, referencia o código de barras" autocomplete="off" style="width:100%"><div class="d-as"></div></td>`;

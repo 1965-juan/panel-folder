@@ -1,6 +1,7 @@
 """Panel Folder: base + módulo Ventas (solo lectura en esta versión)."""
 import datetime as dt
 import hashlib
+import html as html_mod
 import json
 import os
 import re
@@ -1201,7 +1202,18 @@ def api_detalle(request: Request, oid: int, company: str = "all"):
                 p = l["product_id"][0]
                 l["stock"] = [{"donde": nom, "hay": round(stk.get((p, nom), 0), 2)} for nom, emp, loc in _ped.STOCKS if emp in allowed]
                 l["pendiente"] = pend.get(p, [])
-        out = {"lineas": [l for l in lines if not l.get("display_type")], "historial": hist,
+        # las notas (líneas de texto de Odoo) se enseñan debajo del artículo que tienen encima
+        ult = None
+        for l in lines:
+            if not l.get("display_type"):
+                ult = l
+                l["notas"] = []
+            elif l["display_type"] == "line_note" and ult is not None:
+                ult["notas"].append({"id": l["id"], "texto": l.get("name") or ""})
+        so2 = odoo.search_read("sale.order", [("id", "=", oid)], ["note", "client_order_ref"], cids)[0]
+        nota_html = so2.get("note") or ""
+        comentario = re.sub(r"\n{3,}", "\n\n", html_mod.unescape(re.sub(r"<[^>]+>", "", re.sub(r"</p>|<br\s*/?>", "\n", nota_html)))).strip()
+        out = {"lineas": [l for l in lines if not l.get("display_type")], "historial": hist, "ord": so2.get("client_order_ref") or "", "comentario": comentario,
                "albaranes": [{"id": x["id"], "nombre": x["name"], "estado": x["state"], "fecha": (x.get("date_done") or "")[:10]} for x in pk],
                "email": (em[0].get("email") if em else "") or "", "estado": so["state"], "facturar": False}
         if so["state"] == "sale" and so.get("invoice_status") == "to invoice" and not sin_facturas(u):
@@ -1242,13 +1254,37 @@ def api_detalle(request: Request, oid: int, company: str = "all"):
     return guard(run)
 
 
+@app.post("/api/ventas/{oid}/datos")
+async def api_ventas_datos(request: Request, oid: int, company: str = "all"):
+    """{ord?, comentario?}: la ORD / nº de pedido del cliente y el comentario del presupuesto (sale en el PDF, como en Odoo)."""
+    u = current_user(request)
+    b = await request.json()
+
+    def run():
+        cids, cd = scope(u, company)
+        so = odoo.search_read("sale.order", cd + [("id", "=", oid)], ["name", "company_id"], cids)
+        if not so:
+            raise HTTPException(404, "No encontrado")
+        v = {}
+        if "ord" in b:
+            v["client_order_ref"] = re.sub(r"\s+", " ", str(b.get("ord") or "")).strip()[:120] or False
+        if "comentario" in b:
+            t = str(b.get("comentario") or "").strip()
+            esc = lambda x: x.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+            v["note"] = "".join(f"<p>{esc(p) or '<br>'}</p>" for p in t.split("\n")) if t else False
+        if v:
+            odoo.call("sale.order", "write", [so[0]["company_id"][0]], ids=[oid], vals=v)
+        return {"ok": True}
+    return guard(run)
+
+
 @app.post("/api/ventas/{oid}/lineas")
 async def api_editar_lineas(request: Request, oid: int, company: str = "all"):
     """Editar el pedido/presupuesto como en Odoo: {accion: anadir|cantidad|precio|quitar, line_id?, product_id?, qty?, price?, discount?}."""
     u = current_user(request)
     b = await request.json()
     acc = b.get("accion")
-    if acc not in ("anadir", "cantidad", "precio", "quitar"):
+    if acc not in ("anadir", "cantidad", "precio", "quitar", "nota", "nota_editar", "nota_quitar"):
         raise HTTPException(400, "Acción no válida")
     num = lambda v: float(str(v).replace(",", "."))
 
@@ -1270,6 +1306,35 @@ async def api_editar_lineas(request: Request, oid: int, company: str = "all"):
                 v["price_unit"] = num(b["price"])
             odoo.call("sale.order.line", "create", [c], vals_list=[v])
             return {"ok": True, "mensaje": "Artículo añadido" + (" (se añade también al albarán pendiente)" if so["state"] == "sale" else "")}
+        if acc in ("nota", "nota_editar", "nota_quitar"):
+            txt = (b.get("texto") or "").strip()
+            if acc == "nota":
+                if not txt:
+                    raise HTTPException(400, "Escribe la nota")
+                # se mete justo debajo del artículo (y de sus notas): se renumeran las líneas para que quede en su sitio
+                ls = odoo.search_read("sale.order.line", [("order_id", "=", oid)], ["id", "display_type"], [c], order="sequence,id")
+                ids = [x["id"] for x in ls]
+                tras = int(b.get("line_id") or 0)
+                if tras not in ids:
+                    raise HTTPException(404, "Esa línea ya no está en el presupuesto")
+                pos = ids.index(tras) + 1
+                while pos < len(ls) and ls[pos].get("display_type") == "line_note":
+                    pos += 1
+                nid = odoo.call("sale.order.line", "create", [c], vals_list=[{"order_id": oid, "display_type": "line_note", "name": txt[:2000],
+                                                                               "product_uom_qty": 0, "price_unit": 0}])
+                nid = nid[0] if isinstance(nid, list) else nid
+                ids.insert(pos, nid)
+                for i, x in enumerate(ids):
+                    odoo.call("sale.order.line", "write", [c], ids=[x], vals={"sequence": 10 + i * 10})
+                return {"ok": True, "mensaje": "Nota añadida debajo del artículo"}
+            nid = int(b.get("nota_id") or 0)
+            if not odoo.search_read("sale.order.line", [("id", "=", nid), ("order_id", "=", oid), ("display_type", "=", "line_note")], ["id"], [c]):
+                raise HTTPException(404, "Esa nota ya no está")
+            if acc == "nota_quitar" or not txt:
+                odoo.call("sale.order.line", "unlink", [c], ids=[nid])
+                return {"ok": True, "mensaje": "Nota quitada"}
+            odoo.call("sale.order.line", "write", [c], ids=[nid], vals={"name": txt[:2000]})
+            return {"ok": True, "mensaje": "Nota cambiada"}
         lid = int(b.get("line_id") or 0)
         l = odoo.search_read("sale.order.line", [("id", "=", lid), ("order_id", "=", oid)], ["product_uom_qty", "qty_delivered", "qty_invoiced", "name"], [c])
         if not l:
