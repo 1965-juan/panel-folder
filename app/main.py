@@ -3125,6 +3125,11 @@ from . import seguimiento as _seg  # noqa: E402
 
 _seg.setup(app, data_dir=DATA, odoo=odoo, current_user=current_user, scope=scope, guard=guard, es_admin=es_admin)
 
+# ---------- resumen diario por Telegram (8:15, lunes a sábado) ----------
+from . import recordatorios as _rec  # noqa: E402
+
+_rec.setup(app, data_dir=DATA, odoo=odoo, current_user=current_user, es_admin=es_admin)
+
 # ---------- vencimientos ----------
 from . import vencimientos as _venc  # noqa: E402
 
