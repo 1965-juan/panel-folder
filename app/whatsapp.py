@@ -44,7 +44,8 @@ anotar_pedido con las líneas. Después dile algo como "Apuntado, te lo preparam
 - FOTOS: si el cliente manda una foto (llega como [image]) sin decir qué es, dale las gracias y pídele la referencia \
 o el modelo que viene en la etiqueta o el envase (por ejemplo "TN2420" en un tóner), y la cantidad. Si en el pie de \
 la foto ya pone qué es, no la pidas.
-- Mirar cómo va un pedido: herramienta estado_pedidos (solo los del propio cliente, por su teléfono).
+- Si preguntan cómo va su pedido o cuándo llega: NO lo mires tú. Dile "Lo consulto con almacén y te informamos en breve" \
+y usa pasar_a_persona con lo que pregunta.
 - Presupuestos de imprenta, regalo de empresa o personalizados: recoge qué artículo, cantidad, si lleva logo, plazo \
 y email, y usa pasar_a_persona con un resumen.
 
@@ -64,7 +65,7 @@ Reglas:
 - No inventes plazos exactos ni datos que no tengas.
 - {regla_precios}
 - Si el cliente se queja, está enfadado, pide hablar con alguien o no sabes la respuesta, usa pasar_a_persona \
-y dile que en breve le contesta una persona del equipo (una sola vez).
+y dile que en breve le atendemos por este mismo WhatsApp (una sola vez).
 - Nunca hables de otras empresas del grupo ni de datos internos.
 
 Información de la empresa (la completa Juan desde el panel):
@@ -206,8 +207,6 @@ def setup(app, *, data_dir: Path, odoo, current_user, es_admin, demo):
     HERRAMIENTAS = [
         {"name": "buscar_articulos", "description": "Busca artículos del catálogo por nombre o referencia (solo para entender qué artículo es; no da stock).",
          "input_schema": {"type": "object", "properties": {"texto": {"type": "string"}}, "required": ["texto"]}},
-        {"name": "estado_pedidos", "description": "Pedidos recientes del cliente que escribe (buscado por su teléfono).",
-         "input_schema": {"type": "object", "properties": {}}},
         {"name": "anotar_pedido", "description": "Pasa al panel lo que el cliente ha pedido para que el equipo lo prepare. Llámala con TODAS las líneas pedidas hasta ahora (si añade algo, vuelve a llamarla con todo).",
          "input_schema": {"type": "object", "properties": {"lineas": {"type": "string", "description": "Una línea por artículo: cantidad y artículo/referencia tal cual lo pidió"},
                                                           "nota": {"type": "string", "description": "Observaciones (entrega, a nombre de quién…)"}}, "required": ["lineas"]}},
