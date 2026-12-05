@@ -184,8 +184,7 @@ def setup(app, *, data_dir: Path, odoo, current_user, es_admin, demo):
         precios = ajuste("bot_precios", "no") == "si"
         out = []
         for p in prods:
-            d = {"ref": p.get("default_code") or "", "nombre": p["name"],
-                 "stock": "sí" if (p.get("qty_available") or 0) > 0 else "consultar"}
+            d = {"ref": p.get("default_code") or "", "nombre": p["name"]}
             if precios:
                 d["precio_sin_iva"] = p.get("lst_price")
             out.append(d)
@@ -205,7 +204,7 @@ def setup(app, *, data_dir: Path, odoo, current_user, es_admin, demo):
                 for o in ords] or "No veo pedidos recientes de este cliente."
 
     HERRAMIENTAS = [
-        {"name": "buscar_articulos", "description": "Busca artículos del catálogo por nombre o referencia.",
+        {"name": "buscar_articulos", "description": "Busca artículos del catálogo por nombre o referencia (solo para entender qué artículo es; no da stock).",
          "input_schema": {"type": "object", "properties": {"texto": {"type": "string"}}, "required": ["texto"]}},
         {"name": "estado_pedidos", "description": "Pedidos recientes del cliente que escribe (buscado por su teléfono).",
          "input_schema": {"type": "object", "properties": {}}},
