@@ -844,7 +844,7 @@ function route() {
 }
 window.addEventListener('hashchange', route);
 setInterval(() => loadWeb(true), 5 * 60 * 1000);
-setInterval(() => waBadge(), 60 * 1000);
+setInterval(() => waBadge(), 20 * 1000);
 
 $('#close').onclick = () => $('#drawer').hidden = true;
 $('#drawer').onclick = e => { if (e.target.id === 'drawer') $('#drawer').hidden = true; };
@@ -919,8 +919,31 @@ async function jpost(path, body, method = 'POST') {
   return j;
 }
 const hora = ts => { const d = new Date(ts * 1000), hoy = new Date(); return d.toDateString() === hoy.toDateString() ? d.toTimeString().slice(0, 5) : d.toLocaleDateString('es-ES', { day: '2-digit', month: '2-digit' }) + ' ' + d.toTimeString().slice(0, 5); };
+// aviso de WhatsApp: el número parpadea, suena un aviso cuando entra algo nuevo y la pestaña del navegador lo indica
+let WA_ULT = null, WA_TIT = null;
+function waPitido() {
+  try { const ac = new (window.AudioContext || window.webkitAudioContext)();
+    [0, 0.22].forEach(t => { const o = ac.createOscillator(), g = ac.createGain(); o.type = 'sine'; o.frequency.value = 880;
+      g.gain.setValueAtTime(0.0001, ac.currentTime + t); g.gain.exponentialRampToValueAtTime(0.25, ac.currentTime + t + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.0001, ac.currentTime + t + 0.18); o.connect(g).connect(ac.destination); o.start(ac.currentTime + t); o.stop(ac.currentTime + t + 0.2); });
+  } catch (e) { }
+}
 async function waBadge() {
-  try { WAST = await api('/api/wa/estado'); const b = $('#nb-wa'); b.textContent = WAST.pendientes; b.hidden = !WAST.pendientes; } catch (e) {}
+  try {
+    WAST = await api('/api/wa/estado'); const b = $('#nb-wa'); b.textContent = WAST.pendientes; b.hidden = !WAST.pendientes;
+    if (!document.getElementById('wa-blink-css')) document.head.insertAdjacentHTML('beforeend', `<style id="wa-blink-css">
+      @keyframes waBlink { 0%,100% { transform: scale(1); box-shadow: 0 0 0 0 rgba(37,211,102,.9) } 50% { transform: scale(1.25); box-shadow: 0 0 0 8px rgba(37,211,102,0) } }
+      #nb-wa.blink { animation: waBlink 1s infinite; background: #25d366 !important; color: #fff !important }
+      #nb-wa.blink.pers { background: #e53935 !important }</style>`);
+    b.classList.toggle('blink', WAST.pendientes > 0); b.classList.toggle('pers', WAST.persona > 0);
+    b.title = WAST.persona ? `${WAST.persona} cliente(s) esperan que les conteste una persona` : WAST.pendientes ? `${WAST.pendientes} conversación(es) sin leer` : '';
+    if (WA_ULT !== null && WAST.ultimo > WA_ULT) waPitido();
+    WA_ULT = WAST.ultimo || 0;
+    clearInterval(WA_TIT);
+    const base = document.title.replace(/^\(💬 \d+\) /, '');
+    if (WAST.pendientes) { let on = false; WA_TIT = setInterval(() => { on = !on; document.title = on ? `(💬 ${WAST.pendientes}) ${base}` : base; }, 1200); }
+    else document.title = base;
+  } catch (e) {}
 }
 function waTab(t) {
   document.querySelectorAll('.wa-tabs button').forEach(b => b.classList.toggle('on', b.dataset.t === t));
@@ -961,6 +984,9 @@ async function waChat(id, quiet) {
     ${!WAST.conectado ? `<a class="wa-open" target="_blank" rel="noopener" href="https://wa.me/${c.wa_id}?text=${encodeURIComponent(WAST.aviso_texto || '')}">Abrir en WhatsApp</a>` : ''}
     ${c.necesita_persona ? '<button id="wa-ok">Marcar atendido</button>' : ''}<button id="wa-ped" class="ac-go" title="Pasa lo que ha pedido a Correo › Preparar pedido">🛒 Preparar pedido</button><button id="wa-cat" title="Enviar el catálogo 67 con el texto de pedidos">📘 Catálogo</button><button id="wa-del" title="Quitar esta conversación del panel (no se borra del móvil)">🗑️ Quitar</button></span>
     ${c.necesita_persona && c.resumen ? `<div class="res">⚠️ ${escH(c.resumen)}</div>` : ''}
+    ${d.pedido_panel ? `<div class="res" style="background:${d.pedido_panel.estado === 'nuevo' ? '#fff3df' : '#e8f5e9'};border-color:${d.pedido_panel.estado === 'nuevo' ? '#f39200' : '#2e7d32'}">${d.pedido_panel.estado === 'nuevo'
+      ? `🛒 <b>Lo que ha pedido ya está en el panel</b> (Correo, ${escH(d.pedido_panel.cuando)}) <b>pendiente de preparar</b>. Con «Preparar pedido» se abre ese mismo, no se duplica.`
+      : `✅ <b>Ya preparado</b>${d.pedido_panel.pedido ? ': <b>' + escH(d.pedido_panel.pedido) + '</b>' : ''} (${escH(d.pedido_panel.cuando)}). Si pide algo más, «Preparar pedido» crea uno nuevo.`}</div>` : ''}
     ${c.humano ? '<div class="muted" style="flex-basis:100%;font-size:12px">La lleva una persona: el bot no contesta durante 12 h (o vuelve a activarlo con la casilla).</div>' : ''}`;
   $('#wa-bot1').onchange = e => jpost(`/api/wa/conversaciones/${id}/ajustes`, { bot: e.target.checked }).then(() => waChat(id));
   $('#wa-opt').onchange = e => jpost(`/api/wa/conversaciones/${id}/ajustes`, { optin: e.target.checked });

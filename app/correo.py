@@ -568,6 +568,17 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard):
 
     app.state.correo_desde_whatsapp = desde_whatsapp
 
+    def estado_mensaje(mid):
+        """Para WhatsApp: en qué punto está en el panel lo que pidió el cliente."""
+        with con() as c:
+            r = c.execute("SELECT id, estado, pedido, que_hacer, recibido FROM mensajes WHERE id=?", (mid,)).fetchone()
+        if not r:
+            return None
+        return {"id": r["id"], "estado": r["estado"], "pedido": r["pedido"] or "", "nota": r["que_hacer"] or "",
+                "cuando": time.strftime("%d/%m %H:%M", time.localtime(r["recibido"] or 0))}
+
+    app.state.correo_estado = estado_mensaje
+
     @app.get("/api/llamadas/contacto")
     def api_contacto_llamada(request: Request, tel: str = ""):
         """Lo usa n8n (cabecera X-Panel-Token) o el panel: con quién hablamos y por dónde le contestamos."""

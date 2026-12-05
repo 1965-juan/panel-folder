@@ -458,8 +458,10 @@ def setup(app, *, data_dir: Path, odoo, current_user, es_admin, demo):
         current_user(request)
         with con() as c:
             pend = c.execute("SELECT COUNT(*) n FROM contactos WHERE necesita_persona=1 OR no_leidos>0").fetchone()["n"]
+            pers = c.execute("SELECT COUNT(*) n FROM contactos WHERE necesita_persona=1").fetchone()["n"]
+            ult = c.execute("SELECT MAX(ultimo_entrante) t FROM contactos WHERE necesita_persona=1 OR no_leidos>0").fetchone()["t"] or 0
         return {"conectado": conectado(), "demo": demo, "claude": bool(clave_claude()), "proveedor": provider,
-                "pendientes": pend, "bot_activo": ajuste("bot_activo", "si") == "si",
+                "pendientes": pend, "persona": pers, "ultimo": ult, "bot_activo": ajuste("bot_activo", "si") == "si",
                 "aviso_texto": ajuste("aviso_texto", AVISO_DEFECTO)}
 
     # ---------- de qué cliente de Odoo es cada número ----------
@@ -506,8 +508,15 @@ def setup(app, *, data_dir: Path, odoo, current_user, es_admin, demo):
         if not ct:
             raise HTTPException(404)
         ahora = time.time()
+        ped = None
+        fn = getattr(app.state, "correo_estado", None)
+        if ct["pedido_mid"] and fn:
+            try:
+                ped = fn(ct["pedido_mid"])
+            except Exception:
+                ped = None
         return {"contacto": dict(ct, humano=ct["humano_hasta"] > ahora, ventana=ahora - ct["ultimo_entrante"] < 24 * 3600),
-                "mensajes": [dict(m) for m in ms]}
+                "mensajes": [dict(m) for m in ms], "pedido_panel": ped}
 
     @app.post("/api/wa/conversaciones/{wa_id}/enviar")
     async def wa_enviar(wa_id: str, request: Request):
@@ -595,7 +604,12 @@ def setup(app, *, data_dir: Path, odoo, current_user, es_admin, demo):
                 continue
             quien = "CLIENTE" if m["dir"] == "in" else ("Bot" if m["autor"] == "bot" else "Nosotros")
             lineas.append(f"[{time.strftime('%d/%m %H:%M', time.localtime(m['ts']))}] {quien}: {m['texto'] or ''}")
-        r = fn(wa_id, ct["nombre"] if ct else "", "Conversación de WhatsApp (lo que pide el CLIENTE):\n\n" + "\n".join(lineas), u)
+        with con() as c:
+            pc = c.execute("SELECT pedido_mid, pedido_ts FROM contactos WHERE wa_id=?", (wa_id,)).fetchone()
+        previo = pc["pedido_mid"] if pc and pc["pedido_mid"] and time.time() - (pc["pedido_ts"] or 0) < 3 * 86400 else None
+        r = fn(wa_id, ct["nombre"] if ct else "", "Conversación de WhatsApp (lo que pide el CLIENTE):\n\n" + "\n".join(lineas), u, mid=previo)
+        with lock, con() as c:
+            c.execute("UPDATE contactos SET pedido_mid=?, pedido_ts=? WHERE wa_id=?", (r["id"], time.time(), wa_id))
         return r
 
     @app.post("/api/wa/simular")
