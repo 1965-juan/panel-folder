@@ -16,6 +16,7 @@ import json
 import re
 import sqlite3
 import threading
+import time
 from pathlib import Path
 
 from fastapi import Request, HTTPException
@@ -71,7 +72,31 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard):
         c = sqlite3.connect(db_path, timeout=20)
         c.row_factory = sqlite3.Row
         c.execute("CREATE TABLE IF NOT EXISTS liquidaciones (mes TEXT, sentido TEXT, importe REAL, venta_id INTEGER, compra_id INTEGER, usuario TEXT, cuando REAL, PRIMARY KEY (mes, sentido))")
+        c.execute("CREATE TABLE IF NOT EXISTS facturas_albaranes (factura_id INTEGER PRIMARY KEY, pickings TEXT, cuando REAL)")
         return c
+
+    def liberar_cancelados():
+        """Cada 15 min: si se cancela (o borra) una factura hecha desde el panel, sus albaranes vuelven a «pendiente de facturar»
+        (Odoo los deja marcados como facturados aunque la factura ya no exista)."""
+        time.sleep(90)
+        while True:
+            try:
+                with con() as c:
+                    rs = [dict(r) for r in c.execute("SELECT * FROM facturas_albaranes WHERE cuando > ?", (time.time() - 120 * 86400,)).fetchall()]
+                if rs:
+                    st = {f["id"]: f["state"] for f in odoo.search_read("account.move", [("id", "in", [r["factura_id"] for r in rs])], ["state"], company_ids=TODAS)}
+                    for r in rs:
+                        if st.get(r["factura_id"]) in ("cancel", None):
+                            ids = json.loads(r["pickings"] or "[]")
+                            if ids:
+                                odoo.call("stock.picking", "write", TODAS, ids=ids, vals={"albaran_invoiced": False})
+                            with lock, con() as c:
+                                c.execute("DELETE FROM facturas_albaranes WHERE factura_id=?", (r["factura_id"],))
+            except Exception as e:
+                print("[facturar] liberar:", e, flush=True)
+            time.sleep(900)
+
+    threading.Thread(target=liberar_cancelados, daemon=True).start()
 
     def ctx(request, company="all"):
         u = current_user(request)
@@ -210,6 +235,10 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard):
                             odoo.call("account.move", "action_post", TODAS, ids=[i])
                         except Exception as e:
                             errores.append(str(e)[:200])
+                if inv:   # para poder liberar los albaranes si la factura se cancela
+                    with lock, con() as c:
+                        for i in inv:
+                            c.execute("INSERT OR REPLACE INTO facturas_albaranes VALUES (?,?,?)", (i, json.dumps(ids), time.time()))
                 fs = odoo.search_read("account.move", [("id", "in", inv)], ["name", "amount_total", "partner_id", "state", "invoice_date"], company_ids=TODAS) if inv else []
                 hechos.append({"empresa": emp, "albaranes": len(ids), "errores": errores,
                                "facturas": [{"id": f["id"], "nombre": f["name"] if f["state"] == "posted" else "borrador", "cliente": f["partner_id"][1],
