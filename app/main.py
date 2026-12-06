@@ -1094,7 +1094,7 @@ def ventas_datos(u, company="all", q=""):
                 c["enviado"] = mk.get("enviado") or ("sí" if st.get(c["id"]) == "sent" else "")
                 c["reclamado"] = mk.get("reclamado", "")
         # pedidos y albaranes: marcar cuándo se le escribió al cliente desde el panel y si fue para reclamar la ORD
-        pa = [c["id"] for c in pedidos + albaranes if c.get("model", "sale.order") == "sale.order"]
+        pa = [c["id"] for c in pedidos + albaranes + presu + caduc if c.get("model", "sale.order") == "sale.order"]
         if pa:
             try:
                 notas = odoo.search_read("mail.message", [("model", "=", "sale.order"), ("res_id", "in", pa), ("message_type", "=", "comment"),
@@ -1109,7 +1109,7 @@ def ventas_datos(u, company="all", q=""):
                 x["veces"] += 1
                 if re.search(r"\bORD\b|n[úu]mero de pedido", m.get("body") or "", re.I):
                     x["ord"] = d
-            for c in pedidos + albaranes:
+            for c in pedidos + albaranes + presu + caduc:
                 x = esc.get(c["id"])
                 if x:
                     c["escrito"], c["ord_reclamada"], c["escritos"] = x["escrito"], x["ord"], x["veces"]

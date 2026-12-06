@@ -620,7 +620,7 @@ function dAcciones(c, d) {
   if (c.model === 'sale.order') {   // escribir al cliente sobre su pedido, con el albarán con membrete o el pedido
     const albs = (d.albaranes || []).filter(a => a.estado !== 'cancel');
     h += `<div class="d-msg" style="border:1px solid var(--line,#e4e1da);border-radius:10px;padding:10px 12px;margin:10px 0">
-      <button class="btn" id="m-abre">✉️ Escribir al cliente</button>
+      ${d.pide_ord && (!d.su_ref || /^S\d{4,}$/i.test(d.su_ref)) ? `<button class="ac-go" id="m-ord" style="margin-right:6px">📄 Pedir la ORD al cliente</button>` : ''}<button class="btn" id="m-abre">✉️ Escribir al cliente</button>
       <div id="m-form" hidden style="margin-top:8px">
         <div style="margin:4px 0"><b>Para</b><div id="m-lista"><small class="muted">Cargando los emails del cliente…</small></div>
         <label style="display:block;margin:4px 0">Otro email <input style="width:100%;box-sizing:border-box" id="m-para" placeholder="persona que compra (puedes poner varios separados por coma)"></label>
@@ -677,6 +677,15 @@ function dAcciones(c, d) {
         <b>${escH(x.email)}</b> <small class="muted">· ${escH(x.nombre)}${x.cargo ? ' · ' + escH(x.cargo) : ''}</small></label>`).join('') || '<small class="muted">El cliente no tiene ningún email guardado: escríbelo abajo.</small>';
       $('#m-gu').innerHTML = htmlGuardaEmail('wg', !L.some(x => x.nombre === 'Ficha de la empresa'));
       wireGuardaEmail($('#m-gu'), 'wg');
+    };
+    const mord = $('#m-ord');
+    if (mord) mord.onclick = async () => {
+      if ($('#m-form').hidden) await mab.onclick();
+      const pre = c.estado === 'presupuesto' || c.estado === 'caducado';
+      $('#m-asu').value = `Nº de pedido (ORD) para ${pre ? 'el presupuesto' : 'su pedido'} ${c.ref} · Folder Castellón`;
+      $('#m-txt').value = `Buenos días:\n\nLe adjuntamos ${pre ? 'el presupuesto' : 'el pedido'} ${c.ref}. Para poder facturarlo a través de su plataforma necesitamos el número de pedido (ORD).\n¿Nos lo puede facilitar respondiendo a este correo?\n\nMuchas gracias.\n`;
+      const adj = $('#m-adj'); if (adj) adj.value = [...adj.options].some(o => o.value === 'pedido') ? 'pedido' : adj.value;
+      $('#m-txt').scrollIntoView({ block: 'center' });
     };
     A.querySelectorAll('[data-txt]').forEach(b => b.onclick = () => { const t = $('#m-txt'); t.value = t.value.replace(/\s*$/, '') + (t.value.trim().endsWith(':') ? '\n\n' : '\n\n') + b.dataset.txt + '\n'; t.focus(); });
     $('#m-env').onclick = async () => {
