@@ -88,10 +88,14 @@ async function gpMarcas() {
     let h;
     if (x.dataset.st === 'pedido') {
       if (g.compra || g.odoo) h = `<div class="gp-mk" title="${escH(peds)}" style="color:#1e7a3c">${ok}Pedido a proveedor${peds ? ' · ' + escH(peds) : ''}</div>`;
-      else if (g.n) h = `<div class="gp-mk" style="color:#a35a00">🏭 En GestProv (${escH(peds)}) · falta la compra</div>`;
-      else h = '<div class="gp-mk" style="color:#b00020"><span style="display:inline-block;border:2px solid #b00020;border-radius:3px;width:11px;height:11px;vertical-align:-2px;margin-right:4px"></span>Sin pedir a proveedor</div>';
+      else if (g.manual) h = `<div class="gp-mk" style="color:#1e7a3c" title="Marcado a mano el ${escH(g.manual)}">${ok}Ya pedido a proveedor <a href="#" class="lnk gp-ya" data-si="0" style="font-weight:normal;font-size:11px">quitar</a></div>`;
+      else if (g.n) h = `<div class="gp-mk" style="color:#a35a00">🏭 En GestProv (${escH(peds)}) · falta la compra <a href="#" class="lnk gp-ya" data-si="1" style="font-weight:normal;font-size:11px">ya está pedido</a></div>`;
+      else h = '<div class="gp-mk" style="color:#b00020"><span style="display:inline-block;border:2px solid #b00020;border-radius:3px;width:11px;height:11px;vertical-align:-2px;margin-right:4px"></span>Sin pedir a proveedor <a href="#" class="lnk gp-ya" data-si="1" style="font-weight:normal;font-size:11px" title="Ya se pidió antes de GestProv o por otra vía">✓ ya está pedido</a></div>';
     } else if (g.n) h = `<div class="gp-mk" style="color:${g.precio ? '#1e7a3c' : '#1e5fa8'}">🏭 ${escH(peds)} · ${g.precio ? (g.precio === g.n ? 'precio recibido' : `${g.precio} de ${g.n} con precio`) : 'esperando precio'}</div>`;
     if (h) x.querySelector('.c3').insertAdjacentHTML('afterend', h.replace('class="gp-mk"', 'class="gp-mk" style2').replace(' style2 style="', ' style="margin-top:5px;font-size:12px;font-weight:600;'));
+    const ya = x.querySelector('.gp-ya');
+    if (ya) ya.onclick = async e => { e.preventDefault(); e.stopPropagation();
+      try { await jpost('/api/gestprov/ya_pedido', { so_id: +x.dataset.so, si: ya.dataset.si === '1' }); gpMarcas(); } catch (er) { alertBox(er.message); } };
   });
 }
 

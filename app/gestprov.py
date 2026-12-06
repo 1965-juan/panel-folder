@@ -80,6 +80,7 @@ def setup(app, *, odoo, data_dir, current_user, es_admin):
         c.execute("""CREATE TABLE IF NOT EXISTS enlaces (gp_id INTEGER PRIMARY KEY, ref TEXT, so_id INTEGER, so_name TEXT,
                      line_id INTEGER, company INTEGER, prov_gp INTEGER, estado TEXT, importe REAL, coste_puesto REAL,
                      po_id INTEGER, recibido INTEGER DEFAULT 0, facturado INTEGER DEFAULT 0, creado REAL, notas TEXT)""")
+        c.execute("CREATE TABLE IF NOT EXISTS ya_pedidos (so_id INTEGER PRIMARY KEY, quien TEXT, cuando REAL)")
         return c
 
     def mapa():
@@ -265,6 +266,21 @@ def setup(app, *, odoo, data_dir, current_user, es_admin):
             pass
         return {"ok": True, "ref": ref, "codigo": cod}
 
+    @app.post("/api/gestprov/ya_pedido")
+    async def gp_ya_pedido(request: Request):
+        """{so_id, si}: marcar a mano que el trabajo ya está pedido al proveedor (pedidos de antes de GestProv o por otra vía)."""
+        u = current_user(request)
+        b = await request.json()
+        sid = int(b.get("so_id") or 0)
+        if not sid:
+            raise HTTPException(400, "Falta el pedido")
+        with con() as c:
+            if b.get("si", True):
+                c.execute("INSERT OR REPLACE INTO ya_pedidos VALUES (?,?,?)", (sid, str(u), time.time()))
+            else:
+                c.execute("DELETE FROM ya_pedidos WHERE so_id=?", (sid,))
+        return {"ok": True}
+
     @app.post("/api/gestprov/marcas")
     async def gp_marcas(request: Request):
         """{ids:[so_id]} → cómo está cada pedido de INGRAF con proveedores: en GestProv, precio recibido, compra hecha."""
@@ -280,6 +296,9 @@ def setup(app, *, odoo, data_dir, current_user, es_admin):
                 r["peds"].append(e["ref"])
                 r["precio"] += 1 if e["importe"] else 0
                 r["compra"] += 1 if e["po_id"] else 0
+            for e in c.execute(f"SELECT so_id, quien, cuando FROM ya_pedidos WHERE so_id IN ({','.join('?' * len(ids))})", ids):
+                r = res.setdefault(str(e["so_id"]), {"peds": [], "precio": 0, "compra": 0, "n": 0})
+                r["manual"] = time.strftime("%d/%m", time.localtime(e["cuando"]))
         # compras hechas a mano en Odoo con el pedido de venta como origen
         try:
             nombres = {s["name"]: s["id"] for s in odoo.search_read("sale.order", [("id", "in", ids)], ["name"], [INGRAF])}
