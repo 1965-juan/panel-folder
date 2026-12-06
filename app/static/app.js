@@ -636,7 +636,8 @@ function dAcciones(c, d) {
     const dias = id => ((E.find(e => e.id === id) || {}).diarios || d.diarios || []).map(j => `<option value="${j.id}">${escH(j.nombre)}</option>`).join('');
     h += `<div class="d-fac"><b>🧾 Facturar lo servido</b>
       ${/^\s*transferencia\s*$/i.test(d.pago || '') ? `<div class="mk mk-rec" style="display:block;background:#ffe08a;color:#5a3d00;font-weight:700;margin:6px 0">💶 Cliente de TRANSFERENCIA (${escH(d.pago)}): facturar y enviar ya para que pague</div>` : d.pago ? `<small class="muted">Forma de pago: ${escH(d.pago)}</small>` : ''}
-      ${(d.por_servir || []).length ? `<div class="err" style="margin:6px 0">⚠️ <b>Queda por servir</b>: ${d.por_servir.map(x => `${escH(x.articulo)} (${x.cant})`).join(' · ')}.<br>Si facturas ahora, lo que falta irá en otra factura. Mejor esperar a servirlo todo, o «Dar por terminado» si ya no se va a servir.</div>` : ''}
+      ${(d.por_servir || []).length ? `<div class="err" style="margin:6px 0">⚠️ <b>Queda por servir</b>: ${d.por_servir.map(x => `${escH(x.articulo)} (${x.cant})`).join(' · ')}.<br>Si facturas ahora, lo que falta irá en otra factura. Si ya se ha entregado, dalo por servido y se factura todo junto; si ya no se va a servir, «Dar por terminado».
+        <div style="margin-top:6px"><button class="ac-go" data-ac="servir" data-reabrir="1" data-q="${escH(`¿Dar por servido lo que falta de ${c.ref} (${d.por_servir.map(x => `${x.articulo} ${x.cant}`).join(', ')})? Se valida el albarán y queda todo para facturar junto.`)}">📦 Ya está entregado: darlo por servido</button></div></div>` : ''}
       ${E.length > 1 ? `<label>Factura la empresa <select id="f-emp">${E.map(e => `<option value="${e.id}" ${e.id === ed ? 'selected' : ''}>${escH(e.nombre)}${e.id === d.empresa ? ' (la del pedido)' : ''}</option>`).join('')}</select></label>` : ''}
       <label>Serie <select id="f-dia">${dias(ed)}</select></label>
       <label>Fecha factura <input type="date" id="f-fec" value="${hoy}"></label>
@@ -703,6 +704,7 @@ function dAcciones(c, d) {
     if (!confirm(x.dataset.q + (fs && fs !== new Date().toISOString().slice(0, 10) ? `\n\nEl albarán saldrá con fecha ${fdate(fs)}.` : ''))) return;
     x.disabled = true;
     try { const r = await jpost(`/api/ventas/${c.id}/accion?company=${company}`, { accion: x.dataset.ac, fecha: fs });
+      if (x.dataset.reabrir) { alertBox(r.mensaje.replace('Pasa a Albaranes (pendiente de facturar).', 'Ya puedes facturarlo todo junto.')); load(); openDetail(c); return; }
       alertBox(r.mensaje); $('#drawer').hidden = true; load();
       if (r.albaranes) r.albaranes.forEach(a => window.open(albPdf(a.id, r.cid), '_blank')); }
     catch (e) { alertBox(e.message); x.disabled = false; }
