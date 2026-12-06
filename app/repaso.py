@@ -376,11 +376,21 @@ Responde SOLO con JSON: [{"ref": "PED-xxx", "cliente": "...", "que": "...", "odo
         dom = [("sale_ok", "=", True)]
         for w in q.split()[:4]:
             dom += ["|", ("name", "ilike", w), ("default_code", "ilike", w)]
-        ps = odoo.search_read("product.product", dom, ["id", "display_name", "list_price", "default_code"], T, limit=15)
-        ult = {}
-        if ps and partner_id:
+        ps = []
+        cp = 0
+        if partner_id:   # primero, lo que ese cliente ya nos ha comprado con ese nombre
             cp = odoo.search_read("res.partner", [("id", "=", partner_id)], ["commercial_partner_id"], T)
             cp = cp[0]["commercial_partner_id"][0] if cp else partner_id
+            dl = [("order_id.partner_id.commercial_partner_id", "=", cp), ("state", "=", "sale"), ("product_id", "!=", False)]
+            for w in q.split()[:4]:
+                dl += ["|", ("product_id.name", "ilike", w), ("product_id.default_code", "ilike", w)]
+            vistos = list(dict.fromkeys(l["product_id"][0] for l in odoo.search_read("sale.order.line", dl, ["product_id"], T, limit=300, order="create_date desc")))[:12]
+            if vistos:
+                ps = odoo.search_read("product.product", [("id", "in", vistos)], ["id", "display_name", "list_price", "default_code"], T)
+        ya = {p["id"] for p in ps}
+        ps += [p for p in odoo.search_read("product.product", dom, ["id", "display_name", "list_price", "default_code"], T, limit=15) if p["id"] not in ya]
+        ult = {}
+        if ps and partner_id:
             for l in odoo.search_read("sale.order.line", [("product_id", "in", [p["id"] for p in ps]), ("order_id.partner_id.commercial_partner_id", "=", cp),
                                                           ("state", "=", "sale")], ["product_id", "price_unit", "order_id", "create_date"], T, limit=200, order="create_date desc"):
                 ult.setdefault(l["product_id"][0], {"precio": l["price_unit"], "pedido": l["order_id"][1], "fecha": (l["create_date"] or "")[:10]})
