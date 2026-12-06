@@ -1291,6 +1291,22 @@ async def api_ventas_datos(request: Request, oid: int, company: str = "all"):
     return guard(run)
 
 
+def _servir_linea(lid, c):
+    """Entrega solo lo de esa línea de venta (el resto del albarán, si lo hay, queda pendiente en otro). Devuelve el albarán o ''."""
+    mv = odoo.search_read("stock.move", [("sale_line_id", "=", lid), ("state", "not in", ["done", "cancel"])], ["id", "picking_id", "product_uom_qty"], [c])
+    if not mv:
+        return ""
+    for m in mv:
+        odoo.call("stock.move", "write", [c], ids=[m["id"]], vals={"quantity": m["product_uom_qty"], "picked": True})
+    pks = list({m["picking_id"][0] for m in mv if m.get("picking_id")})
+    for p in pks:   # lo demás de ese albarán no se toca: sin marcar, pasa a otro albarán pendiente
+        otros = odoo.search_read("stock.move", [("picking_id", "=", p), ("sale_line_id", "!=", lid), ("state", "not in", ["done", "cancel"])], ["id"], [c])
+        if otros:
+            odoo.call("stock.move", "write", [c], ids=[o["id"] for o in otros], vals={"picked": False})
+    odoo.call("stock.picking", "button_validate", [c], ids=pks, context={"skip_sms": True, "skip_backorder": True})
+    return ", ".join(p["name"] for p in odoo.search_read("stock.picking", [("id", "in", pks)], ["name"], [c]))
+
+
 @app.post("/api/ventas/{oid}/lineas")
 async def api_editar_lineas(request: Request, oid: int, company: str = "all"):
     """Editar el pedido/presupuesto como en Odoo: {accion: anadir|cantidad|precio|quitar, line_id?, product_id?, qty?, price?, discount?}."""
@@ -1317,8 +1333,22 @@ async def api_editar_lineas(request: Request, oid: int, company: str = "all"):
             v = {"order_id": oid, "product_id": pid, "product_uom_qty": q}
             if b.get("price") not in (None, ""):
                 v["price_unit"] = num(b["price"])
-            odoo.call("sale.order.line", "create", [c], vals_list=[v])
-            return {"ok": True, "mensaje": "Artículo añadido" + (" (se añade también al albarán pendiente)" if so["state"] == "sale" else "")}
+            lid = odoo.call("sale.order.line", "create", [c], vals_list=[v])
+            lid = lid[0] if isinstance(lid, list) else lid
+            if so["state"] == "sale":
+                # pedido ya servido (todo o en parte): lo añadido es algo que se olvidó apuntar → se da por servido para facturarlo a la vez
+                ya = odoo.search_read("stock.picking", [("sale_id", "=", oid), ("picking_type_code", "=", "outgoing"), ("state", "=", "done")], ["id"], [c], limit=1)
+                if ya:
+                    alb = _servir_linea(lid, c)
+                    if alb:
+                        try:
+                            odoo.call("sale.order", "message_post", [c], ids=[oid], body=f"Añadido desde el panel por {u} y dado por servido ({alb}): se había olvidado apuntar",
+                                      message_type="comment", subtype_xmlid="mail.mt_note")
+                        except Exception:
+                            pass
+                        return {"ok": True, "mensaje": f"Artículo añadido y dado por servido en {alb}: sale para facturar junto con el resto"}
+                return {"ok": True, "mensaje": "Artículo añadido (se añade también al albarán pendiente)"}
+            return {"ok": True, "mensaje": "Artículo añadido"}
         if acc in ("nota", "nota_editar", "nota_quitar"):
             txt = (b.get("texto") or "").strip()
             if acc == "nota":
