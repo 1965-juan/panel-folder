@@ -52,7 +52,7 @@ function card(c) {
   if (c.model === 'account.move') { d.querySelector('.ref').style.cssText = 'font-size:.64em;letter-spacing:-.3px;white-space:nowrap;min-width:0;overflow:hidden;text-overflow:ellipsis'; d.querySelector('.c1').style.gap = '4px'; d.querySelector('.c1 b').style.whiteSpace = 'nowrap'; }
   if (c.entrega_a) d.querySelector('.cli').insertAdjacentHTML('afterend', `<div class="entrega-a" style="font-weight:600;color:#4c1d70;font-size:.92em;margin-top:1px">📍 ${escH(c.entrega_a)}</div>`);
   if (c.enviado || c.reclamado) d.querySelector('.cli').insertAdjacentHTML('afterend', `<div class="marcas">${c.enviado ? `<span class="mk mk-env">📧 Enviado${/\d/.test(c.enviado) ? ' ' + fdate(c.enviado) : ''}</span>` : ''}${c.reclamado ? `<span class="mk mk-rec">🔔 Reclamado ${fdate(c.reclamado)}</span>` : ''}</div>`);
-  if (c.escrito) d.querySelector('.cli').insertAdjacentHTML('afterend', `<div class="marcas">${c.ord_reclamada ? `<span class="mk mk-rec">📄 ORD reclamada ${fdate(c.ord_reclamada)}</span>` : ''}${c.escrito !== c.ord_reclamada || !c.ord_reclamada ? `<span class="mk mk-env">✉️ Escrito al cliente ${fdate(c.escrito)}${c.escritos > 1 ? ` (${c.escritos} veces)` : ''}</span>` : (c.escritos > 1 ? `<span class="mk mk-env">${c.escritos} correos</span>` : '')}</div>`);
+  if (c.escrito) d.querySelector('.cli').insertAdjacentHTML('afterend', `<div class="marcas">${c.ord_reclamada && !c.pide_ord ? `<span class="mk mk-rec">📄 ORD reclamada ${fdate(c.ord_reclamada)}</span>` : ''}${c.escrito !== c.ord_reclamada || !c.ord_reclamada ? `<span class="mk mk-env">✉️ Escrito al cliente ${fdate(c.escrito)}${c.escritos > 1 ? ` (${c.escritos} veces)` : ''}</span>` : (c.escritos > 1 ? `<span class="mk mk-env">${c.escritos} correos</span>` : '')}</div>`);
   if (c.borrador) d.querySelector('.cli').insertAdjacentHTML('afterend', `<div class="marcas">${faltaOrd(c) ? '<span class="mk mk-rec">⚠ Falta la ORD / nº pedido del cliente (Gimeno)</span>' : `${c.su_ref ? `<span class="mk mk-env">Ref. ${escH(c.su_ref)}</span>` : ''}<span class="mk">Sin validar ni enviar</span>`}</div>`);
   if (c.model === 'account.move' && !c.borrador) d.querySelector('.c3').insertAdjacentHTML('afterend', c.fac_enviada
     ? '<div title="Factura enviada al cliente" style="margin-top:5px;font-size:12px;color:#1e7a3c;font-weight:600"><span style="display:inline-block;background:#1e9e4a;color:#fff;border-radius:3px;width:15px;height:15px;line-height:15px;text-align:center;font-size:11px;font-weight:700;vertical-align:-2px;margin-right:4px">✓</span>Enviada</div>'
@@ -65,6 +65,13 @@ function card(c) {
   d.querySelector('.cli').textContent = c.cliente;
   d.querySelector('.emp').textContent = c.empresa;
   if (c.model === 'sale.order' && c.cid === 5) { d.dataset.so = c.id; d.dataset.st = c.estado; }
+  // Grupo Gimeno (plataforma de facturas): se ve sin entrar si ya lleva la ORD o si falta y si ya se ha pedido
+  if (c.pide_ord && !c.borrador && c.estado !== 'carrito') {
+    const sq = (bg, t) => `<span style="display:inline-block;${bg};border-radius:3px;width:15px;height:15px;line-height:15px;text-align:center;font-size:11px;font-weight:700;vertical-align:-2px;margin-right:4px">${t}</span>`;
+    d.querySelector('.c3').insertAdjacentHTML('afterend', faltaOrd(c)
+      ? `<div title="Grupo Gimeno: la factura necesita la ORD del cliente" style="margin-top:5px;font-size:12px;font-weight:700;color:#b00020">${sq('border:2px solid #b00020;width:11px;height:11px', '')}Falta la ORD${c.ord_reclamada ? ` <span style="color:#a35a00">· pedida ${fdate(c.ord_reclamada)}</span>` : ' · sin pedir'}</div>`
+      : `<div title="Grupo Gimeno: ya lleva la ORD" style="margin-top:5px;font-size:12px;font-weight:600;color:#1e7a3c">${sq('background:#1e9e4a;color:#fff', '✓')}ORD ${escH(c.su_ref)}</div>`);
+  }
   d.onclick = () => openDetail(c);
   return d;
 }

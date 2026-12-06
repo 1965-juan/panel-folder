@@ -995,7 +995,7 @@ def ventas_datos(u, company="all", q=""):
             cd + (["|", ("partner_id", "ilike", q), ("partner_shipping_id", "ilike", q)] if q else []) + [("move_type", "=", "out_invoice"), ("state", "=", "posted"),
                                                           ("payment_state", "in", ["not_paid", "partial"]), ("amount_residual", ">", 0)],
             ["name", "partner_id", "invoice_date", "invoice_date_due", "amount_total", "amount_residual",
-             "payment_state", "company_id", "invoice_origin", "is_move_sent"], cids, limit=300, order="invoice_date desc")
+             "payment_state", "company_id", "invoice_origin", "is_move_sent", "ref"], cids, limit=300, order="invoice_date desc")
         facturas = [{
             "id": r["id"], "model": "account.move", "ref": r["name"],
             "cliente": r["partner_id"][1] if r.get("partner_id") else "",
@@ -1006,6 +1006,7 @@ def ventas_datos(u, company="all", q=""):
             "cid": r["company_id"][0] if r.get("company_id") else None,
             "vencida": bool(r.get("invoice_date_due") and r["invoice_date_due"] < today),
             "fac_enviada": bool(r.get("is_move_sent")),
+            "pid": r["partner_id"][0] if r.get("partner_id") else None, "su_ref": r.get("ref") or "",
         } for r in inv]
         # reclamaciones de pago enviadas desde el panel: fecha de la última y cuántas
         if facturas:
@@ -1103,6 +1104,18 @@ def ventas_datos(u, company="all", q=""):
                 x = esc.get(c["id"])
                 if x:
                     c["escrito"], c["ord_reclamada"], c["escritos"] = x["escrito"], x["ord"], x["veces"]
+        # Grupo Gimeno (facturas por su plataforma): en todas las tarjetas se marca si llevan la ORD o si falta
+        try:
+            todas = presu + caduc + pedidos + albaranes + facturas
+            pp = list({c["pid"] for c in todas if c.get("pid")})
+            if pp:
+                gim_ = _gimeno_ids(cids)
+                pcm = {p["id"]: p["commercial_partner_id"][0] for p in odoo.search_read("res.partner", [("id", "in", pp)], ["commercial_partner_id"], cids)}
+                for c in todas:
+                    if pcm.get(c.get("pid")) in gim_:
+                        c["pide_ord"] = True
+        except Exception as ex:
+            print("[ventas] gimeno:", ex, flush=True)
         # los de transferencia primero: se facturan nada más servirlos para que paguen
         albaranes.sort(key=lambda c: not re.fullmatch(r"\s*transferencia\s*", c.get("pago") or "", re.I))
         out = {"presupuestos": presu, "caducados": caduc, "pedidos": pedidos, "carritos": carritos,
