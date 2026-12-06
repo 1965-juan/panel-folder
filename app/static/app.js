@@ -121,7 +121,17 @@ async function load() {
   document.body.classList.add('loading');
   try {
     const q = $('#q').value.trim();
-    const d = await api(`/api/ventas?company=${company}&q=${encodeURIComponent(q)}`);
+    let d = await api(`/api/ventas?company=${company}&q=${encodeURIComponent(q)}`);
+    // si buscando no sale nada en esta empresa, se busca en todas y se avisa de dónde está
+    document.querySelector('#q-otra')?.remove();
+    if (q && company !== 'all' && !Object.values(d).some(x => Array.isArray(x) && x.length)) {
+      const d2 = await api(`/api/ventas?company=all&q=${encodeURIComponent(q)}`);
+      if (Object.values(d2).some(x => Array.isArray(x) && x.length)) {
+        d = d2;
+        const emp = [...new Set(Object.values(d2).filter(Array.isArray).flat().map(x => x.empresa).filter(Boolean))].join(', ');
+        $('#q').insertAdjacentHTML('afterend', `<span id="q-otra" style="margin-left:8px;font-size:.85em;color:#a35a00;font-weight:600">🔎 No está en la empresa elegida: lo encontrado es de ${escH(emp || 'otra empresa')}</span>`);
+      }
+    }
     d.carritos = d.carritos || [];
     fill('presupuestos', [...d.carritos, ...d.presupuestos]);
     d.archivados = d.archivados || [];
