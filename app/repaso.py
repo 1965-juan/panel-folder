@@ -388,7 +388,15 @@ Responde SOLO con JSON: [{"ref": "PED-xxx", "cliente": "...", "que": "...", "odo
             if vistos:
                 ps = odoo.search_read("product.product", [("id", "in", vistos)], ["id", "display_name", "list_price", "default_code"], T)
         ya = {p["id"] for p in ps}
-        ps += [p for p in odoo.search_read("product.product", dom, ["id", "display_name", "list_price", "default_code"], T, limit=15) if p["id"] not in ya]
+        # después, artículos de imprenta: los que se han vendido alguna vez por INGRAF o con ref IMPT (nada de papelería)
+        di = [("company_id", "=", 5), ("product_id", "!=", False)]
+        for w in q.split()[:4]:
+            di += ["|", ("product_id.name", "ilike", w), ("product_id.default_code", "ilike", w)]
+        otros = list(dict.fromkeys(l["product_id"][0] for l in odoo.search_read("sale.order.line", di, ["product_id"], T, limit=400, order="create_date desc")))
+        impt = [p["id"] for p in odoo.search_read("product.product", dom + [("default_code", "=ilike", "IMPT%")], ["id"], T, limit=15)]
+        nuevos = [i for i in dict.fromkeys(otros + impt) if i not in ya][:15]
+        if nuevos:
+            ps += odoo.search_read("product.product", [("id", "in", nuevos)], ["id", "display_name", "list_price", "default_code"], T)
         ult = {}
         if ps and partner_id:
             for l in odoo.search_read("sale.order.line", [("product_id", "in", [p["id"] for p in ps]), ("order_id.partner_id.commercial_partner_id", "=", cp),
