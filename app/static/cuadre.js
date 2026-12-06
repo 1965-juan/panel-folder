@@ -6,6 +6,7 @@ const CU_MARCAS = [
   ['facturado', '✅ Ya estaba facturado'],
   ['no_se_hizo', '🚫 No se llegó a hacer'],
   ['duda', '❓ Lo miro'],
+  ['creado', '📦 Pedido creado · a Facturación'],
 ];
 
 async function cuOpen() {
@@ -26,7 +27,7 @@ function cuPinta() {
       Revisa cada uno y márcalo: lo marcado se queda guardado.</p>
       <div class="marcas" style="gap:6px;flex-wrap:wrap">
         ${[['pendientes', `Por resolver (${CU.filas.filter(r => !r.marca || r.marca === 'facturar' || r.marca === 'duda').length})`], ['facturar', `🧾 Facturar (${cuenta('facturar')})`],
-           ['facturado', `✅ Ya facturado (${cuenta('facturado')})`], ['no_se_hizo', `🚫 No se hizo (${cuenta('no_se_hizo')})`], ['todas', `Todas (${CU.filas.length})`]]
+           ['facturado', `✅ Ya facturado (${cuenta('facturado')})`], ['creado', `📦 Creados (${cuenta('creado')})`], ['no_se_hizo', `🚫 No se hizo (${cuenta('no_se_hizo')})`], ['todas', `Todas (${CU.filas.length})`]]
           .map(([k, t]) => `<button class="btn cu-f" data-f="${k}" style="${CU.filtro === k ? 'background:#4c1d70;color:#fff' : ''}">${t}</button>`).join('')}
         <input id="cu-q" placeholder="buscar población, artículo, ORD…" value="${escH(CU.q)}" style="flex:1;min-width:200px">
       </div></div>
@@ -44,6 +45,9 @@ function cuPinta() {
         ${r.odoo ? `<div style="margin-top:2px;font-size:.9em">🔗 Odoo: <b>${escH(r.odoo)}</b></div>` : ''}
         ${r.nota ? `<div class="muted" style="margin-top:2px;font-size:.88em">${escH(r.nota)}</div>` : ''}
         ${r.asunto ? `<div class="muted" style="margin-top:2px;font-size:.85em">✉️ ${escH(r.asunto)}</div>` : ''}
+        ${r.marca === 'creado' ? '' : r.situacion === 'en_odoo_sin_facturar' && /S\d{4,}/.test(r.odoo || '')
+          ? `<div style="margin-top:6px;font-size:.9em">Ya está en Odoo como <b>${escH(r.odoo.match(/S\d{4,}/)[0])}</b>: dale «Dar por servido» en su ficha de Ventas y factúralo desde <a href="#facturacion">Facturación</a>.</div>`
+          : `<button class="ac-go cu-crear" style="margin-top:8px">➕ Crear el pedido para facturarlo</button><div class="cu-form"></div>`}
       </div>
       <div><select class="cu-m" style="width:100%">${CU_MARCAS.map(([k, t]) => `<option value="${k}" ${(r.marca || '') === k ? 'selected' : ''}>${t}</option>`).join('')}</select>
         <input class="cu-n" placeholder="nota (p.ej. S03110 o factura)" value="${escH(r.mi_nota)}" style="width:100%;box-sizing:border-box;margin-top:4px"></div>
@@ -59,5 +63,57 @@ function cuPinta() {
     };
     tr.querySelector('.cu-m').onchange = async () => { await guarda(); cuPinta(); };
     tr.querySelector('.cu-n').onchange = guarda;
+    const bc = tr.querySelector('.cu-crear');
+    if (bc) bc.onclick = () => cuForm(tr, r);
+  });
+}
+
+// formulario para crear en INGRAF el pedido de un trabajo que no estaba en Odoo
+function cuForm(tr, r) {
+  const f = tr.querySelector('.cu-form');
+  if (f.innerHTML) { f.innerHTML = ''; return; }
+  const esFacsa = r.origen === 'Correo FACSA';
+  f.innerHTML = `<div style="margin-top:8px;padding:10px;border:1px dashed #c9b8dc;border-radius:8px;background:#faf8fc">
+    <label style="display:block">Factura a <input class="cf-cli" placeholder="busca el cliente" value="${esFacsa ? 'FACSA Sociedad de Fomento' : escH((r.cliente || '').split(/[(:]/)[0].trim())}" style="width:100%;box-sizing:border-box"></label>
+    <div class="cf-cli-r"></div>
+    <label style="display:block;margin-top:6px">Punto de entrega <small class="muted">(opcional: la población que lo pidió)</small> <input class="cf-ent" placeholder="p.ej. FACSA ONDA" value="${esFacsa ? escH('FACSA ' + (r.cliente || '').replace(/^FACSA\s*/i, '').split(/[(,]/)[0].trim()) : ''}" style="width:100%;box-sizing:border-box"></label>
+    <div class="cf-ent-r"></div>
+    <div style="display:flex;gap:8px;margin-top:6px;flex-wrap:wrap">
+      <label>ORD <input class="cf-ord" value="${escH((r.ord || '').split(/[;\s(]/)[0])}" style="width:130px"></label>
+      <label>Fecha <input type="date" class="cf-fec" value="${escH(r.fecha || '')}"></label>
+      ${r.coste ? `<span class="muted" style="align-self:center">coste proveedor ${eur(+r.coste)}</span>` : ''}</div>
+    <div class="cf-lin" style="margin-top:6px"></div>
+    <a href="#" class="lnk cf-add">+ otra línea</a>
+    <div style="margin-top:8px;display:flex;gap:6px;flex-wrap:wrap">
+      <button class="ac-go cf-go" data-s="1">📦 Crear pedido servido (pasa a Facturación)</button>
+      <button class="btn cf-go" data-s="0">Crear solo el pedido (lo reviso antes)</button></div>
+    <small class="muted">Se crea en INGRAF con el artículo genérico «TRABAJOS IMPRENTA» y tu descripción, que es lo que sale en la factura.</small></div>`;
+  const sel = { cli: null, ent: null };
+  const linea = (n = '', c = 1, p = '') => { const d = document.createElement('div'); d.style.cssText = 'display:flex;gap:6px;margin-top:4px';
+    d.innerHTML = `<input class="l-n" placeholder="descripción (sale en la factura)" value="${escH(n)}" style="flex:1;min-width:0"><input class="l-c" type="number" step="any" value="${c}" style="width:70px" title="cantidad"><input class="l-p" type="number" step="0.0001" value="${p}" placeholder="precio" style="width:85px" title="precio unidad sin IVA">`;
+    f.querySelector('.cf-lin').appendChild(d); };
+  linea(r.que || '');
+  f.querySelector('.cf-add').onclick = e => { e.preventDefault(); linea(); };
+  const buscador = (inp, out, k) => {
+    const busca = async () => { const q = inp.value.trim(); if (q.length < 2) { out.innerHTML = ''; return; }
+      try { const L = await api(`/api/cuadre/clientes?q=${encodeURIComponent(q)}`);
+        out.innerHTML = L.map(x => `<a href="#" class="lnk" data-id="${x.id}" style="display:block;font-size:.9em">${escH(x.nombre)}${x.ciudad ? ' · ' + escH(x.ciudad) : ''}${x.empresa ? ` <small class="muted">(${escH(x.empresa)})</small>` : ''}</a>`).join('') || '<small class="muted">no lo encuentro</small>';
+        out.querySelectorAll('[data-id]').forEach(a => a.onclick = ev => { ev.preventDefault(); sel[k] = +a.dataset.id; inp.value = a.textContent.replace(/\s*\(.*\)$/, ''); out.innerHTML = `<small style="color:#1e7a3c">✓ elegido</small>`; });
+        if (L.length === 1) out.querySelector('[data-id]').click();
+      } catch (e) { out.innerHTML = `<small class="err">${escH(e.message)}</small>`; } };
+    let t; inp.oninput = () => { sel[k] = null; clearTimeout(t); t = setTimeout(busca, 350); }; if (inp.value.trim()) busca();
+  };
+  buscador(f.querySelector('.cf-cli'), f.querySelector('.cf-cli-r'), 'cli');
+  buscador(f.querySelector('.cf-ent'), f.querySelector('.cf-ent-r'), 'ent');
+  f.querySelectorAll('.cf-go').forEach(b => b.onclick = async () => {
+    if (!sel.cli) return alertBox('Elige el cliente de la lista');
+    const lineas = [...f.querySelectorAll('.cf-lin > div')].map(d => ({ nombre: d.querySelector('.l-n').value, cant: d.querySelector('.l-c').value, precio: d.querySelector('.l-p').value }));
+    if (lineas.some(l => l.nombre.trim() && !(+l.precio > 0)) && !confirm('Hay líneas sin precio. ¿Crear el pedido igualmente?')) return;
+    b.disabled = true; b.textContent = 'Creando…';
+    try {
+      const x = await jpost('/api/cuadre/crear', { clave: r.clave, origen: r.origen, partner_id: sel.cli, shipping_id: sel.ent, ord: f.querySelector('.cf-ord').value, fecha: f.querySelector('.cf-fec').value, lineas, servir: b.dataset.s === '1', coste: r.coste || 0 });
+      alertBox(`Pedido ${x.pedido} creado${b.dataset.s === '1' ? ' y servido: ya lo tienes en Facturación' : ''}${x.aviso || ''}`);
+      cuOpen();
+    } catch (e) { alertBox(e.message); b.disabled = false; b.textContent = b.dataset.s === '1' ? '📦 Crear pedido servido (pasa a Facturación)' : 'Crear solo el pedido (lo reviso antes)'; }
   });
 }

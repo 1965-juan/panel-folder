@@ -276,6 +276,72 @@ Responde SOLO con JSON: [{"ref": "PED-xxx", "cliente": "...", "que": "...", "odo
             c.execute("INSERT OR REPLACE INTO marcas VALUES (?,?,?,?,?)", (b.get("clave"), b.get("estado") or "", b.get("nota") or "", str(current_user(request)), time.time()))
         return {"ok": True}
 
+    @app.get("/api/cuadre/clientes")
+    def cuadre_clientes(request: Request, q: str = ""):
+        admin(request)
+        if len(q.strip()) < 2:
+            return []
+        ps = odoo.search_read("res.partner", [("name", "ilike", q.strip()), ("active", "=", True)], ["display_name", "city", "commercial_partner_id", "parent_id"], [1, 2, 3, 4, 5], limit=20)
+        return [{"id": p["id"], "nombre": p["display_name"], "ciudad": p.get("city") or "", "empresa": p["commercial_partner_id"][1] if p["commercial_partner_id"][0] != p["id"] else ""} for p in ps]
+
+    @app.post("/api/cuadre/crear")
+    async def cuadre_crear(request: Request):
+        """Crea en INGRAF el pedido de un trabajo que no estaba en Odoo: {clave, partner_id, shipping_id?, ord?, fecha, lineas:[{nombre,cant,precio}], servir, coste?}.
+        Con servir: confirmado y dado por servido con esa fecha, para facturarlo desde Facturación."""
+        admin(request)
+        u = current_user(request)
+        b = await request.json()
+        pid = int(b.get("partner_id") or 0)
+        lineas = [l for l in (b.get("lineas") or []) if (l.get("nombre") or "").strip() and float(l.get("cant") or 0) > 0]
+        if not pid or not lineas:
+            raise HTTPException(400, "Falta el cliente o alguna línea con descripción y cantidad")
+        fecha = (b.get("fecha") or time.strftime("%Y-%m-%d"))[:10] + " 10:00:00"
+        I = [5]
+        prod = odoo.search_read("product.product", [("name", "=ilike", "trabajos imprenta"), ("sale_ok", "=", True)], ["id"], [1, 2, 3, 4, 5], limit=1)
+        if not prod:
+            prod = odoo.search_read("product.product", [("name", "ilike", "trabajos imprenta")], ["id"], [1, 2, 3, 4, 5], limit=1)
+        if not prod:
+            raise HTTPException(400, "No encuentro el artículo genérico «TRABAJOS IMPRENTA»")
+        coste = float(b.get("coste") or 0)
+        ol = []
+        for i, l in enumerate(lineas):
+            cant = float(l["cant"])
+            v = {"product_id": prod[0]["id"], "name": l["nombre"].strip(), "product_uom_qty": cant, "price_unit": float(l.get("precio") or 0)}
+            if i == 0 and coste:
+                v["purchase_price"] = round(coste / cant, 4)
+            ol.append([0, 0, v])
+        vals = {"company_id": 5, "partner_id": pid, "date_order": fecha, "order_line": ol, "user_id": 6}
+        if b.get("shipping_id"):
+            vals["partner_shipping_id"] = int(b["shipping_id"])
+        if (b.get("ord") or "").strip():
+            vals["client_order_ref"] = b["ord"].strip()
+        sid = odoo.call("sale.order", "create", I, vals_list=[vals])
+        sid = sid[0] if isinstance(sid, list) else sid
+        nombre = odoo.search_read("sale.order", [("id", "=", sid)], ["name"], I)[0]["name"]
+        aviso = ""
+        if b.get("servir"):
+            try:
+                odoo.call("sale.order", "action_confirm", I, ids=[sid])
+                odoo.call("sale.order", "write", I, ids=[sid], vals={"date_order": fecha})
+                pks = odoo.search_read("stock.picking", [("sale_id", "=", sid), ("state", "not in", ["done", "cancel"])], ["id"], I)
+                if pks:
+                    for m in odoo.search_read("stock.move", [("picking_id", "in", [p["id"] for p in pks])], ["id", "product_uom_qty"], I):
+                        odoo.call("stock.move", "write", I, ids=[m["id"]], vals={"quantity": m["product_uom_qty"], "picked": True})
+                    odoo.call("stock.picking", "button_validate", I, ids=[p["id"] for p in pks], context={"skip_sms": True, "skip_backorder": True})
+                    odoo.call("stock.picking", "write", I, ids=[p["id"] for p in pks], vals={"date_done": fecha})
+            except Exception as ex:
+                aviso = f" (creado, pero no he podido darlo por servido: {str(ex)[:120]})"
+        try:
+            odoo.call("sale.order", "message_post", I, ids=[sid], body=f"Creado desde «Cuadre imprenta» del panel por {u}: trabajo que no estaba en Odoo ({b.get('origen') or ''}).",
+                      message_type="comment", subtype_xmlid="mail.mt_note")
+        except Exception:
+            pass
+        with db() as c:
+            r = c.execute("SELECT nota FROM marcas WHERE clave=?", (b.get("clave") or "",)).fetchone()
+            nota = ((r["nota"] + " · ") if r and r["nota"] else "") + f"{nombre} creado"
+            c.execute("INSERT OR REPLACE INTO marcas VALUES (?,?,?,?,?)", (b.get("clave") or "", "facturar" if not b.get("servir") else "creado", nota, str(u), time.time()))
+        return {"ok": True, "pedido": nombre, "id": sid, "aviso": aviso}
+
     @app.post("/api/repaso/gestprov")
     async def repaso_gp(request: Request):
         admin(request)
