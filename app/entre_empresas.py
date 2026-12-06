@@ -144,8 +144,6 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard):
             def entrega(pid_):
                 x = pinfo.get(pid_) or {}
                 nom = (x.get("name") or "").strip()
-                if x.get("parent_id") and nom and not nom.lower().startswith(x["parent_id"][1].split(",")[0].lower()):
-                    nom = f'{x["parent_id"][1].split(",")[0]} · {nom}'
                 lugar = ", ".join(t for t in [(x.get("street") or "").strip(), (x.get("city") or "").strip()] if t)
                 return " — ".join(t for t in [nom, lugar] if t)
             ultimas = {}
