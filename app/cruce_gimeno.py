@@ -338,6 +338,34 @@ def setup(app, data_dir, odoo, current_user, guard, es_admin, gimeno_ids, modulo
         return [{"move_id": b["id"], "cliente": b["partner_id"][1] if b["partner_id"] else "", "total": b["amount_total_signed"], "ref": b.get("ref") or ""}
                 for b in borr if not (b.get("ref") or "").strip() or re.fullmatch(r"S\d{4,}", (b.get("ref") or "").strip(), re.I)]
 
+    def entregas(mids):
+        """move_id → punto de entrega en corto («FACSA VALL DUXO · Vall d'Uixó»): el de la factura o, si no tiene, el del pedido."""
+        out = {}
+        if not mids:
+            return out
+        try:
+            mv = odoo.search_read("account.move", [("id", "in", list(mids))], ["partner_id", "partner_shipping_id", "invoice_origin"], [INGRAF])
+            falta = {}
+            for m in mv:
+                sh, pa = m.get("partner_shipping_id"), m.get("partner_id")
+                if sh and pa and sh[0] != pa[0]:
+                    out[m["id"]] = sh[0]
+                elif m.get("invoice_origin"):
+                    falta.setdefault(m["invoice_origin"].split(",")[0].strip(), []).append(m["id"])
+            if falta:
+                for s in odoo.search_read("sale.order", [("name", "in", list(falta))], ["name", "partner_id", "partner_shipping_id"], [INGRAF]):
+                    if s.get("partner_shipping_id") and s["partner_shipping_id"][0] != s["partner_id"][0]:
+                        for mid in falta.get(s["name"], []):
+                            out[mid] = s["partner_shipping_id"][0]
+            ps = {p["id"]: p for p in odoo.search_read("res.partner", [("id", "in", list(set(out.values())))], ["name", "city"], [INGRAF])}
+            for mid, pid in list(out.items()):
+                p = ps.get(pid) or {}
+                nom, ci = (p.get("name") or "").strip(), (p.get("city") or "").strip()
+                out[mid] = nom + (f" · {ci}" if ci and ci.lower()[:5] not in nom.lower() else "")
+        except Exception as ex:
+            print("[cruce] entregas:", ex, flush=True)
+        return out
+
     @app.get("/api/cruce")
     def api_cruce(request: Request):
         u = current_user(request)
@@ -389,8 +417,16 @@ def setup(app, data_dir, odoo, current_user, guard, es_admin, gimeno_ids, modulo
                     p = reenvios.get(x["numero"])
                     o = ult.get(x["move_id"], "")
                     x["ultimo_envio"] = p if p and p["fecha"] >= o else ({"fecha": o, "desde": "odoo"} if o else None)
+            # punto de entrega de cada factura (FACSA Nules, Vall d'Uixó…), para saber de quién es sin abrirla
+            so_ = sin_ord()
+            todas = [x for x in rech if x.get("move_id")] + [b for b in so_]
+            if res:
+                todas += [x for k in res.get("bloques", {}) for x in res["bloques"][k] if isinstance(x, dict) and x.get("move_id")]
+            ent = entregas({x["move_id"] for x in todas})
+            for x in todas:
+                x["entrega"] = ent.get(x["move_id"], "")
             c = cfg()
-            return {"resultado": res, "historial": hist, "rechazadas": rech, "sin_ord": sin_ord(), "estado": EST,
+            return {"resultado": res, "historial": hist, "rechazadas": rech, "sin_ord": so_, "estado": EST,
                     "configurado": bool(c.get("usuario") and c.get("clave")), "usuario_portal": c.get("usuario", ""), "admin": es_admin(u)}
         return guard(run)
 
@@ -490,6 +526,20 @@ def setup(app, data_dir, odoo, current_user, guard, es_admin, gimeno_ids, modulo
                 else:   # si el motivo nombra al comprador (p. ej. «ACLÁRENLO CON EL COMPRADOR (ERODRIGUE…»), su contacto
                     pista = (x["motivo"] or "").lower()
                     para = next((t["email"] for t in contactos if len(t["email"].split("@")[0]) >= 5 and t["email"].split("@")[0].lower()[:8] in pista), "")
+            # quien pidió (el punto de entrega o la persona que mandó el pedido por correo): de primeras
+            try:
+                from .quienpide import emails_pedido
+                org = odoo.search_read("account.move", [("id", "=", x["move_id"])], ["invoice_origin"], [INGRAF])[0].get("invoice_origin") or ""
+                sids = [s["id"] for s in odoo.search_read("sale.order", [("name", "in", [n.strip() for n in org.split(",") if n.strip()])], ["id"], [INGRAF])] if org else []
+                doms = sorted({t["email"].split("@")[-1].strip().lower() for t in contactos if "@" in (t["email"] or "")})
+                qp = emails_pedido(__import__("pathlib").Path(data_dir), odoo, sids[:5], doms) if sids else []
+                if qp:
+                    ya = {q["email"] for q in qp}
+                    contactos = [{"nombre": f"👤 {q['nombre']} ({q['cargo']})", "email": q["email"]} for q in qp] + [t for t in contactos if (t["email"] or "").lower() not in ya]
+                    if not para:
+                        para = qp[0]["email"]
+            except Exception as ex:
+                print("[cruce] quien pide:", ex, flush=True)
             ref = (mv[0].get("ref") or "") if mv else ""
             eur = f"{x['importe']:,.2f} €".replace(",", "X").replace(".", ",").replace("X", ".")
             texto = (f"Hola,\n\nEl Grupo Gimeno nos ha rechazado en su plataforma la factura {numero}"

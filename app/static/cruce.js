@@ -51,6 +51,7 @@ function crPinta() {
   if (!abiertas.length && !CR.sin_ord.length) h += '<p class="muted">No hay nada rechazado ni borradores sin ORD. 👍</p>';
   h += abiertas.map(x => `<div class="cr-r" data-n="${escH(x.numero)}" style="border:1px solid #e4e1da;border-left:5px solid ${CR_GEST[x.gestion][1]};border-radius:8px;padding:10px 12px;margin:6px 0;background:#fff">
       <div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap"><b>${escH(x.numero)} · ${escH(x.cliente)}</b><b>${eur(x.importe)}</b></div>
+      ${x.entrega ? `<div style="color:#4c1d70;font-weight:600;font-size:.92em">📍 ${escH(x.entrega)}</div>` : ''}
       <div style="color:#b00020;margin:4px 0">❌ ${escH(x.motivo || 'Rechazada (sin motivo en el portal)')}</div>
       ${x.lineas ? `<div style="margin:6px 0;padding:8px 10px;background:#faf9fc;border-radius:8px">
         <div style="display:flex;gap:16px;flex-wrap:wrap;font-size:13px;margin-bottom:4px"><span>ORD: <b style="font-size:15px">${escH(x.ord || '— sin ORD —')}</b>${!x.ord || /^S\d{4,}$/i.test(x.ord.trim()) ? ' <b style="color:#b00020">⚠️ ' + (x.ord ? 'es nuestro nº de pedido, no la ORD del cliente' : 'falta la ORD') + '</b>' : ''}</span>
@@ -68,7 +69,7 @@ function crPinta() {
       <div class="cr-box"></div></div>`).join('');
   if (CR.sin_ord.length) h += `<div style="border:1px solid #e4e1da;border-left:5px solid #e37400;border-radius:8px;padding:10px 12px;margin:6px 0;background:#fff">
       <b>📝 Borradores sin ORD (no se pueden enviar al grupo)</b>
-      ${CR.sin_ord.map(b => `<div style="display:flex;justify-content:space-between;gap:8px;margin-top:4px"><a target="_blank" rel="noopener" href="${ODOO}/odoo/account.move/${b.move_id}">${escH(b.cliente)}</a><span>${eur(b.total)}</span></div>`).join('')}</div>`;
+      ${CR.sin_ord.map(b => `<div style="display:flex;justify-content:space-between;gap:8px;margin-top:4px"><span><a target="_blank" rel="noopener" href="${ODOO}/odoo/account.move/${b.move_id}">${escH(b.cliente)}</a>${b.entrega ? ` <small style="color:#4c1d70">📍 ${escH(b.entrega)}</small>` : ''}</span><span>${eur(b.total)}</span></div>`).join('')}</div>`;
   const hechas = CR.rechazadas.filter(x => x.gestion === 'resuelta');
   if (hechas.length) h += `<details style="margin:6px 0"><summary class="muted">✅ Resueltas en los últimos 30 días (${hechas.length})</summary>${hechas.map(x => `<div style="padding:3px 0">${escH(x.numero)} · ${escH(x.cliente)} · ${eur(x.importe)} · resuelta el ${escH(fdate(x.resuelta))}</div>`).join('')}</details>`;
   // resumen
@@ -80,7 +81,7 @@ function crPinta() {
     const xs = r.bloques[CR_SEL] || [], env = ['no_subida', 'rechazada'].includes(CR_SEL);
     const ue = x => x.ultimo_envio ? `${fdate(x.ultimo_envio.fecha)} ${x.ultimo_envio.fecha.slice(11, 16)}<br><small class="muted">${x.ultimo_envio.desde === 'panel' ? 'panel · ' + escH(x.ultimo_envio.quien || '') : 'desde Odoo'}</small>` : '<small class="muted">no consta</small>';
     h += `<table class="tbl" style="width:100%;margin-top:10px"><thead><tr><th>Factura</th><th>Cliente</th><th>Fecha</th><th>Vence</th><th>ORD</th><th>Estado en el portal</th>${env ? '<th>Último envío</th><th></th>' : ''}<th style="text-align:right">Pendiente</th></tr></thead><tbody>
-      ${xs.map(x => `<tr><td><a target="_blank" rel="noopener" href="${ODOO}/odoo/account.move/${x.move_id}">${escH(x.numero)}</a>${x.abono ? ' <small>(abono)</small>' : ''}</td><td>${escH(x.cliente)}</td>
+      ${xs.map(x => `<tr><td><a target="_blank" rel="noopener" href="${ODOO}/odoo/account.move/${x.move_id}">${escH(x.numero)}</a>${x.abono ? ' <small>(abono)</small>' : ''}</td><td>${escH(x.cliente)}${x.entrega ? `<br><small style="color:#4c1d70;font-weight:600">📍 ${escH(x.entrega)}</small>` : ''}</td>
         <td>${fdate(x.fecha)}</td><td>${fdate(x.vence)}</td><td>${escH(x.ord || '—')}</td><td>${escH(x.motivo || x.estado_portal || 'No está en el portal')}</td>
         ${env ? `<td>${ue(x)}</td><td><button class="btn ghost cr-re" data-id="${x.move_id}" data-n="${escH(x.numero)}">📤 Reenviar</button></td>` : ''}
         <td style="text-align:right">${eur(x.pendiente)}</td></tr>`).join('') || `<tr><td colspan="${env ? 9 : 7}" class="muted">Ninguna</td></tr>`}</tbody></table>

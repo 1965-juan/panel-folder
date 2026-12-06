@@ -1549,9 +1549,25 @@ def api_correos_cliente(request: Request, oid: int, company: str = "all"):
                     out.append({"email": e, "nombre": x["name"] if x.get("parent_id") else "Ficha de la empresa",
                                 "cargo": x.get("function") or {"invoice": "facturación", "delivery": "entrega"}.get(x.get("type"), ""),
                                 "del_pedido": x["id"] == so[0]["partner_id"][0]})
-        return out
+        return _con_quien_pide(out, [oid])
 
     return guard(run)
+
+
+def _con_quien_pide(out, so_ids):
+    """Pone de primeras el email de quien pidió el pedido (punto de entrega o persona que lo mandó por correo)."""
+    try:
+        from .quienpide import emails_pedido
+        doms = {e["email"].split("@")[1] for e in out if "@" in e["email"]} - {"gmail.com", "hotmail.com", "yahoo.es", "outlook.com", "telefonica.net"}
+        extra = emails_pedido(DATA, odoo, so_ids, sorted(doms))
+    except Exception as ex:
+        print("[correos] quien pide:", ex, flush=True)
+        extra = []
+    ya = {e["email"] for e in extra}
+    for e in extra:
+        e["quien_pide"] = True
+        e["cargo"] = "👤 quien pidió · " + (e.get("cargo") or "")
+    return extra + [e for e in out if e["email"] not in ya]
 
 
 @app.post("/api/ventas/{oid}/email")
@@ -1734,6 +1750,14 @@ def _factura_y_emails(u, fid, company):
                 out.append({"email": e, "nombre": x["name"] if x.get("parent_id") else "Ficha de la empresa",
                             "cargo": x.get("function") or {"invoice": "facturación", "delivery": "entrega"}.get(x.get("type"), ""),
                             "de_la_factura": x["id"] == pid})
+    try:
+        origen = odoo.search_read("account.move", [("id", "=", fid)], ["invoice_origin"], T)[0].get("invoice_origin") or ""
+        nombres = [n.strip() for n in origen.split(",") if n.strip()]
+        sids = [s["id"] for s in odoo.search_read("sale.order", [("name", "in", nombres)], ["id"], T)] if nombres else []
+        if sids:
+            out = _con_quien_pide(out, sids[:5])
+    except Exception as ex:
+        print("[factura] quien pide:", ex, flush=True)
     return mv, out
 
 

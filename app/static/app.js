@@ -316,12 +316,12 @@ ${ibanTxt ? `Pueden realizar el ingreso en la cuenta ${ibanTxt} (${R.empresa}), 
 
 Si ya la han abonado, les rogamos que ignoren este mensaje y disculpen las molestias.`;
   const vencida = !!c.vencida;
-  const marcado = L.findIndex(x => x.cargo === 'facturación'), def = marcado >= 0 ? marcado : 0;
+  const marcado = L.findIndex(x => x.cargo === 'facturación'), def = marcado >= 0 ? marcado : Math.max(0, L.findIndex(x => !x.quien_pide));
   P.innerHTML = `<b>📧 Enviar ${escH(c.ref)} por email</b> <small class="muted">(va la factura en PDF adjunta)</small>
     <div style="margin:6px 0"><label style="margin-right:12px"><input type="radio" name="f-tipo" value="factura" ${vencida ? '' : 'checked'}> Enviar la factura</label>
       <label><input type="radio" name="f-tipo" value="reclamar" ${vencida ? 'checked' : ''}> 🔔 Reclamar el pago</label>${c.reclamada ? ` <small class="muted">· ya reclamada el ${fdate(c.reclamada)}${c.reclamaciones > 1 ? ` (${c.reclamaciones} veces)` : ''}</small>` : ''}
       ${!ibanTxt ? '<div><small style="color:#b00020">No encuentro la cuenta bancaria de esta empresa: revisa el texto antes de enviar.</small></div>' : ''}</div>
-    ${L.map((x, i) => `<label style="display:block;margin:3px 0"><input type="checkbox" value="${escH(x.email)}" ${i === def ? 'checked' : ''}>
+    ${L.map((x, i) => `<label style="display:block;margin:3px 0"><input type="checkbox" value="${escH(x.email)}" ${i === def || x.quien_pide ? 'checked' : ''}>
       <b>${escH(x.email)}</b> <small class="muted">· ${escH(x.nombre)}${x.cargo ? ' · ' + escH(x.cargo) : ''}</small></label>`).join('') || '<small class="muted">El cliente no tiene ningún email guardado.</small>'}
     <label style="display:block;margin:6px 0 4px">Otro email <input class="m-otro" placeholder="puedes poner varios separados por coma" style="width:100%;box-sizing:border-box"></label>
     ${htmlGuardaEmail('fg', !L.some(x => x.nombre === 'Ficha de la empresa'))}
@@ -673,7 +673,7 @@ function dAcciones(c, d) {
       if ($('#m-lista').dataset.ok) return;
       let L = []; try { L = await api(`/api/ventas/${c.id}/correos?company=${company}`); } catch (e) { }
       $('#m-lista').dataset.ok = 1;
-      $('#m-lista').innerHTML = L.map((x, i) => `<label style="display:block;margin:3px 0"><input type="checkbox" class="m-em" value="${escH(x.email)}" ${i === 0 ? 'checked' : ''}>
+      $('#m-lista').innerHTML = L.map((x, i) => `<label style="display:block;margin:3px 0"><input type="checkbox" class="m-em" value="${escH(x.email)}" ${x.quien_pide || (i === 0 && !L.some(y => y.quien_pide)) ? 'checked' : ''}>
         <b>${escH(x.email)}</b> <small class="muted">· ${escH(x.nombre)}${x.cargo ? ' · ' + escH(x.cargo) : ''}</small></label>`).join('') || '<small class="muted">El cliente no tiene ningún email guardado: escríbelo abajo.</small>';
       $('#m-gu').innerHTML = htmlGuardaEmail('wg', !L.some(x => x.nombre === 'Ficha de la empresa'));
       wireGuardaEmail($('#m-gu'), 'wg');
@@ -738,7 +738,7 @@ function dAcciones(c, d) {
     m.after(box);
     let L = []; try { L = await api(`/api/ventas/${c.id}/correos?company=${company}`); } catch (e) { }
     box.innerHTML = `<b>¿A quién se lo enviamos?</b> <small class="muted">(${escH(que)})</small>
-      ${L.map((x, i) => `<label style="display:block;margin:3px 0"><input type="checkbox" value="${escH(x.email)}" ${i === 0 && !L.some(y => y.del_pedido && y !== x) ? 'checked' : ''}>
+      ${L.map((x, i) => `<label style="display:block;margin:3px 0"><input type="checkbox" value="${escH(x.email)}" ${x.quien_pide || (!L.some(y => y.quien_pide) && i === 0 && !L.some(y => y.del_pedido && y !== x)) ? 'checked' : ''}>
         <b>${escH(x.email)}</b> <small class="muted">· ${escH(x.nombre)}${x.cargo ? ' · ' + escH(x.cargo) : ''}${x.del_pedido ? ' · contacto del presupuesto' : ''}</small></label>`).join('') || '<small class="muted">El cliente no tiene ningún email guardado.</small>'}
       <label style="display:block;margin:6px 0 4px">Otro email <input class="m-otro" placeholder="persona que compra (puedes poner varios separados por coma)" style="width:100%;box-sizing:border-box"></label>
       ${htmlGuardaEmail('mg', !L.some(x => x.nombre === 'Ficha de la empresa'))}
@@ -779,7 +779,7 @@ function dAcciones(c, d) {
       bx.innerHTML = '<small class="muted">Cargando los emails del cliente…</small>';
       let L = []; try { L = await api(`/api/ventas/${c.id}/correos?company=${company}`); } catch (e) { }
       bx.dataset.ok = 1;
-      bx.innerHTML = `${L.map((x, i) => `<label style="display:block;margin:3px 0"><input type="checkbox" class="av-em" value="${escH(x.email)}" ${i === 0 ? 'checked' : ''}>
+      bx.innerHTML = `${L.map((x, i) => `<label style="display:block;margin:3px 0"><input type="checkbox" class="av-em" value="${escH(x.email)}" ${x.quien_pide || (i === 0 && !L.some(y => y.quien_pide)) ? 'checked' : ''}>
           <b>${escH(x.email)}</b> <small class="muted">· ${escH(x.nombre)}${x.cargo ? ' · ' + escH(x.cargo) : ''}</small></label>`).join('') || '<small class="muted">El cliente no tiene ningún email guardado: escríbelo abajo.</small>'}
         <label style="display:block;margin:6px 0 4px">Otro email <input id="av-otro" placeholder="persona que compra (varios separados por coma)" style="width:100%;box-sizing:border-box"></label>
         ${htmlGuardaEmail('ag', !L.some(x => x.nombre === 'Ficha de la empresa'))}
