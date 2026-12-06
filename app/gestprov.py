@@ -160,12 +160,13 @@ def setup(app, *, odoo, data_dir, current_user, es_admin):
         try:
             so = odoo.search_read("sale.order", [("id", "=", so_id)], ["partner_id", "partner_shipping_id"], T)[0]
             pa = odoo.search_read("res.partner", [("id", "=", so["partner_id"][0])], ["commercial_partner_id", "city"], T)[0]
-            base = re.split(r"[ ,]", (pa["commercial_partner_id"][1] or "").strip())[0].upper()
+            pal = [w for w in re.split(r"[ ,]+", (pa["commercial_partner_id"][1] or "").strip().upper()) if w and w not in ("DE", "LA", "DEL", "EL", "LOS", "LAS", "Y")]
+            base = pal[0] if pal and pal[0] in ("FACSA", "FOBESA", "GENERA", "SITRA") else " ".join(pal[:2])
             sh = odoo.search_read("res.partner", [("id", "=", so["partner_shipping_id"][0])], ["name", "city"], T)[0] if so.get("partner_shipping_id") else {}
             n = (sh.get("name") or "").strip().upper() if so.get("partner_shipping_id") and so["partner_shipping_id"][0] != so["partner_id"][0] else ""
             etiqueta = n if n and base in n else " ".join(t for t in [base, n] if t)
             ciudad = (sh.get("city") or pa.get("city") or "").strip().upper()
-            if ciudad and ciudad not in etiqueta:
+            if ciudad and not n and ciudad not in etiqueta:
                 etiqueta += f" ({ciudad})"
         except Exception:
             pass
