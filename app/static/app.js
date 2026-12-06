@@ -423,7 +423,7 @@ async function openDetail(c) {
       const tr = document.createElement('tr'); tr.className = 'd-datos';
       tr.innerHTML = `<td colspan="5" style="padding-top:10px">
         <label style="display:block;font-weight:600">📄 ORD / nº de pedido del cliente
-          <input class="d-ord" value="${escH(d.ord || '')}" placeholder="Ej. ORD483338" style="width:100%;box-sizing:border-box;font-weight:normal" ${edita ? '' : 'readonly'}></label>
+          <input class="d-ord" value="${escH(d.ord || '')}" placeholder="Ej. ORD12345" style="width:100%;box-sizing:border-box;font-weight:normal" ${edita ? '' : 'readonly'}></label>
         <label style="display:block;font-weight:600;margin-top:6px">💬 Comentario del presupuesto <small class="muted" style="font-weight:normal">(sale al final del PDF)</small>
           <textarea class="d-com" rows="3" style="width:100%;box-sizing:border-box;font:inherit;font-weight:normal" ${edita ? '' : 'readonly'} placeholder="Plazo de entrega, forma de pago, condiciones, observaciones…">${escH(d.comentario || '')}</textarea></label>
         ${edita ? '<button class="ac-go d-dat-ok" style="margin-top:4px">Guardar ORD y comentario</button> <span class="muted d-dat-msg"></span>' : ''}</td>`;

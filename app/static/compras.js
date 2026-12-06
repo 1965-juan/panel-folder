@@ -570,7 +570,7 @@ async function faVer(id, enl) {
         <a class="lnk" target="_blank" rel="noopener" href="${ODOO}/odoo/action-stock.action_picking_tree_all/${d.id}">abrir en Odoo ↗</a></div>
       ${d.entrega ? `<div style="margin:4px 0;font-size:.92em">📍 <b>Entrega:</b> ${escH(d.entrega)}</div>` : ''}
       ${d.sale_id ? `<div style="margin:6px 0;display:flex;gap:6px;align-items:center;flex-wrap:wrap"><b>📄 ORD / nº pedido cliente</b>
-        <input class="fa-ord" value="${escH(d.ord || '')}" placeholder="Ej. ORD483338" style="min-width:180px"> <button class="btn fa-ord-ok">Guardar ORD</button> <span class="muted fa-msg"></span></div>` : ''}
+        <input class="fa-ord" value="${escH(d.ord || '')}" placeholder="Ej. ORD12345" style="min-width:180px"> <button class="btn fa-ord-ok">Guardar ORD</button> <span class="muted fa-msg"></span></div>` : ''}
       <table class="co-t"><thead><tr><th>Artículo</th><th class="num">Cant.</th><th class="num">Precio</th><th class="num">Dto. %</th><th class="num">Importe</th></tr></thead><tbody>
       ${d.lineas.map(l => `<tr><td>${escH(l.articulo)}${l.detalle ? `<div style="color:#5a4a7a;font-style:italic;white-space:pre-wrap;font-size:.92em">📝 ${escH(l.detalle)}</div>` : ''}</td><td class="num">${+l.cantidad} ${escH(l.ud)}</td><td class="num">${l.precio ? eur(l.precio) : '—'}</td>
         <td class="num">${l.sale_line_id ? `<input type="number" min="0" max="100" step="0.01" value="${+l.dto || 0}" data-sl="${l.sale_line_id}" style="width:64px;text-align:right">` : (l.dto ? l.dto + '%' : '')}</td>
