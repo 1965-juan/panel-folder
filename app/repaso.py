@@ -220,6 +220,62 @@ Responde SOLO con JSON: [{"ref": "PED-xxx", "cliente": "...", "que": "...", "odo
         except Exception as ex:
             st.update(fase="error", error=str(ex)[:300])
 
+    # ---------- pantalla de trabajo: lo encontrado por los repasos, para ir marcando ----------
+    def db():
+        c = sqlite3.connect(data_dir / "repaso.db", timeout=20)
+        c.row_factory = sqlite3.Row
+        c.execute("CREATE TABLE IF NOT EXISTS marcas (clave TEXT PRIMARY KEY, estado TEXT, nota TEXT, quien TEXT, cuando REAL)")
+        return c
+
+    def filas():
+        out = []
+        for f, origen in (("repaso_facsa_com.json", "Correo FACSA"), ("repaso_gestprov.json", "GestProv")):
+            p = data_dir / f
+            if not p.exists():
+                continue
+            vistos = set()
+            for x in json.loads(p.read_text()).get("resultado") or []:
+                if origen == "GestProv":
+                    if x.get("estado") == "facturado" or x.get("gp_estado") == "pending":
+                        continue
+                    d = x.get("descripcion") or ""
+                    clave = "gp:" + str(x.get("ref")) + ":" + str(x.get("fecha"))
+                    nota = {"delivered": "Entregado por el proveedor. ", "production": "En producción. "}.get(x.get("gp_estado"), "") + (x.get("nota") or "")
+                    out.append({"clave": clave, "origen": f"GestProv {x.get('ref') or ''}", "fecha": x.get("fecha") or "", "cliente": x.get("cliente") or d.split(":")[0],
+                                "que": d.split(":", 1)[1].strip() if ":" in d else d, "ord": "", "coste": x.get("coste"), "odoo": x.get("odoo") or "",
+                                "situacion": x.get("estado"), "nota": nota})
+                else:
+                    if x.get("tipo") == "otro" or x.get("estado") not in ("no_en_odoo", "en_odoo_sin_facturar"):
+                        continue
+                    o = re.sub(r"\D", "", x.get("ord") or "").lstrip("0")
+                    if o and o in vistos:
+                        continue
+                    vistos.add(o)
+                    out.append({"clave": "fx:" + str(x.get("hilo")) + ":" + (x.get("asunto") or "")[:40], "origen": "Correo FACSA", "fecha": x.get("fecha") or "",
+                                "cliente": x.get("poblacion") or "FACSA", "que": x.get("que") or "", "ord": x.get("ord") or "", "coste": None,
+                                "odoo": x.get("odoo") or "", "situacion": x.get("estado"), "nota": (x.get("nota") or "") + (" · " + x["quien"] if x.get("quien") else ""),
+                                "asunto": x.get("asunto") or ""})
+        with db() as c:
+            m = {r["clave"]: dict(r) for r in c.execute("SELECT * FROM marcas")}
+        for r in out:
+            mk = m.get(r["clave"]) or {}
+            r["marca"], r["mi_nota"] = mk.get("estado") or "", mk.get("nota") or ""
+        out.sort(key=lambda r: r["fecha"] or "")
+        return out
+
+    @app.get("/api/cuadre")
+    async def cuadre_filas(request: Request):
+        admin(request)
+        return {"filas": filas()}
+
+    @app.post("/api/cuadre/marca")
+    async def cuadre_marca(request: Request):
+        admin(request)
+        b = await request.json()
+        with db() as c:
+            c.execute("INSERT OR REPLACE INTO marcas VALUES (?,?,?,?,?)", (b.get("clave"), b.get("estado") or "", b.get("nota") or "", str(current_user(request)), time.time()))
+        return {"ok": True}
+
     @app.post("/api/repaso/gestprov")
     async def repaso_gp(request: Request):
         admin(request)
