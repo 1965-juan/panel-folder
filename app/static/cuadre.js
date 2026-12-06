@@ -44,7 +44,7 @@ function cuPinta() {
         <div style="margin-top:4px">${escH(r.que)}</div>
         ${r.odoo ? `<div style="margin-top:2px;font-size:.9em">🔗 Odoo: <b>${escH(r.odoo)}</b></div>` : ''}
         ${r.nota ? `<div class="muted" style="margin-top:2px;font-size:.88em">${escH(r.nota)}</div>` : ''}
-        ${r.asunto ? `<div class="muted" style="margin-top:2px;font-size:.85em">✉️ ${escH(r.asunto)}</div>` : ''}
+        ${r.asunto ? `<div style="margin-top:4px;font-size:.88em"><a href="#" class="lnk cu-mail-b">✉️ Ver el correo</a> <span class="muted">· ${escH(r.asunto)}</span></div><div class="cu-mail"></div>` : ''}
         ${r.marca === 'creado' ? '' : r.situacion === 'en_odoo_sin_facturar' && /S\d{4,}/.test(r.odoo || '')
           ? `<div style="margin-top:6px;font-size:.9em">Ya está en Odoo como <b>${escH(r.odoo.match(/S\d{4,}/)[0])}</b>: dale «Dar por servido» en su ficha de Ventas y factúralo desde <a href="#facturacion">Facturación</a>.</div>`
           : `<button class="ac-go cu-crear" style="margin-top:8px">➕ Crear el pedido para facturarlo</button><div class="cu-form"></div>`}
@@ -63,6 +63,8 @@ function cuPinta() {
     };
     tr.querySelector('.cu-m').onchange = async () => { await guarda(); cuPinta(); };
     tr.querySelector('.cu-n').onchange = guarda;
+    const bm = tr.querySelector('.cu-mail-b');
+    if (bm) bm.onclick = e => { e.preventDefault(); cuCorreo(tr.querySelector('.cu-mail'), r, bm); };
     const bc = tr.querySelector('.cu-crear');
     if (bc) bc.onclick = () => cuForm(tr, r);
   });
@@ -120,4 +122,19 @@ function cuForm(tr, r) {
       setTimeout(cuOpen, 2500);
     } catch (e) { msg('⚠️ ' + e.message); b.disabled = false; b.textContent = b.dataset.s === '1' ? '📦 Crear pedido servido (pasa a Facturación)' : 'Crear solo el pedido (lo reviso antes)'; }
   });
+}
+
+// la conversación de correo de la ficha, desplegada ahí mismo
+async function cuCorreo(box, r, b) {
+  if (box.innerHTML) { box.innerHTML = ''; b.textContent = '✉️ Ver el correo'; return; }
+  b.textContent = '✉️ Ocultar el correo';
+  box.innerHTML = '<small class="muted">Cargando…</small>';
+  try {
+    const L = await api(`/api/cuadre/correo?asunto=${encodeURIComponent(r.asunto)}&de=${r.origen === 'Correo FACSA' ? 'facsa.com' : ''}`);
+    box.innerHTML = L.map(m => `<div style="margin-top:6px;padding:8px 10px;border-radius:8px;background:${m.enviado ? '#f3f0f7' : '#eef5ff'};border:1px solid #e4e1da">
+        <div style="font-size:.85em"><b>${m.enviado ? '📤 Enviado por nosotros' : '📥 ' + escH(m.de)}</b>${m.enviado && m.para ? ' a ' + escH(m.para) : ''} · ${escH(m.fecha)}</div>
+        <div style="white-space:pre-wrap;font-size:.9em;margin-top:4px;max-height:320px;overflow:auto">${escH(m.texto || '(sin texto)')}</div>
+        ${m.adjuntos.length ? `<div style="margin-top:4px;font-size:.85em">📎 ${m.adjuntos.map(a => a.url ? `<a href="${escH(a.url)}" target="_blank" rel="noopener">${escH(a.nombre)}</a>` : escH(a.nombre)).join(' · ')}</div>` : ''}
+      </div>`).join('') || '<small class="muted">No encuentro ese correo en el histórico.</small>';
+  } catch (e) { box.innerHTML = `<small class="err">${escH(e.message)}</small>`; }
 }

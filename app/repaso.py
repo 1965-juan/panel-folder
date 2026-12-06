@@ -276,6 +276,48 @@ Responde SOLO con JSON: [{"ref": "PED-xxx", "cliente": "...", "que": "...", "odo
             c.execute("INSERT OR REPLACE INTO marcas VALUES (?,?,?,?,?)", (b.get("clave"), b.get("estado") or "", b.get("nota") or "", str(current_user(request)), time.time()))
         return {"ok": True}
 
+    @app.get("/api/cuadre/correo")
+    def cuadre_correo(request: Request, asunto: str, de: str = "facsa.com"):
+        """La conversación de una ficha: los correos recibidos y enviados con ese asunto (sin RE:/RV:), en orden."""
+        admin(request)
+        base = norm(asunto)
+        if len(base) < 3:
+            return []
+        out, vistos = [], set()
+        for f, q in (("seguimiento.db", "SELECT id, enviado, de, nombre, para, asunto, ts, substr(texto,1,6000) AS t, adjuntos FROM hist WHERE asunto LIKE ? ORDER BY ts LIMIT 60"),
+                     ("correo.db", "SELECT id, 0 AS enviado, de, nombre, '' AS para, asunto, recibido AS ts, substr(texto,1,6000) AS t, adjuntos FROM mensajes WHERE asunto LIKE ? ORDER BY recibido LIMIT 60")):
+            p = data_dir / f
+            if not p.exists():
+                continue
+            c = sqlite3.connect(p, timeout=20); c.row_factory = sqlite3.Row
+            for r in c.execute(q, (f"%{base[:60]}%",)).fetchall():
+                if norm(r["asunto"]) != base:
+                    continue
+                if not r["enviado"] and de and de not in (r["de"] or "").lower():
+                    continue
+                k = (r["enviado"], (r["de"] or "").lower(), int((r["ts"] or 0) // 60))
+                if k in vistos:
+                    continue
+                vistos.add(k)
+                adj = []
+                try:
+                    a = json.loads(r["adjuntos"] or "[]")
+                    for i, x in enumerate(a if isinstance(a, list) else []):
+                        nombre = x.get("nombre") or x.get("name") or x.get("filename") or "" if isinstance(x, dict) else str(x)
+                        if nombre:
+                            adj.append({"nombre": nombre, "url": f"/api/correo/{r['id']}/adjunto/{i}" if f == "correo.db" else ""})
+                except Exception:
+                    if r["adjuntos"]:
+                        adj = [{"nombre": n.strip(), "url": ""} for n in str(r["adjuntos"]).split(",") if n.strip()]
+                t = r["t"] or ""
+                t = re.split(r"\n\s*(?:De|From):\s.*\n\s*(?:Enviado|Sent|Fecha|Date)", t)[0]   # sin el hilo citado debajo
+                out.append({"enviado": bool(r["enviado"]), "de": r["nombre"] or r["de"], "email": r["de"], "para": r["para"] or "",
+                            "fecha": time.strftime("%d/%m/%Y %H:%M", time.localtime(r["ts"] or 0)), "ts": r["ts"] or 0, "asunto": r["asunto"],
+                            "texto": re.sub(r"\n{3,}", "\n\n", t).strip()[:4000], "adjuntos": adj})
+            c.close()
+        out.sort(key=lambda x: x["ts"])
+        return out
+
     @app.get("/api/cuadre/clientes")
     def cuadre_clientes(request: Request, q: str = ""):
         admin(request)
