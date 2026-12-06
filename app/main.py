@@ -995,7 +995,7 @@ def ventas_datos(u, company="all", q=""):
             cd + (["|", ("partner_id", "ilike", q), ("partner_shipping_id", "ilike", q)] if q else []) + [("move_type", "=", "out_invoice"), ("state", "=", "posted"),
                                                           ("payment_state", "in", ["not_paid", "partial"]), ("amount_residual", ">", 0)],
             ["name", "partner_id", "invoice_date", "invoice_date_due", "amount_total", "amount_residual",
-             "payment_state", "company_id", "invoice_origin", "is_move_sent", "ref"], cids, limit=300, order="invoice_date desc")
+             "payment_state", "company_id", "invoice_origin", "is_move_sent", "ref", "partner_shipping_id"], cids, limit=300, order="invoice_date desc")
         facturas = [{
             "id": r["id"], "model": "account.move", "ref": r["name"],
             "cliente": r["partner_id"][1] if r.get("partner_id") else "",
@@ -1007,7 +1007,16 @@ def ventas_datos(u, company="all", q=""):
             "vencida": bool(r.get("invoice_date_due") and r["invoice_date_due"] < today),
             "fac_enviada": bool(r.get("is_move_sent")),
             "pid": r["partner_id"][0] if r.get("partner_id") else None, "su_ref": r.get("ref") or "",
+            "entrega_a": _entrega_corta(r),
         } for r in inv]
+        # facturas de varios pedidos sin dirección propia: el punto de entrega del pedido de origen
+        try:
+            sin = {f["origen"].split(",")[0].strip(): f for f in facturas if not f["entrega_a"] and f["origen"]}
+            if sin:
+                for s in odoo.search_read("sale.order", [("name", "in", list(sin))], ["name", "partner_id", "partner_shipping_id"], cids):
+                    sin[s["name"]]["entrega_a"] = _entrega_corta(s)
+        except Exception as ex:
+            print("[ventas] entrega facturas:", ex, flush=True)
         # reclamaciones de pago enviadas desde el panel: fecha de la última y cuántas
         if facturas:
             try:

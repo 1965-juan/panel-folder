@@ -62,7 +62,8 @@ function card(c) {
   if (/^\s*transferencia\s*$/i.test(c.pago || '') && (c.estado === 'servido' || (c.estado === 'pedido' && c.entrega === 'partial')))
     d.querySelector('.cli').insertAdjacentHTML('afterend', `<div class="marcas"><span class="mk mk-rec" style="background:#ffe08a;color:#5a3d00;font-weight:700">💶 TRANSFERENCIA · facturar ya${c.entrega === 'partial' ? ' (falta servir algo)' : ''}</span></div>`);
   if (c.estado === 'carrito') d.querySelector('.cli').insertAdjacentHTML('afterend', `<div class="marcas"><span class="mk mk-rec">🛒 Carrito web sin terminar · no es un pedido</span>${c.avisado ? `<span class="mk mk-env">📧 Ayuda ofrecida ${fdate(c.avisado)}</span>` : (c.anonimo ? '<span class="mk">Visitante sin identificar</span>' : (c.email ? '' : '<span class="mk">Sin email</span>'))}</div>`);
-  d.querySelector('.cli').textContent = c.cliente;
+  d.querySelector('.cli').textContent = nombreCorto(c);
+  if (nombreCorto(c) !== c.cliente) d.querySelector('.cli').title = c.cliente;
   d.querySelector('.emp').textContent = c.empresa;
   if (c.model === 'sale.order' && c.cid === 5) { d.dataset.so = c.id; d.dataset.st = c.estado; }
   // Grupo Gimeno (plataforma de facturas): se ve sin entrar si ya lleva la ORD o si falta y si ya se ha pedido
@@ -74,6 +75,14 @@ function card(c) {
   }
   d.onclick = () => openDetail(c);
   return d;
+}
+
+// Grupo Gimeno: «FACSA Sociedad de Fomento Castellonense S.A» → «FACSA» (el punto de entrega va debajo con 📍)
+function nombreCorto(c) {
+  const n = c.cliente || '';
+  if (!c.pide_ord) return n;
+  const w = n.trim().split(/\s+/)[0] || '';
+  return /^[A-ZÑ]{3,}$/.test(w) ? w : n;
 }
 
 // INGRAF: en cada presupuesto/pedido, si el trabajo ya está pedido a proveedor (GestProv o compra en Odoo)
