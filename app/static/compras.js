@@ -477,6 +477,15 @@ async function faCargar() {
   if (!$('#fa-fecha').value) $('#fa-fecha').value = new Date().toISOString().slice(0, 10);
   faPinta();
 }
+// vuelve a leer los albaranes sin perder lo marcado ni la empresa elegida; marca los indicados y reabre uno
+async function faRecargar(marcar = [], abrir = null) {
+  const antes = {}, emp = {};
+  (FA ? FA.grupos : []).forEach(g => { emp[g.partner_id] = g.empresa; g.albaranes.forEach(a => antes[a.id] = a.marcado); });
+  try { FA = await api('/api/facturar/albaranes'); } catch (e) { return alertBox(e.message); }
+  FA.grupos.forEach(g => { if (emp[g.partner_id]) g.empresa = emp[g.partner_id]; g.albaranes.forEach(a => a.marcado = !!antes[a.id] || marcar.includes(a.id)); });
+  faPinta();
+  if (abrir) { const l = document.querySelector(`.fa-ver[data-id="${abrir}"]`); if (l) faVer(abrir, l); }
+}
 let FA_TAB = 'alb';
 function faTab(t) {
   FA_TAB = t;
@@ -566,7 +575,28 @@ async function faVer(id, enl) {
       ${d.lineas.map(l => `<tr><td>${escH(l.articulo)}${l.detalle ? `<div style="color:#5a4a7a;font-style:italic;white-space:pre-wrap;font-size:.92em">📝 ${escH(l.detalle)}</div>` : ''}</td><td class="num">${+l.cantidad} ${escH(l.ud)}</td><td class="num">${l.precio ? eur(l.precio) : '—'}</td>
         <td class="num">${l.sale_line_id ? `<input type="number" min="0" max="100" step="0.01" value="${+l.dto || 0}" data-sl="${l.sale_line_id}" style="width:64px;text-align:right">` : (l.dto ? l.dto + '%' : '')}</td>
         <td class="num">${eur(l.importe)}</td></tr>`).join('')}
-      </tbody></table><div class="det-tot"><b>Total sin IVA ${eur(d.total)}</b></div></div>`;
+      </tbody></table><div class="det-tot"><b>Total sin IVA ${eur(d.total)}</b></div>
+      ${d.sale_id ? `<div class="fa-add" style="margin-top:8px;border-top:1px dashed #ddd;padding-top:6px"><b>➕ Añadir un artículo que se quedó sin poner</b> <small class="muted">(se añade al pedido ${escH(d.pedido)} y se factura junto)</small>
+        <input class="fa-aq" placeholder="nombre, referencia o código de barras" autocomplete="off" style="width:100%;box-sizing:border-box;margin-top:4px"><div class="fa-as"></div></div>` : ''}</div>`;
+    const aq = box.querySelector('.fa-aq');
+    if (aq) { let ta; const as = box.querySelector('.fa-as');
+      aq.oninput = () => { clearTimeout(ta); ta = setTimeout(async () => {
+        const q = aq.value.trim(); if (q.length < 2) return as.innerHTML = '';
+        try { const r = (await api(`/api/articulos?q=${encodeURIComponent(q)}`)).articulos || [];
+          as.innerHTML = r.slice(0, 10).map(p => `<div style="display:flex;justify-content:space-between;gap:8px;align-items:center;padding:3px 0;border-bottom:1px dashed #eee">
+            <span><b>${escH(p.nombre)}</b> <small class="muted">${escH(p.ref || '')}</small></span>
+            <span style="white-space:nowrap">cant. <input type="number" class="q" min="0" step="any" value="1" style="width:56px"> precio <input type="number" class="pr" step="0.0001" placeholder="${p.pvp ?? ''}" title="Vacío = el precio que le toca al cliente" style="width:76px">
+            <button class="btn" data-p="${p.id}">Añadir</button></span></div>`).join('') || '<small class="muted">Nada</small>';
+          as.querySelectorAll('[data-p]').forEach(bt => bt.onclick = async () => {
+            const sp = bt.parentElement; bt.disabled = true; bt.textContent = 'Añadiendo…';
+            try {
+              const r = await jpost(`/api/facturar/albaran/${id}/anadir`, { product_id: +bt.dataset.p, qty: sp.querySelector('.q').value, precio: sp.querySelector('.pr').value });
+              alertBox(r.servicio ? 'Añadido. Es un servicio: entrará en la factura de este albarán.' : `Añadido y entregado en el albarán ${r.albaran}, que queda marcado para facturarse junto.`);
+              await faRecargar([id, ...(r.picking_ids || [])], id);
+            } catch (e) { alertBox(e.message); bt.disabled = false; bt.textContent = 'Añadir'; }
+          });
+        } catch (e) { as.innerHTML = `<small class="err">${escH(e.message)}</small>`; } }, 300); };
+    }
     const ok = box.querySelector('.fa-ord-ok');
     if (ok) ok.onclick = async () => { ok.disabled = true;
       try { await jpost(`/api/facturar/albaran/${id}/cambiar`, { ord: box.querySelector('.fa-ord').value }); box.querySelector('.fa-msg').textContent = '✅ ORD guardada'; }

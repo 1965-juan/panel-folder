@@ -73,6 +73,7 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard):
         c.row_factory = sqlite3.Row
         c.execute("CREATE TABLE IF NOT EXISTS liquidaciones (mes TEXT, sentido TEXT, importe REAL, venta_id INTEGER, compra_id INTEGER, usuario TEXT, cuando REAL, PRIMARY KEY (mes, sentido))")
         c.execute("CREATE TABLE IF NOT EXISTS facturas_albaranes (factura_id INTEGER PRIMARY KEY, pickings TEXT, cuando REAL)")
+        c.execute("CREATE TABLE IF NOT EXISTS lineas_extra (sale_line_id INTEGER PRIMARY KEY, picking_id INTEGER, cuando REAL)")
         return c
 
     def liberar_cancelados():
@@ -135,6 +136,11 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard):
                 l = sl.get((m.get("sale_line_id") or [0])[0])
                 if l:
                     imp[m["picking_id"][0]] = imp.get(m["picking_id"][0], 0) + m["quantity"] * l["price_unit"] * (1 - (l.get("discount") or 0) / 100)
+            with con() as c:   # servicios añadidos desde el panel a un albarán: suman en su importe
+                ext = {r["sale_line_id"]: r["picking_id"] for r in c.execute("SELECT sale_line_id, picking_id FROM lineas_extra")}
+            if ext:
+                for s in odoo.search_read("sale.order.line", [("id", "in", list(ext))], ["product_uom_qty", "price_unit", "discount"], company_ids=TODAS):
+                    imp[ext[s["id"]]] = imp.get(ext[s["id"]], 0) + s["product_uom_qty"] * s["price_unit"] * (1 - (s.get("discount") or 0) / 100)
             partners = odoo.search_read("res.partner", [("id", "in", list({p["partner_id"][0] for p in pk if p.get("partner_id")}))], ["commercial_partner_id", "name", "street", "city", "parent_id"], company_ids=cids) if pk else []
             comm = {p["id"]: p["commercial_partner_id"][0] for p in partners}
             pinfo = {p["id"]: p for p in partners}
@@ -232,6 +238,22 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard):
                 res = odoo.call("stock.picking.invoice.wizard", "action_create_draft", TODAS, ids=[wid], context=ctx_w) or {}
                 inv = [res["res_id"]] if res.get("res_id") else next((d[2] for d in res.get("domain") or [] if isinstance(d, (list, tuple)) and d[0] == "id"), [])
                 errores = []
+                # servicios añadidos desde el panel a estos albaranes (no llevan albarán): se meten en la factura
+                if inv:
+                    with con() as c:
+                        ext = [r["sale_line_id"] for r in c.execute(f"SELECT sale_line_id FROM lineas_extra WHERE picking_id IN ({','.join('?' * len(ids))})", ids)]
+                    if ext:
+                        try:
+                            sls = odoo.search_read("sale.order.line", [("id", "in", ext), ("qty_to_invoice", ">", 0)],
+                                                   ["product_id", "name", "qty_to_invoice", "price_unit", "discount", "tax_id", "order_id"], company_ids=TODAS)
+                            for s in sls:
+                                odoo.call("account.move", "write", TODAS, ids=[inv[0]], vals={"invoice_line_ids": [[0, 0, {
+                                    "product_id": s["product_id"][0], "name": s["name"], "quantity": s["qty_to_invoice"], "price_unit": s["price_unit"],
+                                    "discount": s.get("discount") or 0, "tax_ids": [[6, 0, s.get("tax_id") or []]], "sale_line_ids": [[6, 0, [s["id"]]]]}]]})
+                            with lock, con() as c:
+                                c.execute(f"DELETE FROM lineas_extra WHERE sale_line_id IN ({','.join('?' * len(ext))})", ext)
+                        except Exception as e:
+                            errores.append("servicios añadidos: " + str(e)[:150])
                 if inv:   # la cuenta para transferencias tiene que ser la de la empresa que factura, no la del pedido (Distriplus)
                     try:
                         corregir_banco(inv)
@@ -314,6 +336,13 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard):
                 lineas.append({"articulo": art, "detalle": detalle, "cantidad": m["quantity"], "ud": (m.get("product_uom") or [0, ""])[1],
                                "precio": pr, "dto": dto, "importe": round(m["quantity"] * pr * (1 - dto / 100), 2),
                                "sale_line_id": slid or None})
+            with con() as c:
+                ext = [r["sale_line_id"] for r in c.execute("SELECT sale_line_id FROM lineas_extra WHERE picking_id=?", (pid,))]
+            if ext:
+                for s in odoo.search_read("sale.order.line", [("id", "in", ext)], ["product_id", "product_uom_qty", "price_unit", "discount", "product_uom"], company_ids=TODAS):
+                    q, pr, dto = s["product_uom_qty"], s["price_unit"], s.get("discount") or 0
+                    lineas.append({"articulo": (s.get("product_id") or [0, "—"])[1], "detalle": "➕ añadido desde el panel (servicio: va en la factura)", "cantidad": q,
+                                   "ud": (s.get("product_uom") or [0, ""])[1], "precio": pr, "dto": dto, "importe": round(q * pr * (1 - dto / 100), 2), "sale_line_id": s["id"]})
             p = pk[0]
             ord_ = ""
             ent = ""
@@ -328,6 +357,58 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard):
                     "pedido": (p.get("sale_id") or [0, ""])[1], "sale_id": (p.get("sale_id") or [0])[0] or None, "ord": ord_,
                     "almacen": (p.get("location_id") or [0, ""])[1], "entrega": ent, "lineas": lineas,
                     "total": round(sum(l["importe"] for l in lineas), 2)}
+        return guard(run)
+
+    @app.post("/api/facturar/albaran/{pid}/anadir")
+    async def anadir_albaran(pid: int, request: Request):
+        """{product_id, qty, precio?, texto?}: artículo olvidado. Se añade al pedido del albarán; si es material sale en un albarán
+        nuevo que se da por entregado (y queda marcado para facturarse junto); si es un servicio se mete en la factura al facturar."""
+        u, cids = ctx(request)
+        b = await request.json()
+        prod, qty = int(b.get("product_id") or 0), float(b.get("qty") or 0)
+        if not prod or qty <= 0:
+            raise HTTPException(400, "Falta el artículo o la cantidad")
+
+        def run():
+            pk = odoo.search_read("stock.picking", [("id", "=", pid)], ["sale_id", "company_id", "location_id", "name"], company_ids=TODAS)
+            if not pk or not pk[0].get("sale_id"):
+                raise HTTPException(400, "Este albarán no viene de un pedido de venta")
+            so_id, co = pk[0]["sale_id"][0], [pk[0]["company_id"][0]]
+            so = odoo.search_read("sale.order", [("id", "=", so_id)], ["state", "name"], company_ids=TODAS)[0]
+            if so["state"] != "sale":
+                raise HTTPException(400, f"El pedido {so['name']} no está confirmado")
+            pr = odoo.search_read("product.product", [("id", "=", prod)], ["type", "name"], company_ids=TODAS)[0]
+            vals = {"order_id": so_id, "product_id": prod, "product_uom_qty": qty}
+            if b.get("precio") not in (None, ""):
+                vals["price_unit"] = float(b["precio"])
+            lid = odoo.call("sale.order.line", "create", co, vals_list=[vals])
+            lid = lid[0] if isinstance(lid, list) else lid
+            if (b.get("texto") or "").strip():
+                n = odoo.search_read("sale.order.line", [("id", "=", lid)], ["name"], company_ids=co)[0]["name"]
+                odoo.call("sale.order.line", "write", co, ids=[lid], vals={"name": f"{n}\n{b['texto'].strip()}"})
+            nota = f"Añadido desde Facturación del panel por {u}: {qty:g} × {pr['name']} (olvidado en {pk[0]['name']})"
+            res = {"ok": True, "sale_line_id": lid}
+            mv = odoo.search_read("stock.move", [("sale_line_id", "=", lid), ("state", "not in", ["done", "cancel"])], ["id", "picking_id", "product_uom_qty"], company_ids=co)
+            if mv:
+                for m in mv:
+                    odoo.call("stock.move", "write", co, ids=[m["id"]], vals={"quantity": m["product_uom_qty"], "picked": True})
+                pks = list({m["picking_id"][0] for m in mv if m.get("picking_id")})
+                # si el albarán nuevo lleva más cosas pendientes de ese pedido, solo se entrega lo añadido (lo demás queda pendiente)
+                odoo.call("stock.picking", "button_validate", co, ids=pks, context={"skip_sms": True, "skip_backorder": True})
+                nuevos = odoo.search_read("stock.picking", [("id", "in", pks)], ["name", "state"], company_ids=co)
+                res["albaran"] = ", ".join(p["name"] for p in nuevos)
+                res["picking_ids"] = [p["id"] for p in nuevos if p["state"] == "done"]
+                nota += f" → entregado en {res['albaran']}"
+            else:
+                with lock, con() as c:
+                    c.execute("INSERT OR REPLACE INTO lineas_extra VALUES (?,?,?)", (lid, pid, time.time()))
+                res["servicio"] = True
+                nota += " (servicio: entra en la factura con este albarán)"
+            try:
+                odoo.call("sale.order", "message_post", co, ids=[so_id], body=nota, message_type="comment", subtype_xmlid="mail.mt_note")
+            except Exception:
+                pass
+            return res
         return guard(run)
 
     @app.post("/api/facturar/albaran/{pid}/cambiar")
