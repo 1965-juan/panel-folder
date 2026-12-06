@@ -533,12 +533,13 @@ $('#fe-go').onclick = async () => {
 function faPinta() {
   const q = ($('#fa-q').value || '').toLowerCase();
   const opt = sel => FA.empresas.map(e => `<option value="${e.id}" ${e.id === sel ? 'selected' : ''}>${escH(e.nombre.split(' ')[0])}</option>`).join('');
-  const gs = FA.grupos.filter(g => !q || (g.cliente + ' ' + g.albaranes.map(a => a.ref + ' ' + a.pedido).join(' ')).toLowerCase().includes(q));
+  const gs = FA.grupos.filter(g => !q || (g.cliente + ' ' + g.albaranes.map(a => a.ref + ' ' + a.pedido + ' ' + (a.entrega || '') + ' ' + (a.ord || '')).join(' ')).toLowerCase().includes(q));
   $('#fa-l').innerHTML = gs.length ? gs.map(g => { const i = FA.grupos.indexOf(g); return `<div class="fa-g">
       <div class="fa-h"><label><input type="checkbox" data-g="${i}" ${g.albaranes.every(a => a.marcado) ? 'checked' : ''}> <b>${escH(g.cliente)}</b></label>
         <span>${eur(g.total)}</span><select data-e="${i}">${opt(g.empresa)}</select><small class="muted">${g.ultima ? 'última: ' + escH(g.ultima) : 'sin facturas anteriores'}</small></div>
       ${g.albaranes.map((a, k) => `<div class="fa-arow"><label class="fa-a"><input type="checkbox" data-g="${i}" data-k="${k}" ${a.marcado ? 'checked' : ''}> ${escH(a.ref)} · ${escH(a.pedido)} · ${coDate(a.fecha)} · ${eur(a.importe)}
         ${a.almacen.startsWith('AC') ? '' : `<span class="bdg b-warn">sale de ${escH(a.almacen)}</span>`}</label> <a href="#" class="lnk fa-ver" data-id="${a.id}">ver qué lleva</a>
+        ${a.entrega || a.ord ? `<div style="margin:1px 0 0 26px;font-size:.86em;color:#355">${a.entrega ? '📍 ' + escH(a.entrega) : ''}${a.ord ? ` <b style="color:#7a4a00">· ORD ${escH(a.ord)}</b>` : ''}</div>` : ''}
         <div class="fa-det" id="fa-det-${a.id}" hidden></div></div>`).join('')}</div>`; }).join('')
     : '<p class="empty">No hay albaranes pendientes de facturar</p>';
   $('#fa-l').querySelectorAll('.fa-ver').forEach(x => x.onclick = e => { e.preventDefault(); faVer(+x.dataset.id, x); });
@@ -558,6 +559,7 @@ async function faVer(id, enl) {
     const d = await api(`/api/facturar/albaran/${id}`);
     box.innerHTML = `<div class="det-box"><div class="det-top"><b>${escH(d.nombre)}</b> · ${escH(d.pedido)} · ${coDate(d.fecha)} · sale de ${escH(d.almacen)}
         <a class="lnk" target="_blank" rel="noopener" href="${ODOO}/odoo/action-stock.action_picking_tree_all/${d.id}">abrir en Odoo ↗</a></div>
+      ${d.entrega ? `<div style="margin:4px 0;font-size:.92em">📍 <b>Entrega:</b> ${escH(d.entrega)}</div>` : ''}
       ${d.sale_id ? `<div style="margin:6px 0;display:flex;gap:6px;align-items:center;flex-wrap:wrap"><b>📄 ORD / nº pedido cliente</b>
         <input class="fa-ord" value="${escH(d.ord || '')}" placeholder="Ej. ORD483338" style="min-width:180px"> <button class="btn fa-ord-ok">Guardar ORD</button> <span class="muted fa-msg"></span></div>` : ''}
       <table class="co-t"><thead><tr><th>Artículo</th><th class="num">Cant.</th><th class="num">Precio</th><th class="num">Dto. %</th><th class="num">Importe</th></tr></thead><tbody>

@@ -135,8 +135,19 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard):
                 l = sl.get((m.get("sale_line_id") or [0])[0])
                 if l:
                     imp[m["picking_id"][0]] = imp.get(m["picking_id"][0], 0) + m["quantity"] * l["price_unit"] * (1 - (l.get("discount") or 0) / 100)
-            partners = odoo.search_read("res.partner", [("id", "in", list({p["partner_id"][0] for p in pk if p.get("partner_id")}))], ["commercial_partner_id"], company_ids=cids) if pk else []
+            partners = odoo.search_read("res.partner", [("id", "in", list({p["partner_id"][0] for p in pk if p.get("partner_id")}))], ["commercial_partner_id", "name", "street", "city", "parent_id"], company_ids=cids) if pk else []
             comm = {p["id"]: p["commercial_partner_id"][0] for p in partners}
+            pinfo = {p["id"]: p for p in partners}
+            sids = list({p["sale_id"][0] for p in pk if p.get("sale_id")})
+            ords = {o["id"]: o.get("client_order_ref") or "" for o in odoo.search_read("sale.order", [("id", "in", sids)], ["client_order_ref"], company_ids=cids)} if sids else {}
+
+            def entrega(pid_):
+                x = pinfo.get(pid_) or {}
+                nom = (x.get("name") or "").strip()
+                if x.get("parent_id") and nom and not nom.lower().startswith(x["parent_id"][1].split(",")[0].lower()):
+                    nom = f'{x["parent_id"][1].split(",")[0]} · {nom}'
+                lugar = ", ".join(t for t in [(x.get("street") or "").strip(), (x.get("city") or "").strip()] if t)
+                return " — ".join(t for t in [nom, lugar] if t)
             ultimas = {}
             if comm:
                 for f in odoo.search_read("account.move", [("move_type", "=", "out_invoice"), ("state", "=", "posted"), ("commercial_partner_id", "in", list(set(comm.values())))],
@@ -148,7 +159,8 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard):
                 cp = comm.get((p.get("partner_id") or [0])[0], (p.get("partner_id") or [0])[0])
                 g = grupos.setdefault(cp, {"partner_id": cp, "cliente": (p.get("partner_id") or [0, "—"])[1].split(",")[0], "albaranes": [], "total": 0})
                 g["albaranes"].append({"id": p["id"], "ref": p["name"], "pedido": (p.get("sale_id") or [0, ""])[1], "fecha": (p.get("date_done") or "")[:10],
-                                       "empresa_albaran": p["company_id"][0], "almacen": p["location_id"][1], "importe": round(imp.get(p["id"], 0), 2)})
+                                       "empresa_albaran": p["company_id"][0], "almacen": p["location_id"][1], "importe": round(imp.get(p["id"], 0), 2),
+                                       "entrega": entrega((p.get("partner_id") or [0])[0]), "ord": ords.get((p.get("sale_id") or [0])[0], "")})
                 g["total"] += imp.get(p["id"], 0)
             for cp, g in grupos.items():
                 u_f = ultimas.get(cp)
@@ -306,11 +318,17 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard):
                                "sale_line_id": slid or None})
             p = pk[0]
             ord_ = ""
+            ent = ""
+            if p.get("partner_id"):
+                x = odoo.search_read("res.partner", [("id", "=", p["partner_id"][0])], ["display_name", "street", "zip", "city"], company_ids=TODAS)
+                if x:
+                    x = x[0]
+                    ent = " — ".join(t for t in [x.get("display_name") or "", ", ".join(t for t in [(x.get("street") or "").strip(), " ".join(t for t in [x.get("zip") or "", x.get("city") or ""] if t)] if t)] if t)
             if p.get("sale_id"):
                 ord_ = odoo.search_read("sale.order", [("id", "=", p["sale_id"][0])], ["client_order_ref"], company_ids=TODAS)[0].get("client_order_ref") or ""
             return {"id": pid, "nombre": p["name"], "cliente": (p.get("partner_id") or [0, ""])[1], "fecha": (p.get("date_done") or "")[:10],
                     "pedido": (p.get("sale_id") or [0, ""])[1], "sale_id": (p.get("sale_id") or [0])[0] or None, "ord": ord_,
-                    "almacen": (p.get("location_id") or [0, ""])[1], "lineas": lineas,
+                    "almacen": (p.get("location_id") or [0, ""])[1], "entrega": ent, "lineas": lineas,
                     "total": round(sum(l["importe"] for l in lineas), 2)}
         return guard(run)
 
