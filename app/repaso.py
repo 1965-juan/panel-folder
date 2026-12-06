@@ -1,0 +1,163 @@
+"""Repaso de correos de un cliente contra Odoo: qué pidió por correo (pedidos y presupuestos) y si está en Odoo y facturado.
+Claude lee las conversaciones por lotes y las cruza con un listado compacto de los pedidos y facturas del cliente.
+Solo administración. Resultado en data/repaso_<dominio>.json
+"""
+import json
+import re
+import sqlite3
+import threading
+import time
+
+from fastapi import Request, HTTPException
+
+PROMPT = """Eres administrativo de Folder Castellón / Ingraf (imprenta, papelería). Te paso conversaciones de correo de un cliente y el listado de sus
+pedidos y facturas en Odoo. Para CADA conversación decide:
+- tipo: "pedido" (piden material/trabajo en firme, con o sin ORD), "presupuesto" (piden precio), u "otro" (consultas, facturas, avisos, temas personales, envío de ORD de algo ya hecho sin más datos…)
+- fecha (AAAA-MM-DD del primer correo que pide), quien (persona), poblacion (punto de entrega/delegación si se sabe), que (artículos y cantidades, corto), ord (si aparece)
+- odoo: el pedido (S0xxxx) y/o factura de Odoo que corresponde, buscando por ORD, artículos, cantidades, población y fechas cercanas. Vacío si no lo encuentras.
+- estado: "facturado" | "en_odoo_sin_facturar" | "no_en_odoo" | "presupuesto_sin_respuesta" | "no_aplica"
+- nota: una frase si hay algo raro (p.ej. "piden la factura", "ORD anulada y sustituida por otra", "dudoso").
+Sé prudente: si la conversación solo menciona algo ya facturado (reclaman factura, mandan ORD de un pedido que está en Odoo), indícalo.
+Responde SOLO con un JSON: [{"hilo": n, "tipo": "...", "fecha": "...", "quien": "...", "poblacion": "...", "que": "...", "ord": "...", "odoo": "...", "estado": "...", "nota": "..."}]"""
+
+
+def setup(app, *, data_dir, odoo, current_user, scope):
+    import os
+    import httpx
+    ESTADO = {}
+    modelo = os.environ.get("PANEL_MODEL") or os.environ.get("WA_MODEL") or "claude-sonnet-5-5"
+    http = httpx.Client(timeout=240)
+
+    def clave():
+        f = data_dir / "claude_clave.txt"
+        m = re.findall(r"sk-ant-[A-Za-z0-9_\-]+", f.read_text(errors="ignore")) if f.exists() else []
+        return m[0] if m else ""
+
+    def norm(s):
+        return re.sub(r"\s+", " ", re.sub(r"^((re|rv|fw|fwd|reenv|tr|aw)\s*:\s*)+", "", s or "", flags=re.I)).strip().lower()
+
+    def hilos(de, desde):
+        d = time.mktime(time.strptime(desde, "%Y-%m-%d"))
+        filas, vistos = [], set()
+        for f, q in (("seguimiento.db", "SELECT de, nombre, asunto, ts, texto FROM hist WHERE enviado=0 AND de LIKE ? AND ts>=?"),
+                     ("correo.db", "SELECT de, nombre, asunto, recibido AS ts, texto FROM mensajes WHERE de LIKE ? AND recibido>=?")):
+            p = data_dir / f
+            if not p.exists():
+                continue
+            c = sqlite3.connect(p, timeout=20); c.row_factory = sqlite3.Row
+            for r in c.execute(q, (f"%{de}%", d)).fetchall():
+                k = (r["asunto"], r["de"], int((r["ts"] or 0) // 60))
+                if k not in vistos:
+                    vistos.add(k); filas.append(dict(r))
+            c.close()
+        th = {}
+        for r in sorted(filas, key=lambda x: x["ts"] or 0):
+            th.setdefault(norm(r["asunto"]), []).append(r)
+        out = []
+        for k, ms in th.items():
+            txt = []
+            for m in ms[:6]:
+                t = re.sub(r"\S+@\S+|<[^>]*>|https?://\S+", "", m["texto"] or "")
+                t = re.split(r"\n\s*(De|From|Enviado el|El .{5,60} escribió):", t)[0]
+                t = re.sub(r"\s+", " ", t).strip()[:700]
+                txt.append(f"[{time.strftime('%Y-%m-%d', time.localtime(m['ts'] or 0))} · {m['nombre'] or m['de']}] {t}")
+            out.append({"asunto": ms[0]["asunto"] or "", "n": len(ms), "desde": time.strftime('%Y-%m-%d', time.localtime(ms[0]["ts"] or 0)), "texto": "\n".join(txt)[:3000]})
+        return out
+
+    def catalogo(nombre):
+        T = [1, 2, 3, 4, 5]
+        cps = {p["commercial_partner_id"][0] for p in odoo.search_read("res.partner", [("name", "ilike", nombre)], ["commercial_partner_id"], T)}
+        gf = {p["id"] for p in odoo.search_read("res.partner", [("ref", "=", "GF")], ["id"], T)} if nombre.lower() == "facsa" else set()
+        cps |= gf
+        so = odoo.search_read("sale.order", [("partner_id.commercial_partner_id", "in", list(cps)), ("state", "!=", "cancel"), ("date_order", ">=", "2025-11-01")],
+                              ["name", "date_order", "client_order_ref", "partner_shipping_id", "invoice_status", "delivery_status", "state", "invoice_ids", "amount_untaxed"], T, limit=2000)
+        sl = odoo.search_read("sale.order.line", [("order_id", "in", [s["id"] for s in so]), ("display_type", "=", False)], ["order_id", "name", "product_uom_qty"], T, limit=10000)
+        inv_ids = list({i for s in so for i in s["invoice_ids"]})
+        inv = {i["id"]: i for i in odoo.search_read("account.move", [("id", "in", inv_ids)], ["name", "state", "ref", "invoice_date"], T)} if inv_ids else {}
+        # facturas del cliente sin pedido (hechas a mano)
+        sueltas = odoo.search_read("account.move", [("commercial_partner_id", "in", list(cps)), ("move_type", "=", "out_invoice"), ("state", "=", "posted"),
+                                                    ("invoice_origin", "=", False), ("invoice_date", ">=", "2025-11-01")], ["id", "name", "ref", "invoice_date", "amount_untaxed"], T, limit=500)
+        sll = odoo.search_read("account.move.line", [("move_id", "in", [s["id"] for s in sueltas]), ("display_type", "=", "product")], ["move_id", "name", "quantity"], T, limit=5000) if sueltas else []
+        lin = {}
+        for l in sl:
+            nom = re.sub(r"\s+", " ", l["name"] or "")[:70]
+            lin.setdefault(l["order_id"][0], []).append(f"{nom} x{l['product_uom_qty']:g}")
+        filas = []
+        for s in sorted(so, key=lambda x: x["date_order"]):
+            fac = ", ".join(f"{inv[i]['name']}({inv[i]['state']})" for i in s["invoice_ids"] if i in inv) or ""
+            est = "FACTURADO " + fac if s["invoice_status"] == "invoiced" else ("presupuesto" if s["state"] in ("draft", "sent") else f"SIN FACTURAR (servido:{s['delivery_status'] or 'no'}) {fac}")
+            ent = (s.get("partner_shipping_id") or [0, ""])[1]
+            filas.append(f"{s['name']} | {s['date_order'][:10]} | {ent[-40:]} | ref:{s['client_order_ref'] or '-'} | {s['amount_untaxed']:.2f}€ | {est} | " + "; ".join(lin.get(s["id"], [])[:8]))
+        sl2 = {}
+        for l in sll:
+            nom = re.sub(r"\s+", " ", l["name"] or "")[:70]
+            sl2.setdefault(l["move_id"][0], []).append(f"{nom} x{l['quantity']:g}")
+        for f in sueltas:
+            filas.append(f"FACTURA SIN PEDIDO {f['name']} | {f['invoice_date']} | ref:{f['ref'] or '-'} | {f['amount_untaxed']:.2f}€ | " + "; ".join(sl2.get(f["id"], [])[:8]))
+        return "\n".join(filas)
+
+    def claude(sistema, usuario):
+        r = http.post("https://api.anthropic.com/v1/messages", headers={"x-api-key": clave(), "anthropic-version": "2023-06-01", "content-type": "application/json"},
+                      json={"model": modelo, "max_tokens": 6000, "system": [{"type": "text", "text": sistema, "cache_control": {"type": "ephemeral"}}],
+                            "messages": [{"role": "user", "content": usuario}]})
+        r.raise_for_status()
+        t = "".join(b.get("text", "") for b in r.json().get("content", []))
+        m = re.search(r"\[[\s\S]*\]", t)
+        return json.loads(m.group(0)) if m else []
+
+    def trabajo(clave_r, de, nombre, desde):
+        st = ESTADO[clave_r]
+        try:
+            hs = hilos(de, desde)
+            st.update(total=len(hs), fase="leyendo Odoo")
+            cat = catalogo(nombre)
+            sistema = PROMPT + "\n\nPEDIDOS Y FACTURAS EN ODOO DEL CLIENTE (nº | fecha | entrega | ref/ORD | base | estado | líneas):\n" + cat
+            res = []
+            for i in range(0, len(hs), 6):
+                lote = hs[i:i + 6]
+                st.update(fase=f"repasando {i + 1}-{i + len(lote)} de {len(hs)}")
+                u = "\n\n".join(f"### HILO {i + j + 1} · asunto: {h['asunto']} · {h['n']} correos\n{h['texto']}" for j, h in enumerate(lote))
+                try:
+                    out = claude(sistema, u)
+                except Exception as ex:
+                    out = [{"hilo": i + j + 1, "estado": "error", "nota": str(ex)[:120]} for j in range(len(lote))]
+                for o in out:
+                    try:
+                        o["asunto"] = hs[int(o.get("hilo")) - 1]["asunto"]
+                    except Exception:
+                        pass
+                res += out
+                st["hechos"] = i + len(lote)
+            st.update(fase="terminado", resultado=res, fin=time.strftime("%d/%m %H:%M"))
+            (data_dir / f"repaso_{re.sub(r'[^a-z0-9]', '_', de.lower())}.json").write_text(json.dumps(st, ensure_ascii=False))
+        except Exception as ex:
+            st.update(fase="error", error=str(ex)[:300])
+
+    def admin(request):
+        u = current_user(request)
+        _, dom = scope(u, "all")
+        if dom:
+            raise HTTPException(403, "Solo administración")
+
+    @app.post("/api/repaso/iniciar")
+    async def repaso_iniciar(request: Request):
+        admin(request)
+        b = await request.json()
+        de, nombre, desde = b.get("de") or "", b.get("nombre") or "", b.get("desde") or "2026-01-01"
+        if not de or not nombre:
+            raise HTTPException(400, "Falta el remitente o el nombre del cliente")
+        k = de.lower()
+        if ESTADO.get(k, {}).get("fase", "").startswith(("repasando", "leyendo", "empezando")):
+            return {"ok": True, "ya": True}
+        ESTADO[k] = {"fase": "empezando", "hechos": 0, "total": 0, "inicio": time.strftime("%d/%m %H:%M")}
+        threading.Thread(target=trabajo, args=(k, de, nombre, desde), daemon=True).start()
+        return {"ok": True}
+
+    @app.get("/api/repaso/estado")
+    async def repaso_estado(request: Request, de: str):
+        admin(request)
+        k = de.lower()
+        if k in ESTADO:
+            return ESTADO[k]
+        f = data_dir / f"repaso_{re.sub(r'[^a-z0-9]', '_', k)}.json"
+        return json.loads(f.read_text()) if f.exists() else {"fase": "sin empezar"}

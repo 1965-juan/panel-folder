@@ -3182,6 +3182,11 @@ from . import recordatorios as _rec  # noqa: E402
 
 _rec.setup(app, data_dir=DATA, odoo=odoo, current_user=current_user, es_admin=es_admin)
 
+# ---------- repaso de correos de un cliente contra Odoo (qué pidió y si está facturado) ----------
+from . import repaso as _repaso  # noqa: E402
+
+_repaso.setup(app, data_dir=DATA, odoo=odoo, current_user=current_user, scope=scope)
+
 # ---------- vencimientos ----------
 from . import vencimientos as _venc  # noqa: E402
 
