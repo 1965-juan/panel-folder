@@ -1564,9 +1564,10 @@ def _con_quien_pide(out, so_ids):
         print("[correos] quien pide:", ex, flush=True)
         extra = []
     ya = {e["email"] for e in extra}
-    for e in extra:
-        e["quien_pide"] = True
-        e["cargo"] = "👤 quien pidió · " + (e.get("cargo") or "")
+    for i, e in enumerate(extra):
+        # marcado de primeras: el más probable, y los que citan la ORD o son el punto de entrega
+        e["quien_pide"] = i == 0 or (e.get("peso") or 0) >= 30
+        e["cargo"] = ("👤 quien pidió · " if e["quien_pide"] else "posible · ") + (e.get("cargo") or "")
     return extra + [e for e in out if e["email"] not in ya]
 
 

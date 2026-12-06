@@ -94,7 +94,7 @@ def emails_pedido(data_dir, odoo, so_ids, dominios=()):
             # 3) del dominio del cliente y nombra la población de entrega
             elif pals and all(w in _sin_acentos(f"{txt} {f.get('nombre') or ''}") for w in pals):
                 suma(f["de"], f.get("nombre") or "", f"escribe por {' '.join(pals).upper()}", 5)
-    res = [{"email": e, "nombre": v[0] or e, "cargo": v[1], "del_pedido": True}
+    res = [{"email": e, "nombre": v[0] or e, "cargo": v[1], "del_pedido": True, "peso": v[2]}
            for e, v in sorted(puntos.items(), key=lambda kv: -kv[1][2])[:4]]
     _CACHE[k] = (time.time(), res)
     return res
