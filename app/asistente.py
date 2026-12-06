@@ -433,6 +433,42 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard, odoo_url):
             return "Añadida"
         return "Herramienta desconocida"
 
+    @app.get("/api/correo_export")
+    async def correo_export(request: Request, de: str, desde: str = "", texto: int = 500, limite: int = 2000):
+        """Solo administración: correos recibidos de un dominio/remitente (histórico + bandeja), para repasarlos en bloque."""
+        import sqlite3
+        u = current_user(request)
+        _, dom = scope(u, "all")
+        if dom:
+            raise HTTPException(403, "Solo administración")
+        d = (_ts(desde) or 0) if desde else 0
+        out, vistos = [], set()
+        for f, q in (("seguimiento.db", "SELECT id, de, nombre, para, asunto, ts, substr(texto,1,?) AS t, adjuntos FROM hist WHERE enviado=0 AND de LIKE ? AND ts>=? ORDER BY ts"),
+                     ("correo.db", "SELECT id, de, nombre, '' AS para, asunto, recibido AS ts, substr(texto,1,?) AS t, adjuntos FROM mensajes WHERE de LIKE ? AND recibido>=? ORDER BY recibido")):
+            p = data_dir / f
+            if not p.exists():
+                continue
+            c = sqlite3.connect(p, timeout=20); c.row_factory = sqlite3.Row
+            try:
+                for r in c.execute(q, (int(texto), f"%{de}%", d)).fetchall():
+                    k = (r["asunto"], r["de"], int((r["ts"] or 0) // 60))
+                    if k in vistos:
+                        continue
+                    vistos.add(k)
+                    adj = r["adjuntos"] or ""
+                    try:
+                        adj = ", ".join(a.get("nombre") or a.get("name") or "" for a in __import__("json").loads(adj)) if adj.startswith("[") else adj
+                    except Exception:
+                        pass
+                    out.append({"id": ("h:" if f.startswith("seg") else "c:") + str(r["id"]), "ts": r["ts"],
+                                "fecha": __import__("time").strftime("%Y-%m-%d %H:%M", __import__("time").localtime(r["ts"] or 0)),
+                                "de": f"{r['nombre'] or ''} <{r['de']}>", "asunto": r["asunto"] or "", "adjuntos": str(adj)[:200],
+                                "texto": re.sub(r"\s+", " ", r["t"] or "")})
+            finally:
+                c.close()
+        out.sort(key=lambda x: x["ts"] or 0)
+        return out[:limite]
+
     @app.post("/api/asistente")
     async def asistente(request: Request):
         u = current_user(request)
