@@ -248,15 +248,33 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard):
                 raise HTTPException(404, "No encuentro el albarán")
             mv = odoo.search_read("stock.move", [("picking_id", "=", pid), ("state", "=", "done")], ["product_id", "quantity", "product_uom", "sale_line_id"], company_ids=TODAS)
             slids = [m["sale_line_id"][0] for m in mv if m.get("sale_line_id")]
-            sl = {l["id"]: l for l in odoo.search_read("sale.order.line", [("id", "in", slids)], ["price_unit", "discount"], company_ids=TODAS)} if slids else {}
+            sl = {l["id"]: l for l in odoo.search_read("sale.order.line", [("id", "in", slids)], ["price_unit", "discount", "name", "product_id"], company_ids=TODAS)} if slids else {}
+            # explicación de cada artículo: el texto propio de la línea (p. ej. de quién es el sello) y las notas que tiene debajo en el pedido
+            notas = {}
+            if pk[0].get("sale_id"):
+                todas = odoo.search_read("sale.order.line", [("order_id", "=", pk[0]["sale_id"][0])], ["id", "display_type", "name"], company_ids=TODAS, order="sequence,id")
+                ult = None
+                for x in todas:
+                    if not x.get("display_type"):
+                        ult = x["id"]
+                    elif x["display_type"] == "line_note" and ult:
+                        notas.setdefault(ult, []).append((x.get("name") or "").strip())
             lineas = []
             for m in mv:
-                l = sl.get((m.get("sale_line_id") or [0])[0]) or {}
+                slid = (m.get("sale_line_id") or [0])[0]
+                l = sl.get(slid) or {}
                 pr = l.get("price_unit") or 0
                 dto = l.get("discount") or 0
-                lineas.append({"articulo": (m.get("product_id") or [0, "—"])[1], "cantidad": m["quantity"], "ud": (m.get("product_uom") or [0, ""])[1],
+                art = (m.get("product_id") or [0, "—"])[1]
+                desc = (l.get("name") or "").strip()
+                for quitar in (art, re.sub(r"^\[[^\]]+\]\s*", "", art)):
+                    if desc.startswith(quitar):
+                        desc = desc[len(quitar):].strip()
+                        break
+                detalle = "\n".join(t for t in [desc] + notas.get(slid, []) if t)
+                lineas.append({"articulo": art, "detalle": detalle, "cantidad": m["quantity"], "ud": (m.get("product_uom") or [0, ""])[1],
                                "precio": pr, "dto": dto, "importe": round(m["quantity"] * pr * (1 - dto / 100), 2),
-                               "sale_line_id": (m.get("sale_line_id") or [0])[0] or None})
+                               "sale_line_id": slid or None})
             p = pk[0]
             ord_ = ""
             if p.get("sale_id"):

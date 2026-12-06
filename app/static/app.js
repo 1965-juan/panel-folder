@@ -343,6 +343,13 @@ async function openDetail(c) {
         const x = tr.querySelector('.d-del-l'); if (x) x.onclick = e => { e.preventDefault(); if (confirm(`¿Quitar «${l.product_id ? l.product_id[1] : l.name}» del pedido?`)) dLinea(c, { accion: 'quitar', line_id: l.id }); };
       } else tr.innerHTML = `<td></td><td>${l.product_uom_qty}</td><td>${l.qty_delivered}</td><td>${eur(l.price_unit)}</td><td>${eur(l.price_subtotal)}</td>`;
       tr.firstChild.textContent = l.product_id ? l.product_id[1] : l.name;
+      // texto propio de la línea (lo que se escribe en la descripción además del artículo, p. ej. de quién es el sello)
+      if (l.product_id && l.name) {
+        const art = l.product_id[1], sinRef = art.replace(/^\[[^\]]+\]\s*/, '');
+        let extra = l.name.trim();
+        for (const q of [art, sinRef]) if (extra.startsWith(q)) { extra = extra.slice(q.length).trim(); break; }
+        if (extra) tr.firstChild.insertAdjacentHTML('beforeend', `<div style="color:#5a4a7a;font-style:italic;white-space:pre-wrap;font-size:.92em">${escH(extra)}</div>`);
+      }
       tr.dataset.lid = l.id;
       tb.appendChild(tr);
       // notas debajo del artículo (salen en el PDF del presupuesto, como en Odoo)
