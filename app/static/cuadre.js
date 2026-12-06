@@ -87,6 +87,7 @@ function cuForm(tr, r) {
     <div style="margin-top:8px;display:flex;gap:6px;flex-wrap:wrap">
       <button class="ac-go cf-go" data-s="1">📦 Crear pedido servido (pasa a Facturación)</button>
       <button class="btn cf-go" data-s="0">Crear solo el pedido (lo reviso antes)</button></div>
+    <div class="cf-msg" style="margin-top:6px;font-weight:600"></div>
     <small class="muted">Se crea en INGRAF con el artículo genérico «TRABAJOS IMPRENTA» y tu descripción, que es lo que sale en la factura.</small></div>`;
   const sel = { cli: null, ent: null };
   const linea = (n = '', c = 1, p = '') => { const d = document.createElement('div'); d.style.cssText = 'display:flex;gap:6px;margin-top:4px';
@@ -99,21 +100,24 @@ function cuForm(tr, r) {
       try { const L = await api(`/api/cuadre/clientes?q=${encodeURIComponent(q)}`);
         out.innerHTML = L.map(x => `<a href="#" class="lnk" data-id="${x.id}" style="display:block;font-size:.9em">${escH(x.nombre)}${x.ciudad ? ' · ' + escH(x.ciudad) : ''}${x.empresa ? ` <small class="muted">(${escH(x.empresa)})</small>` : ''}</a>`).join('') || '<small class="muted">no lo encuentro</small>';
         out.querySelectorAll('[data-id]').forEach(a => a.onclick = ev => { ev.preventDefault(); sel[k] = +a.dataset.id; inp.value = a.textContent.replace(/\s*\(.*\)$/, ''); out.innerHTML = `<small style="color:#1e7a3c">✓ elegido</small>`; });
-        if (L.length === 1) out.querySelector('[data-id]').click();
+        if (L.length === 1 || (auto && L.length)) out.querySelector('[data-id]').click();
+        auto = false;
       } catch (e) { out.innerHTML = `<small class="err">${escH(e.message)}</small>`; } };
-    let t; inp.oninput = () => { sel[k] = null; clearTimeout(t); t = setTimeout(busca, 350); }; if (inp.value.trim()) busca();
+    let t, auto = true; inp.oninput = () => { sel[k] = null; auto = false; clearTimeout(t); t = setTimeout(busca, 350); }; if (inp.value.trim()) busca();
   };
   buscador(f.querySelector('.cf-cli'), f.querySelector('.cf-cli-r'), 'cli');
   buscador(f.querySelector('.cf-ent'), f.querySelector('.cf-ent-r'), 'ent');
   f.querySelectorAll('.cf-go').forEach(b => b.onclick = async () => {
-    if (!sel.cli) return alertBox('Elige el cliente de la lista');
+    const msg = (t, ok) => { const m = f.querySelector('.cf-msg'); m.style.color = ok ? '#1e7a3c' : '#b00020'; m.textContent = t; };
+    if (!sel.cli) return msg('⚠️ Elige el cliente: pulsa sobre su nombre en la lista de debajo de «Factura a»');
     const lineas = [...f.querySelectorAll('.cf-lin > div')].map(d => ({ nombre: d.querySelector('.l-n').value, cant: d.querySelector('.l-c').value, precio: d.querySelector('.l-p').value }));
     if (lineas.some(l => l.nombre.trim() && !(+l.precio > 0)) && !confirm('Hay líneas sin precio. ¿Crear el pedido igualmente?')) return;
     b.disabled = true; b.textContent = 'Creando…';
     try {
       const x = await jpost('/api/cuadre/crear', { clave: r.clave, origen: r.origen, partner_id: sel.cli, shipping_id: sel.ent, ord: f.querySelector('.cf-ord').value, fecha: f.querySelector('.cf-fec').value, lineas, servir: b.dataset.s === '1', coste: r.coste || 0 });
+      msg(`✅ Pedido ${x.pedido} creado${b.dataset.s === '1' ? ' y servido: ya lo tienes en Facturación' : ''}${x.aviso || ''}`, true);
       alertBox(`Pedido ${x.pedido} creado${b.dataset.s === '1' ? ' y servido: ya lo tienes en Facturación' : ''}${x.aviso || ''}`);
-      cuOpen();
-    } catch (e) { alertBox(e.message); b.disabled = false; b.textContent = b.dataset.s === '1' ? '📦 Crear pedido servido (pasa a Facturación)' : 'Crear solo el pedido (lo reviso antes)'; }
+      setTimeout(cuOpen, 2500);
+    } catch (e) { msg('⚠️ ' + e.message); b.disabled = false; b.textContent = b.dataset.s === '1' ? '📦 Crear pedido servido (pasa a Facturación)' : 'Crear solo el pedido (lo reviso antes)'; }
   });
 }
