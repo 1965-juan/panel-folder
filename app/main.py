@@ -1300,6 +1300,38 @@ async def api_ventas_datos(request: Request, oid: int, company: str = "all"):
     return guard(run)
 
 
+def _devolver_linea(lid, c):
+    """Devuelve (albarán de devolución validado) lo servido de una línea de venta, para que no cuente como entregado."""
+    mv = odoo.search_read("stock.move", [("sale_line_id", "=", lid), ("state", "=", "done"), ("picking_code", "=", "outgoing")], ["id", "picking_id", "quantity"], [c])
+    for pk in {m["picking_id"][0] for m in mv if m.get("picking_id")}:
+        ctx = {"active_id": pk, "active_ids": [pk], "active_model": "stock.picking"}
+        wid = odoo.call("stock.return.picking", "create", [c], vals_list=[{"picking_id": pk}], context=ctx)
+        wid = wid[0] if isinstance(wid, list) else wid
+        lineas = odoo.search_read("stock.return.picking.line", [("wizard_id", "=", wid)], ["id", "move_id", "quantity"], [c])
+        if not lineas:
+            raise HTTPException(400, "Odoo no deja devolver ese albarán")
+        mios = {m["id"]: m["quantity"] for m in mv if m["picking_id"][0] == pk}
+        for x in lineas:
+            q = mios.get((x.get("move_id") or [0])[0], 0)
+            odoo.call("stock.return.picking.line", "write", [c], ids=[x["id"]], vals={"quantity": q, "to_refund": True} if q else {"quantity": 0})
+        r = None
+        for metodo in ("action_create_returns", "create_returns"):
+            try:
+                r = odoo.call("stock.return.picking", metodo, [c], ids=[wid], context=ctx)
+                break
+            except Exception as ex:
+                if "does not exist" not in str(ex) and "no existe" not in str(ex).lower() and "not found" not in str(ex).lower():
+                    raise
+        nuevo = (r or {}).get("res_id") if isinstance(r, dict) else None
+        if not nuevo:
+            ult = odoo.search_read("stock.picking", [("return_id", "=", pk)], ["id"], [c], limit=1, order="id desc")
+            nuevo = ult[0]["id"] if ult else None
+        if nuevo:
+            for m in odoo.search_read("stock.move", [("picking_id", "=", nuevo)], ["id", "product_uom_qty"], [c]):
+                odoo.call("stock.move", "write", [c], ids=[m["id"]], vals={"quantity": m["product_uom_qty"], "picked": True})
+            odoo.call("stock.picking", "button_validate", [c], ids=[nuevo], context={"skip_sms": True, "skip_backorder": True})
+
+
 def _servir_linea(lid, c):
     """Entrega solo lo de esa línea de venta (el resto del albarán, si lo hay, queda pendiente en otro). Devuelve el albarán o ''."""
     mv = odoo.search_read("stock.move", [("sale_line_id", "=", lid), ("state", "not in", ["done", "cancel"])], ["id", "picking_id", "product_uom_qty"], [c])
@@ -1411,8 +1443,17 @@ async def api_editar_lineas(request: Request, oid: int, company: str = "all"):
             if v:
                 odoo.call("sale.order.line", "write", [c], ids=[lid], vals=v)
         else:   # quitar
-            if (l.get("qty_delivered") or 0) > 0 or (l.get("qty_invoiced") or 0) > 0:
-                raise HTTPException(400, "Esa línea ya está servida o facturada: no se puede quitar")
+            if (l.get("qty_invoiced") or 0) > 0:
+                raise HTTPException(400, "Esa línea ya está facturada: no se puede quitar (habría que hacer una factura rectificativa)")
+            if (l.get("qty_delivered") or 0) > 0:
+                _devolver_linea(lid, c)   # servida por error: se devuelve lo entregado de esa línea y queda a 0
+                odoo.call("sale.order.line", "write", [c], ids=[lid], vals={"product_uom_qty": 0})
+                try:
+                    odoo.call("sale.order", "message_post", [c], ids=[oid], body=f"Línea «{(l.get('name') or '').splitlines()[0][:80]}» quitada desde el panel por {u}: se deshace su entrega (devolución) y queda a 0.",
+                              message_type="comment", subtype_xmlid="mail.mt_note")
+                except Exception:
+                    pass
+                return {"ok": True}
             if so["state"] == "sale":   # en un pedido confirmado Odoo no deja borrar la línea: se deja a 0 (se cancela en el albarán)
                 odoo.call("sale.order.line", "write", [c], ids=[lid], vals={"product_uom_qty": 0})
             else:

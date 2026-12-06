@@ -382,10 +382,10 @@ async function openDetail(c) {
         const bloq = (l.qty_delivered || 0) > 0 || (l.qty_invoiced || 0) > 0;
         tr.innerHTML = `<td></td><td><input class="d-ed" type="number" step="any" min="${l.qty_delivered || 0}" value="${l.product_uom_qty}" data-k="cantidad" style="width:62px"></td><td>${l.qty_delivered}</td>
           <td><input class="d-ed" type="number" step="0.0001" min="0" value="${l.price_unit}" data-k="precio" style="width:74px" ${(l.qty_invoiced || 0) > 0 ? 'disabled' : ''}>${l.discount ? `<small class="muted"> -${l.discount}%</small>` : ''}</td>
-          <td>${eur(l.price_subtotal)} ${bloq ? '' : `<a href="#" class="d-del-l" title="Quitar del pedido">✕</a>`}
+          <td>${eur(l.price_subtotal)} ${(l.qty_invoiced || 0) > 0 ? '' : `<a href="#" class="d-del-l" title="Quitar del pedido" style="font-size:15px;color:#b00020;text-decoration:none;margin-left:4px">🗑</a>`}
             ${d.estado === 'draft' || d.estado === 'sent' ? `<label class="d-desc-l" title="El cliente no aprueba esta línea: al aceptar se quita del pedido y queda archivada con su precio" style="display:block;font-size:12px;color:#8a1c1c;white-space:nowrap;cursor:pointer"><input type="checkbox" class="d-desc" value="${l.id}"> descartar</label>` : ''}</td>`;
         tr.querySelectorAll('.d-ed').forEach(i => i.onchange = () => dLinea(c, { accion: i.dataset.k, line_id: l.id, qty: i.value, price: i.value }));
-        const x = tr.querySelector('.d-del-l'); if (x) x.onclick = e => { e.preventDefault(); if (confirm(`¿Quitar «${l.product_id ? l.product_id[1] : l.name}» del pedido?`)) dLinea(c, { accion: 'quitar', line_id: l.id }); };
+        const x = tr.querySelector('.d-del-l'); if (x) x.onclick = e => { e.preventDefault(); if (confirm(`¿Quitar «${l.product_id ? l.product_id[1] : l.name}» del pedido?${(l.qty_delivered || 0) > 0 ? `\n\nYa está servida (${l.qty_delivered}): se deshace su entrega en el albarán y no se facturará.` : ''}`)) dLinea(c, { accion: 'quitar', line_id: l.id }); };
       } else tr.innerHTML = `<td></td><td>${l.product_uom_qty}</td><td>${l.qty_delivered}</td><td>${eur(l.price_unit)}</td><td>${eur(l.price_subtotal)}</td>`;
       tr.firstChild.textContent = l.product_id ? l.product_id[1] : l.name;
       // texto propio de la línea (lo que se escribe en la descripción además del artículo, p. ej. de quién es el sello)
