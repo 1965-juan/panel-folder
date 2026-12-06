@@ -269,7 +269,7 @@ def guard(fn):
         raise HTTPException(502, f"No se pudo hablar con Odoo: {e}")
 
 
-VERSION = (BASE / "VERSION").read_text().strip() if (BASE / "VERSION").exists() else "?"
+VERSION = next((p.read_text().strip() for p in (BASE.parent / "VERSION", BASE / "VERSION") if p.exists()), "?")
 
 
 def es_admin(u):
