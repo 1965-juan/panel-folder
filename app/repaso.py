@@ -260,8 +260,47 @@ Responde SOLO con JSON: [{"ref": "PED-xxx", "cliente": "...", "que": "...", "odo
         for r in out:
             mk = m.get(r["clave"]) or {}
             r["marca"], r["mi_nota"] = mk.get("estado") or "", mk.get("nota") or ""
+        auto_facturados(out)
         out.sort(key=lambda r: r["fecha"] or "")
         return out
+
+    def auto_facturados(out):
+        """Lo que ya se ha facturado en Odoo (por su ORD o por el pedido creado o apuntado en la nota) pasa solo a «Ya facturado»."""
+        T = [1, 2, 3, 4, 5]
+        vivos = [r for r in out if r["marca"] in ("", "facturar", "duda", "creado")]
+        ords, sns = {}, {}
+        for r in vivos:
+            for o in re.findall(r"\d{6}", r.get("ord") or ""):
+                ords.setdefault(o, []).append(r)
+            for s in re.findall(r"S\d{5}", (r.get("mi_nota") or "") + " " + (r.get("odoo") or "" if r["situacion"] == "en_odoo_sin_facturar" else "")):
+                sns.setdefault(s, []).append(r)
+        hechos = {}
+        try:
+            if ords:
+                dom = ["|"] * (len(ords) - 1) + [("ref", "ilike", o) for o in ords]
+                for f in odoo.search_read("account.move", [("move_type", "=", "out_invoice"), ("state", "=", "posted")] + dom, ["name", "ref"], T, limit=500):
+                    for o, rs in ords.items():
+                        if o in (f.get("ref") or ""):
+                            for r in rs:
+                                hechos[r["clave"]] = f["name"]
+            if sns:
+                sos = odoo.search_read("sale.order", [("name", "in", list(sns))], ["name", "invoice_ids", "invoice_status"], T)
+                inv = {i["id"]: i["name"] for i in odoo.search_read("account.move", [("id", "in", [i for s in sos for i in s["invoice_ids"]]), ("state", "=", "posted")], ["name"], T)} if sos else {}
+                for s in sos:
+                    nf = [inv[i] for i in s["invoice_ids"] if i in inv]
+                    if nf and s["invoice_status"] in ("invoiced", "no", "upselling"):
+                        for r in sns.get(s["name"], []):
+                            hechos[r["clave"]] = ", ".join(nf)
+        except Exception as ex:
+            print("[cuadre] auto facturados:", ex, flush=True)
+        if not hechos:
+            return
+        with db() as c:
+            for r in vivos:
+                if r["clave"] in hechos:
+                    r["marca"] = "facturado"
+                    r["mi_nota"] = ((r["mi_nota"] + " · ") if r["mi_nota"] else "") + f"facturado en {hechos[r['clave']]}"
+                    c.execute("INSERT OR REPLACE INTO marcas VALUES (?,?,?,?,?)", (r["clave"], "facturado", r["mi_nota"], "auto", time.time()))
 
     @app.get("/api/cuadre")
     async def cuadre_filas(request: Request):
