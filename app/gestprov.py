@@ -155,7 +155,21 @@ def setup(app, *, odoo, data_dir, current_user, es_admin):
                 sug = {str(l): porprod.get(p) for l, p in prods.items() if porprod.get(p)}
         except Exception:
             pass
-        return {"proveedores": provs, "lineas": lineas, "sugerido": sug, "web": WEB, "ultima_sync": ESTADO["ultima"]}
+        # para el proveedor: cliente + punto de entrega / población («FACSA ONDA», no solo «FACSA»)
+        etiqueta = ""
+        try:
+            so = odoo.search_read("sale.order", [("id", "=", so_id)], ["partner_id", "partner_shipping_id"], T)[0]
+            pa = odoo.search_read("res.partner", [("id", "=", so["partner_id"][0])], ["commercial_partner_id", "city"], T)[0]
+            base = re.split(r"[ ,]", (pa["commercial_partner_id"][1] or "").strip())[0].upper()
+            sh = odoo.search_read("res.partner", [("id", "=", so["partner_shipping_id"][0])], ["name", "city"], T)[0] if so.get("partner_shipping_id") else {}
+            n = (sh.get("name") or "").strip().upper() if so.get("partner_shipping_id") and so["partner_shipping_id"][0] != so["partner_id"][0] else ""
+            etiqueta = n if n and base in n else " ".join(t for t in [base, n] if t)
+            ciudad = (sh.get("city") or pa.get("city") or "").strip().upper()
+            if ciudad and ciudad not in etiqueta:
+                etiqueta += f" ({ciudad})"
+        except Exception:
+            pass
+        return {"proveedores": provs, "lineas": lineas, "sugerido": sug, "web": WEB, "ultima_sync": ESTADO["ultima"], "etiqueta": etiqueta}
 
     def _reordenar_una_vez():
         """Los pedidos creados desde el panel antes de este arreglo quedaron al final de la lista de GestProv:

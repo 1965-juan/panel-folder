@@ -237,7 +237,7 @@ async function dGestProv(c, d) {
       <a href="#" class="lnk gp-t">🏭 ${ps.length ? 'Pedir a otro proveedor' : 'Pedir precio a proveedor (GestProv)'}</a> <a href="${g.web}" target="_blank" rel="noopener" class="lnk">abrir GestProv</a>
       <div class="gp-f" hidden style="border:1px solid #d9cde8;border-radius:10px;padding:8px 10px;margin:6px 0;background:#faf7fd">
         <label>Proveedor <select class="gp-p">${g.proveedores.map(p => `<option value="${p.id}" ${String(g.sugerido[String(l.id)]) === String(p.id) ? 'selected' : ''}>${escH(p.nombre)}${p.categoria ? ' · ' + escH(p.categoria) : ''}</option>`).join('')}</select></label>
-        <label style="display:block;margin:4px 0">Trabajo <input class="gp-d" style="width:100%;box-sizing:border-box" value="${escH(`${(c.cliente || '').split(/[ ,]/)[0].toUpperCase()} : ${l.product_uom_qty} ${l.product_id ? l.product_id[1].replace(/^\[[^\]]+\]\s*/, '') : l.name}`)}"></label>
+        <label style="display:block;margin:4px 0">Trabajo <input class="gp-d" style="width:100%;box-sizing:border-box" value="${escH(`${g.etiqueta || (c.cliente || '').split(/[ ,]/)[0].toUpperCase()} :${l.product_uom_qty} ${l.product_id ? l.product_id[1].replace(/^\[[^\]]+\]\s*/, '') : l.name}`)}"></label>
         <label>Fecha límite <input type="date" class="gp-fl" value="${new Date(Date.now() + 7 * 864e5).toISOString().slice(0, 10)}"></label>
         <label>Prioridad <select class="gp-pr"><option value="normal">normal</option><option value="alta">alta</option><option value="urgente">urgente</option></select></label>
         <label style="display:block;margin:4px 0">Notas para el proveedor <input class="gp-n" style="width:100%;box-sizing:border-box" placeholder="medidas, papel, acabados…"></label>
