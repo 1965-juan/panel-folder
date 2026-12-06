@@ -207,30 +207,92 @@ def setup(app, *, odoo, data_dir, current_user, es_admin):
         u = current_user(request)
         b = await request.json()
         pid = int(b.get("product_id") or 0)
+        lid = int(b.get("line_id") or 0)
         cid, nom, cod = _cliente(int(b.get("partner_id") or 0))
         if not cod:
             cod = re.sub(r"[^A-Z]", "", str(b.get("codigo") or "").upper().translate(str.maketrans("ÁÉÍÓÚÑ", "AEIOUN")))
             if not 2 <= len(cod) <= 4:
                 raise HTTPException(400, "El código del cliente tiene que ser de 2 a 4 letras (por ejemplo MI)")
             otro = odoo.search_read("res.partner", [("ref", "=", cod), ("id", "!=", cid)], ["name"], T, limit=1)
-            if otro:
-                raise HTTPException(400, f"El código {cod} ya es de {otro[0]['name']}: elige otro")
+            if otro and not b.get("unir"):
+                # mismo código en varios clientes = un grupo (p. ej. GF, Grupo FACSA): comparten artículos
+                return {"ok": False, "pregunta": f"El código {cod} ya es de {otro[0]['name']}.\n¿Es del mismo grupo y compartís los mismos artículos?"}
             odoo.call("res.partner", "write", T, ids=[cid], vals={"ref": cod})
-        pr = odoo.search_read("product.product", [("id", "=", pid)], ["default_code", "name"], T)
+        pr = odoo.search_read("product.product", [("id", "=", pid)], ["default_code", "name", "product_tmpl_id"], T)
         if not pr:
             raise HTTPException(404, "No encuentro el artículo")
-        if re.fullmatch(rf"IMPT{cod}\d{{2,3}}", pr[0].get("default_code") or ""):
-            return {"ok": True, "ref": pr[0]["default_code"], "codigo": cod, "ya": True}
+        pr = pr[0]
+        if re.fullmatch(rf"IMPT{cod}\d{{2,3}}", pr.get("default_code") or ""):
+            return {"ok": True, "ref": pr["default_code"], "codigo": cod, "ya": True}
         usados = [int(re.sub(r"\D", "", a["ref"][4 + len(cod):]) or 0) for a in _articulos_cliente(cod)]
         ref = f"IMPT{cod}{(max(usados) if usados else 0) + 1:02d}"
+        tmpl = pr["product_tmpl_id"][0]
+        # ¿artículo genérico? (lleva otra ref IMPT o se vende a otros clientes) → ficha NUEVA para el cliente y no se toca el genérico
+        socios = {p["id"] for p in odoo.search_read("res.partner", [("ref", "=", cod)], ["id"], T)} | {cid}
+        otros = odoo.search_read("sale.order.line", [("product_id", "=", pid), ("order_id.partner_id.commercial_partner_id", "not in", list(socios))], ["id"], T, limit=1)
+        nueva = bool(otros) or (pr.get("default_code") or "").upper().startswith("IMPT") or bool(b.get("nueva"))
+        aviso = ""
+        if nueva:
+            nombre = re.sub(r"\s+", " ", (b.get("nombre") or "").strip()) or pr["name"]
+            nt = odoo.call("product.template", "copy", T, ids=[tmpl], default={"name": nombre, "default_code": ref})
+            nt = nt[0] if isinstance(nt, list) else nt
+            nt = nt.get("id") if isinstance(nt, dict) else nt
+            npid = odoo.search_read("product.product", [("product_tmpl_id", "=", nt)], ["id"], T, limit=1)[0]["id"]
+            odoo.call("product.template", "message_post", T, ids=[nt], body=f"Artículo de imprenta de {nom} (ref {ref}), creado desde el panel por {u} a partir de «{pr['name']}»",
+                      message_type="comment", subtype_xmlid="mail.mt_note")
+            # se pone en la línea del presupuesto/pedido si aún se puede (sin servir), manteniendo su descripción y su precio
+            if lid:
+                l = odoo.search_read("sale.order.line", [("id", "=", lid)], ["order_id", "qty_delivered", "state", "name", "price_unit", "company_id"], T)
+                if l and (l[0].get("qty_delivered") or 0) == 0:
+                    l = l[0]
+                    co = [l["company_id"][0]]
+                    try:
+                        odoo.call("sale.order.line", "write", co, ids=[lid], vals={"product_id": npid, "name": l["name"], "price_unit": l["price_unit"]})
+                        if l["state"] == "sale":
+                            mv = odoo.search_read("stock.move", [("sale_line_id", "=", lid), ("state", "not in", ["done", "cancel"])], ["id"], co)
+                            if mv:
+                                odoo.call("stock.move", "write", co, ids=[m["id"] for m in mv], vals={"product_id": npid})
+                    except Exception as ex:
+                        aviso = f" (no he podido cambiarlo en esta línea: {str(ex)[:120]})"
+                elif l:
+                    aviso = " (esta línea ya está servida: se queda como estaba, la ficha nueva es para los próximos)"
+            return {"ok": True, "ref": ref, "codigo": cod, "nueva": True, "aviso": aviso}
         odoo.call("product.product", "write", T, ids=[pid], vals={"default_code": ref})
         try:
-            tmpl = odoo.search_read("product.product", [("id", "=", pid)], ["product_tmpl_id"], T)[0]["product_tmpl_id"][0]
-            odoo.call("product.template", "message_post", T, ids=[tmpl], body=f"Artículo de imprenta de {nom}: ref {ref} (antes {pr[0].get('default_code') or 'sin ref'}) · desde el panel por {u}",
+            odoo.call("product.template", "message_post", T, ids=[tmpl], body=f"Artículo de imprenta de {nom}: ref {ref} (antes {pr.get('default_code') or 'sin ref'}) · desde el panel por {u}",
                       message_type="comment", subtype_xmlid="mail.mt_note")
         except Exception:
             pass
         return {"ok": True, "ref": ref, "codigo": cod}
+
+    @app.post("/api/gestprov/marcas")
+    async def gp_marcas(request: Request):
+        """{ids:[so_id]} → cómo está cada pedido de INGRAF con proveedores: en GestProv, precio recibido, compra hecha."""
+        current_user(request)
+        ids = [int(x) for x in (await request.json()).get("ids") or []][:400]
+        if not ids:
+            return {}
+        res = {}
+        with con() as c:
+            for e in c.execute(f"SELECT so_id, ref, estado, importe, po_id FROM enlaces WHERE so_id IN ({','.join('?' * len(ids))})", ids):
+                r = res.setdefault(str(e["so_id"]), {"peds": [], "precio": 0, "compra": 0, "n": 0})
+                r["n"] += 1
+                r["peds"].append(e["ref"])
+                r["precio"] += 1 if e["importe"] else 0
+                r["compra"] += 1 if e["po_id"] else 0
+        # compras hechas a mano en Odoo con el pedido de venta como origen
+        try:
+            nombres = {s["name"]: s["id"] for s in odoo.search_read("sale.order", [("id", "in", ids)], ["name"], [INGRAF])}
+            if nombres:
+                dom = ["|"] * (len(nombres) - 1) + [("origin", "ilike", n) for n in nombres]
+                for po in odoo.search_read("purchase.order", [("state", "in", ["purchase", "done"])] + dom, ["origin"], [INGRAF], limit=500):
+                    for n, sid in nombres.items():
+                        if n in (po.get("origin") or ""):
+                            r = res.setdefault(str(sid), {"peds": [], "precio": 0, "compra": 0, "n": 0})
+                            r["odoo"] = r.get("odoo", 0) + 1
+        except Exception as ex:
+            print("[gestprov] marcas:", ex, flush=True)
+        return res
 
     @app.post("/api/gestprov/pedir")
     async def gp_pedir(request: Request):
@@ -327,7 +389,10 @@ def setup(app, *, odoo, data_dir, current_user, es_admin):
             return
         pid = l["product_id"][0]
         unit = round(imp / qty, 4)
-        tmpl = odoo.search_read("product.product", [("id", "=", pid)], ["product_tmpl_id"], [cid])[0]["product_tmpl_id"][0]
+        pp = odoo.search_read("product.product", [("id", "=", pid)], ["product_tmpl_id", "default_code"], [cid])[0]
+        if not (pp.get("default_code") or "").upper().startswith("IMPT"):
+            return "genérico"   # artículo genérico (TRABAJO IMPRENTA…): su ficha no se toca, el coste va solo a la línea
+        tmpl = pp["product_tmpl_id"][0]
         odoo.call("product.product", "write", [cid], ids=[pid], vals={"standard_price": unit})
         prov = mp.get(pnom.get(e["prov_gp"]) or "")
         if prov:
@@ -364,7 +429,8 @@ def setup(app, *, odoo, data_dir, current_user, es_admin):
                     odoo.call("sale.order.line", "write", [cid], ids=[e["line_id"]], vals={"purchase_price": round(float(imp) / qty, 4)})
                     # y a la ficha del artículo: coste y precio de ese proveedor (la próxima vez ya sale con su coste)
                     try:
-                        _precio_en_ficha(l, e, float(imp), qty, cid, pnom, mp)
+                        if _precio_en_ficha(l, e, float(imp), qty, cid, pnom, mp) == "genérico":
+                            hechos.append(f"ℹ️ {e['ref']}: es un artículo genérico; créale su ficha (🏷️) para guardar el coste del proveedor")
                     except Exception as ex:
                         print("[gestprov] ficha:", ex, flush=True)
                     with con() as c:

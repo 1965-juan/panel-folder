@@ -64,8 +64,28 @@ function card(c) {
   if (c.estado === 'carrito') d.querySelector('.cli').insertAdjacentHTML('afterend', `<div class="marcas"><span class="mk mk-rec">🛒 Carrito web sin terminar · no es un pedido</span>${c.avisado ? `<span class="mk mk-env">📧 Ayuda ofrecida ${fdate(c.avisado)}</span>` : (c.anonimo ? '<span class="mk">Visitante sin identificar</span>' : (c.email ? '' : '<span class="mk">Sin email</span>'))}</div>`);
   d.querySelector('.cli').textContent = c.cliente;
   d.querySelector('.emp').textContent = c.empresa;
+  if (c.model === 'sale.order' && c.cid === 5) { d.dataset.so = c.id; d.dataset.st = c.estado; }
   d.onclick = () => openDetail(c);
   return d;
+}
+
+// INGRAF: en cada presupuesto/pedido, si el trabajo ya está pedido a proveedor (GestProv o compra en Odoo)
+async function gpMarcas() {
+  const cs = [...document.querySelectorAll('.card[data-so]')].filter(x => ['presupuesto', 'pedido'].includes(x.dataset.st));
+  if (!cs.length) return;
+  let m; try { m = await jpost('/api/gestprov/marcas', { ids: cs.map(x => +x.dataset.so) }); } catch (e) { return; }
+  const ok = '<span style="display:inline-block;background:#1e9e4a;color:#fff;border-radius:3px;width:15px;height:15px;line-height:15px;text-align:center;font-size:11px;font-weight:700;vertical-align:-2px;margin-right:4px">✓</span>';
+  cs.forEach(x => {
+    x.querySelector('.gp-mk')?.remove();
+    const g = m[x.dataset.so] || {}, peds = (g.peds || []).join(', ');
+    let h;
+    if (x.dataset.st === 'pedido') {
+      if (g.compra || g.odoo) h = `<div class="gp-mk" title="${escH(peds)}" style="color:#1e7a3c">${ok}Pedido a proveedor${peds ? ' · ' + escH(peds) : ''}</div>`;
+      else if (g.n) h = `<div class="gp-mk" style="color:#a35a00">🏭 En GestProv (${escH(peds)}) · falta la compra</div>`;
+      else h = '<div class="gp-mk" style="color:#b00020"><span style="display:inline-block;border:2px solid #b00020;border-radius:3px;width:11px;height:11px;vertical-align:-2px;margin-right:4px"></span>Sin pedir a proveedor</div>';
+    } else if (g.n) h = `<div class="gp-mk" style="color:${g.precio ? '#1e7a3c' : '#1e5fa8'}">🏭 ${escH(peds)} · ${g.precio ? (g.precio === g.n ? 'precio recibido' : `${g.precio} de ${g.n} con precio`) : 'esperando precio'}</div>`;
+    if (h) x.querySelector('.c3').insertAdjacentHTML('afterend', h.replace('class="gp-mk"', 'class="gp-mk" style2').replace(' style2 style="', ' style="margin-top:5px;font-size:12px;font-weight:600;'));
+  });
 }
 
 function fill(col, list, sel = '.cards') {
@@ -93,6 +113,7 @@ async function load() {
     if ($('#ncad')) $('#ncad').textContent = d.caducados.length + d.archivados.length;
     fill('pedidos', d.pedidos);
     fill('albaranes', d.albaranes);
+    gpMarcas();
     const verFac = Array.isArray(d.facturas);
     document.querySelectorAll('.col[data-k="facturas"], .kpi.k-fac').forEach(x => x.hidden = !verFac);
     d.facturas = d.facturas || [];
@@ -446,14 +467,21 @@ async function dImprenta(c, d, edita) {
     const m = (l.product_id[1] || '').match(/^\[([^\]]+)\]/), ref = m ? m[1] : '';
     if (esDe(ref)) { tr.firstChild.insertAdjacentHTML('beforeend', ` <span class="pill" style="background:#ede7f6;color:#4a2991">🏷️ ${escH(R.cliente.split(' ')[0])}</span>`); return; }
     const a = document.createElement('a'); a.href = '#'; a.className = 'lnk'; a.style.cssText = 'display:block;font-size:12px';
-    a.textContent = `🏷️ Codificar para este cliente${R.codigo ? ` (IMPT${R.codigo}…)` : ''}`;
-    a.title = 'Es un artículo hecho para este cliente: pasa a tener la ref IMPT + su código + nº y saldrá en «Artículos de este cliente»';
+    a.textContent = `🏷️ Crear ficha para este cliente${R.codigo ? ` (IMPT${R.codigo}…)` : ''}`;
+    a.title = 'Es un trabajo hecho para este cliente: tendrá su propia ficha con ref IMPT + su código + nº, guardará el coste del proveedor y saldrá en «Artículos de este cliente». Si el artículo es genérico no se toca: se crea una ficha nueva.';
     a.onclick = async e => { e.preventDefault();
       let cod = R.codigo;
-      if (!cod) { cod = prompt(`Código para ${R.cliente} (2 a 4 letras, por ejemplo sus iniciales o su marca).\nSus artículos serán IMPT${R.sugerido}01, IMPT${R.sugerido}02…`, R.sugerido); if (!cod) return; }
-      try { const r = await jpost('/api/imprenta/codificar', { product_id: l.product_id[0], partner_id: c.pid, codigo: cod });
-        alertBox(r.ya ? `Ya era ${r.ref}` : `«${l.product_id[1].replace(/^\[[^\]]+\]\s*/, '')}» ahora es ${r.ref}`); openDetail(c); }
-      catch (er) { alertBox(er.message); } };
+      if (!cod) { cod = prompt(`Código para ${R.cliente} (2 a 4 letras, por ejemplo sus iniciales o su marca).\nSus artículos serán IMPT${R.sugerido}01, IMPT${R.sugerido}02…\n(Si es de un grupo que ya tiene código, pon ese mismo: p. ej. GF para el Grupo FACSA)`, R.sugerido); if (!cod) return; }
+      const pn = l.product_id[1].replace(/^\[[^\]]+\]\s*/, '');
+      let desc = (l.name || '').replace(/^\[[^\]]+\]\s*/, ''); if (desc.startsWith(pn)) desc = desc.slice(pn.length);
+      desc = desc.split('\n').map(s => s.trim()).filter(Boolean).join(' · ') || pn;
+      const nombre = prompt('Nombre de la ficha del artículo (así saldrá en sus próximos presupuestos):', desc); if (nombre === null) return;
+      const env = async unir => {
+        const r = await jpost('/api/imprenta/codificar', { product_id: l.product_id[0], line_id: l.id, partner_id: c.pid, codigo: cod, nombre, unir });
+        if (r.pregunta) { if (confirm(r.pregunta)) return env(true); return; }
+        alertBox(r.ya ? `Ya era ${r.ref}` : r.nueva ? `Ficha nueva ${r.ref} · «${nombre}»${r.aviso || ' · puesta en esta línea'}` : `«${pn}» ahora es ${r.ref}`); openDetail(c);
+      };
+      try { await env(false); } catch (er) { alertBox(er.message); } };
     tr.firstChild.appendChild(a);
   });
   // lista de los artículos de este cliente para añadirlos con un clic
