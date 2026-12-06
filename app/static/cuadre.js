@@ -90,11 +90,27 @@ function cuForm(tr, r) {
       <button class="ac-go cf-go" data-s="1">📦 Crear pedido servido (pasa a Facturación)</button>
       <button class="btn cf-go" data-s="0">Crear solo el pedido (lo reviso antes)</button></div>
     <div class="cf-msg" style="margin-top:6px;font-weight:600"></div>
-    <small class="muted">Se crea en INGRAF con el artículo genérico «TRABAJOS IMPRENTA» y tu descripción, que es lo que sale en la factura.</small></div>`;
+    <small class="muted">Escribe en cada línea para buscar un artículo dado de alta (te sale el último precio a este cliente). Si no existe, la línea queda escrita a mano con el artículo genérico «TRABAJOS IMPRENTA». Lo escrito es lo que sale en la factura.</small></div>`;
   const sel = { cli: null, ent: null };
-  const linea = (n = '', c = 1, p = '') => { const d = document.createElement('div'); d.style.cssText = 'display:flex;gap:6px;margin-top:4px';
-    d.innerHTML = `<input class="l-n" placeholder="descripción (sale en la factura)" value="${escH(n)}" style="flex:1;min-width:0"><input class="l-c" type="number" step="any" value="${c}" style="width:70px" title="cantidad"><input class="l-p" type="number" step="0.0001" value="${p}" placeholder="precio" style="width:85px" title="precio unidad sin IVA">`;
-    f.querySelector('.cf-lin').appendChild(d); };
+  const linea = (n = '', c = 1, p = '') => { const d = document.createElement('div'); d.style.cssText = 'margin-top:6px';
+    d.innerHTML = `<div style="display:flex;gap:6px"><input class="l-n" placeholder="busca un artículo o escribe la línea a mano" value="${escH(n)}" style="flex:1;min-width:0" autocomplete="off"><input class="l-c" type="number" step="any" value="${c}" style="width:70px" title="cantidad"><input class="l-p" type="number" step="0.0001" value="${p}" placeholder="precio" style="width:85px" title="precio unidad sin IVA"><a href="#" class="l-x" title="quitar línea" style="align-self:center;text-decoration:none">🗑</a></div>
+      <div class="l-tag" style="font-size:.8em;color:#777;margin-top:2px">línea a mano (artículo genérico TRABAJOS IMPRENTA)</div><div class="l-sug"></div>`;
+    f.querySelector('.cf-lin').appendChild(d);
+    const ni = d.querySelector('.l-n'), sug = d.querySelector('.l-sug'), tag = d.querySelector('.l-tag');
+    d.querySelector('.l-x').onclick = e => { e.preventDefault(); d.remove(); };
+    let t;
+    ni.oninput = () => { delete d.dataset.pid; tag.textContent = 'línea a mano (artículo genérico TRABAJOS IMPRENTA)'; tag.style.color = '#777'; clearTimeout(t); t = setTimeout(async () => {
+      const q = ni.value.trim(); if (q.length < 3) { sug.innerHTML = ''; return; }
+      try { const L = await api(`/api/cuadre/articulos?q=${encodeURIComponent(q)}&partner_id=${sel.cli || 0}`);
+        sug.innerHTML = L.length ? `<div style="border:1px solid #e4e1da;border-radius:8px;background:#fff;margin-top:2px;max-height:220px;overflow:auto">${L.map(x => `<a href="#" data-id="${x.id}" style="display:flex;justify-content:space-between;gap:8px;padding:4px 8px;text-decoration:none;color:inherit;border-bottom:1px solid #f0eef3">
+            <span>${escH(x.nombre)}</span><span style="white-space:nowrap">${x.ultimo ? `<b style="color:#1e7a3c">${eur(x.ultimo.precio)}</b> <small class="muted">último a este cliente (${escH(x.ultimo.pedido)})</small>` : x.pvp ? `<small class="muted">PVP ${eur(x.pvp)}</small>` : ''}</span></a>`).join('')}
+            <a href="#" class="l-man" style="display:block;padding:4px 8px;font-size:.85em">✍️ No es ninguno: dejar la línea escrita a mano</a></div>` : '';
+        sug.querySelectorAll('[data-id]').forEach(a => a.onclick = ev => { ev.preventDefault(); const x = L.find(y => y.id === +a.dataset.id);
+          d.dataset.pid = x.id; ni.value = x.nombre.replace(/^\[[^\]]*\]\s*/, ''); d.querySelector('.l-p').value = x.ultimo ? x.ultimo.precio : (x.pvp || '');
+          tag.textContent = '✓ artículo de Odoo: ' + x.nombre; tag.style.color = '#1e7a3c'; sug.innerHTML = ''; });
+        const man = sug.querySelector('.l-man'); if (man) man.onclick = ev => { ev.preventDefault(); sug.innerHTML = ''; };
+      } catch (e) { sug.innerHTML = ''; } }, 350); };
+  };
   linea(r.que || '');
   f.querySelector('.cf-add').onclick = e => { e.preventDefault(); linea(); };
   const buscador = (inp, out, k) => {
@@ -112,7 +128,7 @@ function cuForm(tr, r) {
   f.querySelectorAll('.cf-go').forEach(b => b.onclick = async () => {
     const msg = (t, ok) => { const m = f.querySelector('.cf-msg'); m.style.color = ok ? '#1e7a3c' : '#b00020'; m.textContent = t; };
     if (!sel.cli) return msg('⚠️ Elige el cliente: pulsa sobre su nombre en la lista de debajo de «Factura a»');
-    const lineas = [...f.querySelectorAll('.cf-lin > div')].map(d => ({ nombre: d.querySelector('.l-n').value, cant: d.querySelector('.l-c').value, precio: d.querySelector('.l-p').value }));
+    const lineas = [...f.querySelectorAll('.cf-lin > div')].map(d => ({ product_id: +d.dataset.pid || 0, nombre: d.querySelector('.l-n').value, cant: d.querySelector('.l-c').value, precio: d.querySelector('.l-p').value }));
     if (lineas.some(l => l.nombre.trim() && !(+l.precio > 0))) return msg('⚠️ Pon el precio de cada línea antes de crear el pedido');
     if (!sel.ent && f.querySelector('.cf-ent').value.trim() && !confirm('No has elegido el punto de entrega de la lista. ¿Crear el pedido sin punto de entrega?')) return;
     b.disabled = true; b.textContent = 'Creando…';

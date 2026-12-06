@@ -365,6 +365,29 @@ Responde SOLO con JSON: [{"ref": "PED-xxx", "cliente": "...", "que": "...", "odo
         ps = odoo.search_read("res.partner", [("name", "ilike", q.strip()), ("active", "=", True)], ["display_name", "city", "commercial_partner_id", "parent_id"], [1, 2, 3, 4, 5], limit=20)
         return [{"id": p["id"], "nombre": p["display_name"], "ciudad": p.get("city") or "", "empresa": p["commercial_partner_id"][1] if p["commercial_partner_id"][0] != p["id"] else ""} for p in ps]
 
+    @app.get("/api/cuadre/articulos")
+    def cuadre_articulos(request: Request, q: str = "", partner_id: int = 0):
+        """Artículos dados de alta que encajan con lo escrito (nombre o referencia), con su PVP y lo último que le vendimos a ese cliente."""
+        admin(request)
+        q = q.strip()
+        if len(q) < 2:
+            return []
+        T = [1, 2, 3, 4, 5]
+        dom = [("sale_ok", "=", True)]
+        for w in q.split()[:4]:
+            dom += ["|", ("name", "ilike", w), ("default_code", "ilike", w)]
+        ps = odoo.search_read("product.product", dom, ["id", "display_name", "list_price", "default_code"], T, limit=15)
+        ult = {}
+        if ps and partner_id:
+            cp = odoo.search_read("res.partner", [("id", "=", partner_id)], ["commercial_partner_id"], T)
+            cp = cp[0]["commercial_partner_id"][0] if cp else partner_id
+            for l in odoo.search_read("sale.order.line", [("product_id", "in", [p["id"] for p in ps]), ("order_id.partner_id.commercial_partner_id", "=", cp),
+                                                          ("state", "=", "sale")], ["product_id", "price_unit", "order_id", "create_date"], T, limit=200, order="create_date desc"):
+                ult.setdefault(l["product_id"][0], {"precio": l["price_unit"], "pedido": l["order_id"][1], "fecha": (l["create_date"] or "")[:10]})
+        out = [{"id": p["id"], "nombre": p["display_name"], "pvp": p["list_price"], "ultimo": ult.get(p["id"])} for p in ps]
+        out.sort(key=lambda x: (x["ultimo"] is None, x["nombre"]))
+        return out
+
     @app.post("/api/cuadre/crear")
     async def cuadre_crear(request: Request):
         """Crea en INGRAF el pedido de un trabajo que no estaba en Odoo: {clave, partner_id, shipping_id?, ord?, fecha, lineas:[{nombre,cant,precio}], servir, coste?}.
@@ -387,7 +410,7 @@ Responde SOLO con JSON: [{"ref": "PED-xxx", "cliente": "...", "que": "...", "odo
         ol = []
         for i, l in enumerate(lineas):
             cant = float(l["cant"])
-            v = {"product_id": prod[0]["id"], "name": l["nombre"].strip(), "product_uom_qty": cant, "price_unit": float(l.get("precio") or 0)}
+            v = {"product_id": int(l.get("product_id") or 0) or prod[0]["id"], "name": l["nombre"].strip(), "product_uom_qty": cant, "price_unit": float(l.get("precio") or 0)}
             if i == 0 and coste:
                 v["purchase_price"] = round(coste / cant, 4)
             ol.append([0, 0, v])
