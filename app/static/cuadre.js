@@ -30,23 +30,28 @@ function cuPinta() {
           .map(([k, t]) => `<button class="btn cu-f" data-f="${k}" style="${CU.filtro === k ? 'background:#4c1d70;color:#fff' : ''}">${t}</button>`).join('')}
         <input id="cu-q" placeholder="buscar población, artículo, ORD…" value="${escH(CU.q)}" style="flex:1;min-width:200px">
       </div></div>
-    <table class="tbl" style="width:100%;font-size:.9em"><thead><tr><th>Fecha</th><th>Origen</th><th>Cliente / población</th><th>Qué</th><th>ORD</th><th>Coste prov.</th><th>Situación</th><th>Marca</th></tr></thead><tbody>
-    ${vis.map(r => `<tr data-k="${escH(r.clave)}">
-      <td style="white-space:nowrap">${escH(fdate(r.fecha))}</td>
-      <td>${escH(r.origen)}</td>
-      <td><b>${escH(r.cliente)}</b></td>
-      <td>${escH(r.que)}${r.nota ? `<br><small class="muted">${escH(r.nota)}</small>` : ''}${r.asunto ? `<br><small class="muted">✉️ ${escH(r.asunto)}</small>` : ''}</td>
-      <td>${escH(r.ord)}</td>
-      <td style="text-align:right;white-space:nowrap">${r.coste != null && r.coste !== '' ? eur(+r.coste) : ''}</td>
-      <td>${r.situacion === 'en_odoo_sin_facturar' ? `<span class="mk mk-rec">En Odoo sin facturar</span>` : r.situacion === 'dudoso' ? '<span class="mk">Dudoso</span>' : '<span class="mk mk-rec">No está en Odoo</span>'}
-        ${r.odoo ? `<br><small>${escH(r.odoo)}</small>` : ''}</td>
-      <td><select class="cu-m">${CU_MARCAS.map(([k, t]) => `<option value="${k}" ${(r.marca || '') === k ? 'selected' : ''}>${t}</option>`).join('')}</select>
-        <input class="cu-n" placeholder="nota" value="${escH(r.mi_nota)}" style="width:100%;box-sizing:border-box;margin-top:3px"></td></tr>`).join('')
-      || '<tr><td colspan="8" class="muted">Nada en este filtro</td></tr>'}
-    </tbody></table>`;
+    <div style="display:flex;flex-direction:column;gap:8px">
+    ${vis.map(r => `<div class="cu-r" data-k="${escH(r.clave)}" style="background:#fff;border:1px solid #e4e1da;border-left:4px solid ${r.marca === 'facturar' ? '#e8590c' : r.marca === 'facturado' ? '#1e9e4a' : r.marca === 'no_se_hizo' ? '#999' : '#4c1d70'};border-radius:10px;padding:10px 12px;display:grid;grid-template-columns:minmax(0,1fr) 230px;gap:12px;align-items:start">
+      <div style="min-width:0">
+        <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:baseline">
+          <b style="font-size:1.05em">${escH(r.cliente)}</b>
+          <span class="muted">${escH(fdate(r.fecha))} · ${escH(r.origen)}</span>
+          ${r.ord ? `<span class="mk mk-env">${escH(r.ord)}</span>` : ''}
+          ${r.coste != null && r.coste !== '' ? `<span class="mk">coste proveedor ${eur(+r.coste)}</span>` : ''}
+          ${r.situacion === 'en_odoo_sin_facturar' ? '<span class="mk mk-rec">En Odoo sin facturar</span>' : r.situacion === 'dudoso' ? '<span class="mk">Dudoso</span>' : '<span class="mk mk-rec">No está en Odoo</span>'}
+        </div>
+        <div style="margin-top:4px">${escH(r.que)}</div>
+        ${r.odoo ? `<div style="margin-top:2px;font-size:.9em">🔗 Odoo: <b>${escH(r.odoo)}</b></div>` : ''}
+        ${r.nota ? `<div class="muted" style="margin-top:2px;font-size:.88em">${escH(r.nota)}</div>` : ''}
+        ${r.asunto ? `<div class="muted" style="margin-top:2px;font-size:.85em">✉️ ${escH(r.asunto)}</div>` : ''}
+      </div>
+      <div><select class="cu-m" style="width:100%">${CU_MARCAS.map(([k, t]) => `<option value="${k}" ${(r.marca || '') === k ? 'selected' : ''}>${t}</option>`).join('')}</select>
+        <input class="cu-n" placeholder="nota (p.ej. S03110 o factura)" value="${escH(r.mi_nota)}" style="width:100%;box-sizing:border-box;margin-top:4px"></div>
+    </div>`).join('') || '<p class="muted">Nada en este filtro</p>'}
+    </div>`;
   box.querySelectorAll('.cu-f').forEach(b => b.onclick = () => { CU.filtro = b.dataset.f; cuPinta(); });
   const qi = $('#cu-q'); qi.oninput = () => { CU.q = qi.value; clearTimeout(qi._t); qi._t = setTimeout(() => { const p = qi.selectionStart; cuPinta(); const n = $('#cu-q'); n.focus(); n.setSelectionRange(p, p); }, 350); };
-  box.querySelectorAll('tr[data-k]').forEach(tr => {
+  box.querySelectorAll('.cu-r[data-k]').forEach(tr => {
     const r = CU.filas.find(x => x.clave === tr.dataset.k);
     const guarda = async () => {
       r.marca = tr.querySelector('.cu-m').value; r.mi_nota = tr.querySelector('.cu-n').value;
