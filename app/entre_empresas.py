@@ -130,11 +130,11 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard):
             mids = [m for p in pk for m in p["move_ids"]]
             mv = odoo.search_read("stock.move", [("id", "in", mids), ("state", "=", "done")], ["picking_id", "quantity", "sale_line_id"], company_ids=cids) if mids else []
             slids = [m["sale_line_id"][0] for m in mv if m.get("sale_line_id")]
-            sl = {l["id"]: l for l in odoo.search_read("sale.order.line", [("id", "in", slids)], ["price_unit", "discount"], company_ids=cids)} if slids else {}
+            sl = {l["id"]: l for l in odoo.search_read("sale.order.line", [("id", "in", slids)], ["price_unit", "discount", "qty_delivered"], company_ids=cids)} if slids else {}
             imp = {}
             for m in mv:
                 l = sl.get((m.get("sale_line_id") or [0])[0])
-                if l:
+                if l and (l.get("qty_delivered") or 0) > 0:   # una línea quitada (devuelta) no suma
                     imp[m["picking_id"][0]] = imp.get(m["picking_id"][0], 0) + m["quantity"] * l["price_unit"] * (1 - (l.get("discount") or 0) / 100)
             with con() as c:   # servicios añadidos desde el panel a un albarán: suman en su importe
                 ext = {r["sale_line_id"]: r["picking_id"] for r in c.execute("SELECT sale_line_id, picking_id FROM lineas_extra")}
@@ -309,7 +309,8 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard):
                 raise HTTPException(404, "No encuentro el albarán")
             mv = odoo.search_read("stock.move", [("picking_id", "=", pid), ("state", "=", "done")], ["product_id", "quantity", "product_uom", "sale_line_id"], company_ids=TODAS)
             slids = [m["sale_line_id"][0] for m in mv if m.get("sale_line_id")]
-            sl = {l["id"]: l for l in odoo.search_read("sale.order.line", [("id", "in", slids)], ["price_unit", "discount", "name", "product_id"], company_ids=TODAS)} if slids else {}
+            sl = {l["id"]: l for l in odoo.search_read("sale.order.line", [("id", "in", slids)], ["price_unit", "discount", "name", "product_id", "qty_delivered"], company_ids=TODAS)} if slids else {}
+            mv = [m for m in mv if not m.get("sale_line_id") or (sl.get(m["sale_line_id"][0]) or {}).get("qty_delivered", 1) > 0]   # sin las líneas quitadas (devueltas)
             # explicación de cada artículo: el texto propio de la línea (p. ej. de quién es el sello) y las notas que tiene debajo en el pedido
             notas = {}
             if pk[0].get("sale_id"):
@@ -436,7 +437,13 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard):
                     raise HTTPException(404, "Esa línea no es de este pedido")
                 if (l[0].get("qty_invoiced") or 0) > 0:
                     raise HTTPException(400, "Esa línea ya está (en parte) facturada: el descuento se cambia en la factura")
-                odoo.call("sale.order.line", "write", [c], ids=[int(b["sale_line_id"])], vals={"discount": dto})
+                vals = {"discount": dto}
+                if b.get("precio") not in (None, ""):
+                    try:
+                        vals["price_unit"] = float(str(b["precio"]).replace(",", "."))
+                    except ValueError:
+                        raise HTTPException(400, "Precio no válido")
+                odoo.call("sale.order.line", "write", [c], ids=[int(b["sale_line_id"])], vals=vals)
             return {"ok": True}
         return guard(run)
 

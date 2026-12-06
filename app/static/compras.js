@@ -572,9 +572,10 @@ async function faVer(id, enl) {
       ${d.sale_id ? `<div style="margin:6px 0;display:flex;gap:6px;align-items:center;flex-wrap:wrap"><b>📄 ORD / nº pedido cliente</b>
         <input class="fa-ord" value="${escH(d.ord || '')}" placeholder="Ej. ORD12345" style="min-width:180px"> <button class="btn fa-ord-ok">Guardar ORD</button> <span class="muted fa-msg"></span></div>` : ''}
       <table class="co-t"><thead><tr><th>Artículo</th><th class="num">Cant.</th><th class="num">Precio</th><th class="num">Dto. %</th><th class="num">Importe</th></tr></thead><tbody>
-      ${d.lineas.map(l => `<tr><td>${escH(l.articulo)}${l.detalle ? `<div style="color:#5a4a7a;font-style:italic;white-space:pre-wrap;font-size:.92em">📝 ${escH(l.detalle)}</div>` : ''}</td><td class="num">${+l.cantidad} ${escH(l.ud)}</td><td class="num">${l.precio ? eur(l.precio) : '—'}</td>
+      ${d.lineas.map(l => `<tr><td>${escH(l.articulo)}${l.detalle ? `<div style="color:#5a4a7a;font-style:italic;white-space:pre-wrap;font-size:.92em">📝 ${escH(l.detalle)}</div>` : ''}</td><td class="num">${+l.cantidad} ${escH(l.ud)}</td>
+        <td class="num">${l.sale_line_id ? `<input type="number" min="0" step="0.0001" value="${+l.precio || ''}" placeholder="precio" data-slp="${l.sale_line_id}" style="width:84px;text-align:right${+l.precio ? '' : ';border-color:#e8590c;background:#fff4e6'}">` : (l.precio ? eur(l.precio) : '—')}</td>
         <td class="num">${l.sale_line_id ? `<input type="number" min="0" max="100" step="0.01" value="${+l.dto || 0}" data-sl="${l.sale_line_id}" style="width:64px;text-align:right">` : (l.dto ? l.dto + '%' : '')}</td>
-        <td class="num">${eur(l.importe)}</td></tr>`).join('')}
+        <td class="num">${eur(l.importe)} ${l.sale_line_id && d.sale_id ? `<a href="#" class="fa-del" data-sl="${l.sale_line_id}" data-n="${escH(l.articulo)}" title="Quitar esta línea del pedido" style="text-decoration:none;margin-left:4px">🗑</a>` : ''}</td></tr>`).join('')}
       </tbody></table><div class="det-tot"><b>Total sin IVA ${eur(d.total)}</b></div>
       ${d.sale_id ? `<div class="fa-add" style="margin-top:8px;border-top:1px dashed #ddd;padding-top:6px"><b>➕ Añadir un artículo que se quedó sin poner</b> <small class="muted">(se añade al pedido ${escH(d.pedido)} y se factura junto)</small>
         <input class="fa-aq" placeholder="nombre, referencia o código de barras" autocomplete="off" style="width:100%;box-sizing:border-box;margin-top:4px"><div class="fa-as"></div></div>` : ''}</div>`;
@@ -601,6 +602,22 @@ async function faVer(id, enl) {
     if (ok) ok.onclick = async () => { ok.disabled = true;
       try { await jpost(`/api/facturar/albaran/${id}/cambiar`, { ord: box.querySelector('.fa-ord').value }); box.querySelector('.fa-msg').textContent = '✅ ORD guardada'; }
       catch (e) { alertBox(e.message); } ok.disabled = false; };
+    const recarga = async () => {
+      box.hidden = true; await faVer(id, enl);
+      const nd = await api(`/api/facturar/albaran/${id}`);
+      FA.grupos.forEach(g => g.albaranes.forEach(a => { if (a.id === id) { a.importe = nd.total; g.total = g.albaranes.reduce((s, x) => s + x.importe, 0); } }));
+      faRes();
+    };
+    box.querySelectorAll('input[data-slp]').forEach(i => i.onchange = async () => {
+      const dto = box.querySelector(`input[data-sl="${i.dataset.slp}"]`);
+      try { await jpost(`/api/facturar/albaran/${id}/cambiar`, { sale_line_id: +i.dataset.slp, precio: i.value, dto: dto ? dto.value : 0 }); await recarga(); }
+      catch (e) { alertBox(e.message); }
+    });
+    box.querySelectorAll('.fa-del').forEach(a => a.onclick = async e => { e.preventDefault();
+      if (!confirm(`¿Quitar «${a.dataset.n}» del pedido ${d.pedido}?\n\nYa está servida: se deshace su entrega y no se facturará.`)) return;
+      try { await jpost(`/api/ventas/${d.sale_id}/lineas`, { accion: 'quitar', line_id: +a.dataset.sl }); await recarga(); }
+      catch (er) { alertBox(er.message); }
+    });
     box.querySelectorAll('input[data-sl]').forEach(i => i.onchange = async () => {
       try { await jpost(`/api/facturar/albaran/${id}/cambiar`, { sale_line_id: +i.dataset.sl, dto: i.value });
         box.hidden = true; await faVer(id, enl);
