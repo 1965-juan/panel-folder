@@ -131,6 +131,7 @@ def setup(app, *, odoo, data_dir, current_user, es_admin):
         ped = {x["id"]: x for x in d.get("ped") or []}
         with con() as c:
             en = [dict(r) for r in c.execute("SELECT * FROM enlaces WHERE so_id=?", (so_id,))]
+            ya_pedido = bool(c.execute("SELECT 1 FROM ya_pedidos WHERE so_id=?", (so_id,)).fetchone())
         lineas = {}
         for e in en:
             x = ped.get(e["gp_id"]) or {}
@@ -170,7 +171,7 @@ def setup(app, *, odoo, data_dir, current_user, es_admin):
                 etiqueta += f" ({ciudad})"
         except Exception:
             pass
-        return {"proveedores": provs, "lineas": lineas, "sugerido": sug, "web": WEB, "ultima_sync": ESTADO["ultima"], "etiqueta": etiqueta}
+        return {"proveedores": provs, "lineas": lineas, "sugerido": sug, "web": WEB, "ultima_sync": ESTADO["ultima"], "etiqueta": etiqueta, "ya_pedido": ya_pedido}
 
     def _reordenar_una_vez():
         """Los pedidos creados desde el panel antes de este arreglo quedaron al final de la lista de GestProv:

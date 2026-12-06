@@ -262,8 +262,12 @@ async function dGestProv(c, d) {
     });
   });
   const pie = document.createElement('tr');
-  pie.innerHTML = `<td colspan="5" style="font-size:.85em" class="muted">GestProv se sincroniza cada mañana${g.ultima_sync ? ` (última: ${escH(g.ultima_sync)})` : ''} · <a href="#" class="lnk gp-sync">🔄 sincronizar ahora</a></td>`;
+  pie.innerHTML = `<td colspan="5" style="font-size:.85em" class="muted">GestProv se sincroniza cada mañana${g.ultima_sync ? ` (última: ${escH(g.ultima_sync)})` : ''} · <a href="#" class="lnk gp-sync">🔄 sincronizar ahora</a>
+    ${d.estado === 'sale' ? ` · <a href="#" class="lnk gp-ya-d" style="font-weight:600">${g.ya_pedido ? '↩️ quitar «ya pedido a proveedor»' : '✅ Ya está pedido a proveedor (por otro medio o de antes)'}</a>` : ''}</td>`;
   $('#d-lines tbody').appendChild(pie);
+  const yd = pie.querySelector('.gp-ya-d');
+  if (yd) yd.onclick = async e => { e.preventDefault();
+    try { await jpost('/api/gestprov/ya_pedido', { so_id: c.id, si: !g.ya_pedido }); alertBox(g.ya_pedido ? 'Quitada la marca' : 'Marcado como ya pedido a proveedor'); openDetail(c); gpMarcas(); } catch (er) { alertBox(er.message); } };
   pie.querySelector('.gp-sync').onclick = async e => {
     e.preventDefault(); e.target.textContent = 'Sincronizando…';
     try { const r = await jpost('/api/gestprov/sincronizar', {}); alertBox(r.cambios.length ? r.cambios.join('\n') : 'GestProv: sin cambios'); openDetail(c); }
