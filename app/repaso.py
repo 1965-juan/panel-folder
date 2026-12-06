@@ -133,6 +133,102 @@ def setup(app, *, data_dir, odoo, current_user, scope):
         except Exception as ex:
             st.update(fase="error", error=str(ex)[:300])
 
+    # ---------- GestProv: trabajos pedidos a proveedor que no están marcados como facturados ----------
+    PROMPT_GP = """Te paso trabajos de imprenta que pedimos a proveedores (GestProv: ref, fecha, estado, coste del proveedor, cliente : descripción)
+y los pedidos y facturas de venta en Odoo de esos clientes. Para CADA trabajo di si se lo hemos FACTURADO al cliente.
+Busca por cliente, artículo, cantidades y fechas (la venta suele ser de la misma semana o unas semanas después; FOVASA = Fobesa Medioambiente; nombres de
+poblaciones como «FACSA ONDA» son puntos de entrega de FACSA). estado: "facturado" | "en_odoo_sin_facturar" | "no_en_odoo" | "dudoso".
+Responde SOLO con JSON: [{"ref": "PED-xxx", "cliente": "...", "que": "...", "odoo": "S0xxxx / factura", "estado": "...", "nota": "..."}]"""
+
+    def catalogo_partners(nombres):
+        T = [1, 2, 3, 4, 5]
+        cps = set()
+        for n in nombres:
+            n = n.strip()
+            if len(n) < 3:
+                continue
+            alias = {"FOVASA": "fobesa", "MARRAXI": "facsa", "MARRATXI": "facsa"}.get(n.upper().split()[0], None)
+            for q in {alias, n, n.split()[0] if len(n.split()[0]) >= 4 else None} - {None}:
+                cps |= {p["commercial_partner_id"][0] for p in odoo.search_read("res.partner", [("name", "ilike", q)], ["commercial_partner_id"], T, limit=60)}
+        if not cps:
+            return ""
+        so = odoo.search_read("sale.order", [("partner_id.commercial_partner_id", "in", list(cps)), ("state", "!=", "cancel"), ("date_order", ">=", "2025-11-01")],
+                              ["name", "date_order", "partner_id", "partner_shipping_id", "invoice_status", "state", "invoice_ids", "amount_untaxed", "client_order_ref"], T, limit=1500)
+        sl = odoo.search_read("sale.order.line", [("order_id", "in", [s["id"] for s in so]), ("display_type", "=", False)], ["order_id", "name", "product_uom_qty"], T, limit=8000)
+        inv_ids = list({i for s in so for i in s["invoice_ids"]})
+        inv = {i["id"]: i["name"] for i in odoo.search_read("account.move", [("id", "in", inv_ids), ("state", "=", "posted")], ["name"], T)} if inv_ids else {}
+        lin = {}
+        for l in sl:
+            nom = re.sub(r"\s+", " ", l["name"] or "")[:60]
+            lin.setdefault(l["order_id"][0], []).append(f"{nom} x{l['product_uom_qty']:g}")
+        filas = []
+        for s in sorted(so, key=lambda x: x["date_order"]):
+            fac = ", ".join(inv[i] for i in s["invoice_ids"] if i in inv)
+            est = ("FACTURADO " + fac) if s["invoice_status"] == "invoiced" or fac else ("presupuesto" if s["state"] in ("draft", "sent") else "SIN FACTURAR")
+            filas.append(f"{s['name']} | {s['date_order'][:10]} | {s['partner_id'][1][:30]} → {(s.get('partner_shipping_id') or [0, ''])[1][-25:]} | {s['amount_untaxed']:.2f}€ | {est} | " + "; ".join(lin.get(s["id"], [])[:6]))
+        sueltas = odoo.search_read("account.move", [("commercial_partner_id", "in", list(cps)), ("move_type", "=", "out_invoice"), ("state", "=", "posted"),
+                                                    ("invoice_origin", "=", False), ("invoice_date", ">=", "2025-11-01")], ["id", "name", "invoice_date", "amount_untaxed", "partner_id"], T, limit=300)
+        if sueltas:
+            sll = odoo.search_read("account.move.line", [("move_id", "in", [s["id"] for s in sueltas]), ("display_type", "=", "product")], ["move_id", "name", "quantity"], T, limit=3000)
+            l2 = {}
+            for l in sll:
+                nom = re.sub(r"\s+", " ", l["name"] or "")[:60]
+                l2.setdefault(l["move_id"][0], []).append(f"{nom} x{l['quantity']:g}")
+            for f in sueltas:
+                filas.append(f"FACTURA SIN PEDIDO {f['name']} | {f['invoice_date']} | {f['partner_id'][1][:30]} | {f['amount_untaxed']:.2f}€ | " + "; ".join(l2.get(f["id"], [])[:6]))
+        return "\n".join(filas)
+
+    def trabajo_gp(k):
+        st = ESTADO[k]
+        try:
+            from .gestprov import URL, _de
+            j = http.get(URL + "?mask.fieldPaths=ped&mask.fieldPaths=p", timeout=60).json()
+            d = {a: _de(b) for a, b in (j.get("fields") or {}).items()}
+            provs = {p.get("id"): p.get("nombre") or p.get("name") or "" for p in d.get("p") or []}
+            hoy = time.strftime("%Y-%m-%d", time.localtime(time.time() - 7 * 86400))
+            items = [p for p in d.get("ped") or [] if p.get("estado") in ("delivered", "production") or (p.get("estado") == "pending" and (p.get("fechaCreacion") or "") <= hoy)]
+            items.sort(key=lambda p: ((p.get("descripcion") or "").split(":")[0].strip().upper(), p.get("fechaCreacion") or ""))
+            st.update(total=len(items))
+            res = []
+            grupos = {}
+            for p in items:
+                grupos.setdefault((p.get("descripcion") or "").split(":")[0].strip().upper()[:25], []).append(p)
+            hechos = 0
+            for cli, ps in grupos.items():
+                for i in range(0, len(ps), 10):
+                    lote = ps[i:i + 10]
+                    st.update(fase=f"repasando {cli} ({hechos + 1}-{hechos + len(lote)} de {len(items)})")
+                    cat = catalogo_partners([cli]) or "(no encuentro ese cliente en Odoo)"
+                    def fila(p):
+                        desc = re.sub(r"\s+", " ", p.get("descripcion") or "")[:200]
+                        return f"{p.get('ref')} | {p.get('fechaCreacion')} | {p.get('estado')} | coste {p.get('importe')} € | prov {provs.get(p.get('proveedorId'), '')} | {desc} | notas: {(p.get('notas') or '')[:80]}"
+                    u = "\n".join(fila(p) for p in lote)
+                    try:
+                        out = claude(PROMPT_GP + "\n\nVENTAS EN ODOO DE ESTE CLIENTE:\n" + cat, u)
+                    except Exception as ex:
+                        out = [{"ref": p.get("ref"), "estado": "error", "nota": str(ex)[:100]} for p in lote]
+                    gp = {p.get("ref") + "|" + (p.get("fechaCreacion") or ""): p for p in lote}
+                    for o in out:
+                        src = next((p for p in lote if p.get("ref") == o.get("ref")), None)
+                        if src:
+                            o.update(fecha=src.get("fechaCreacion"), gp_estado=src.get("estado"), coste=src.get("importe"), descripcion=(src.get("descripcion") or "")[:160])
+                    res += out
+                    hechos += len(lote)
+                    st["hechos"] = hechos
+            st.update(fase="terminado", resultado=res, fin=time.strftime("%d/%m %H:%M"))
+            (data_dir / "repaso_gestprov.json").write_text(json.dumps(st, ensure_ascii=False))
+        except Exception as ex:
+            st.update(fase="error", error=str(ex)[:300])
+
+    @app.post("/api/repaso/gestprov")
+    async def repaso_gp(request: Request):
+        admin(request)
+        if ESTADO.get("gestprov", {}).get("fase", "").startswith(("repasando", "empezando")):
+            return {"ok": True, "ya": True}
+        ESTADO["gestprov"] = {"fase": "empezando", "hechos": 0, "total": 0, "inicio": time.strftime("%d/%m %H:%M")}
+        threading.Thread(target=trabajo_gp, args=("gestprov",), daemon=True).start()
+        return {"ok": True}
+
     def admin(request):
         u = current_user(request)
         _, dom = scope(u, "all")
