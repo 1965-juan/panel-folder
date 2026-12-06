@@ -620,7 +620,7 @@ function dAcciones(c, d) {
   if (c.model === 'sale.order') {   // escribir al cliente sobre su pedido, con el albarán con membrete o el pedido
     const albs = (d.albaranes || []).filter(a => a.estado !== 'cancel');
     h += `<div class="d-msg" style="border:1px solid var(--line,#e4e1da);border-radius:10px;padding:10px 12px;margin:10px 0">
-      ${d.pide_ord && (!d.su_ref || /^S\d{4,}$/i.test(d.su_ref)) ? `<button class="ac-go" id="m-ord" style="margin-right:6px">📄 Pedir la ORD al cliente</button>` : ''}<button class="btn" id="m-abre">✉️ Escribir al cliente</button>
+      ${(d.pide_ord || c.pide_ord) && !(d.ord || d.su_ref || c.su_ref || '').match(/^(?!S\d{4,}$)\S+/i) ? `<button class="ac-go" id="m-ord" style="margin-right:6px">📄 Pedir la ORD al cliente</button>` : ''}<button class="btn" id="m-abre">✉️ Escribir al cliente</button>
       <div id="m-form" hidden style="margin-top:8px">
         <div style="margin:4px 0"><b>Para</b><div id="m-lista"><small class="muted">Cargando los emails del cliente…</small></div>
         <label style="display:block;margin:4px 0">Otro email <input style="width:100%;box-sizing:border-box" id="m-para" placeholder="persona que compra (puedes poner varios separados por coma)"></label>
