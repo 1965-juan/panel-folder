@@ -245,11 +245,11 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard):
                     if ext:
                         try:
                             sls = odoo.search_read("sale.order.line", [("id", "in", ext), ("qty_to_invoice", ">", 0)],
-                                                   ["product_id", "name", "qty_to_invoice", "price_unit", "discount", "tax_id", "order_id"], company_ids=TODAS)
+                                                   ["product_id", "name", "qty_to_invoice", "price_unit", "discount", "tax_ids", "order_id"], company_ids=TODAS)
                             for s in sls:
                                 odoo.call("account.move", "write", TODAS, ids=[inv[0]], vals={"invoice_line_ids": [[0, 0, {
                                     "product_id": s["product_id"][0], "name": s["name"], "quantity": s["qty_to_invoice"], "price_unit": s["price_unit"],
-                                    "discount": s.get("discount") or 0, "tax_ids": [[6, 0, s.get("tax_id") or []]], "sale_line_ids": [[6, 0, [s["id"]]]]}]]})
+                                    "discount": s.get("discount") or 0, "tax_ids": [[6, 0, s.get("tax_ids") or []]], "sale_line_ids": [[6, 0, [s["id"]]]]}]]})
                             with lock, con() as c:
                                 c.execute(f"DELETE FROM lineas_extra WHERE sale_line_id IN ({','.join('?' * len(ext))})", ext)
                         except Exception as e:
