@@ -65,7 +65,7 @@ function tpDetalle(p) {
   const pend = p.facturas.filter(f => !f.cuadrada), hechas = p.facturas.filter(f => f.cuadrada);
   return `<div style="background:#fff;border:1px solid #e4e1da;border-radius:12px;padding:12px 14px">
     <div style="font-size:1.1em;font-weight:600;margin-bottom:8px;display:flex;gap:10px;align-items:center">${escH(p.nombre)}
-      <span style="font-size:.78em;font-weight:normal" title="El vencimiento de sus facturas se pone solo: fecha de factura + estos días">📅 Vence a <input type="number" min="0" step="1" class="tp-plazo" data-p="${p.id}" value="${p.plazo ?? ''}" placeholder="?" style="width:52px"> días fecha factura</span>
+      <span style="font-size:.78em;font-weight:normal" title="El vencimiento de sus facturas se pone solo: fecha de factura + estos días">📅 Vence a <input type="number" min="0" step="1" class="tp-plazo" data-p="${p.id}" value="${p.plazo ?? ''}" placeholder="?" style="width:52px"> días fecha factura (30/60/90 = mismo día del mes)</span>
       ${p.albaranes.length ? `<a class="lnk" style="font-size:.8em;font-weight:normal;margin-left:auto" href="${tpPedirFac(p)}">✉️ Pedirle las facturas que faltan</a>` : ''}</div>
     ${tpContab(p)}
     <div style="display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px">

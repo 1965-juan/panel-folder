@@ -254,7 +254,14 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard, es_admin, de
         dias = plazo_de(m[0]["partner_id"][0])
         if dias is None:
             return None
-        v = str(dt.date.fromisoformat(m[0]["invoice_date"]) + dt.timedelta(days=int(dias)))
+        f0, dias = dt.date.fromisoformat(m[0]["invoice_date"]), int(dias)
+        if dias and dias % 30 == 0:   # giros a 30/60/90: mismo día del mes que toque (7/12 -> 7/01)
+            import calendar
+            mm = f0.month - 1 + dias // 30
+            y, mo = f0.year + mm // 12, mm % 12 + 1
+            v = str(dt.date(y, mo, min(f0.day, calendar.monthrange(y, mo)[1])))
+        else:
+            v = str(f0 + dt.timedelta(days=dias))
         odoo.call("account.move", "write", [m[0]["company_id"][0]], ids=[mid], vals={"invoice_payment_term_id": False, "invoice_date_due": v})
         return v
 
