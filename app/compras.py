@@ -231,6 +231,33 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard, es_admin, de
                 return m
         return None
 
+    # --- plazo de pago de cada proveedor (días desde la fecha de factura): el vencimiento se pone solo ---
+    with con() as _c:
+        _c.execute("CREATE TABLE IF NOT EXISTS prov_plazo (partner_id INTEGER PRIMARY KEY, dias INTEGER, usuario TEXT, cuando REAL)")
+
+    def _comercial(pid):
+        r = odoo.search_read("res.partner", [("id", "=", pid)], ["commercial_partner_id"], company_ids=TODAS)
+        return r[0]["commercial_partner_id"][0] if r else pid
+
+    def plazo_de(pid):
+        if not pid:
+            return None
+        with con() as c:
+            r = c.execute("SELECT dias FROM prov_plazo WHERE partner_id IN (?, ?)", (pid, _comercial(pid))).fetchone()
+        return r["dias"] if r else None
+
+    def vence_auto(mid):
+        """Pone el vencimiento según el plazo del proveedor (si lo tiene configurado). Devuelve la fecha puesta o None."""
+        m = odoo.search_read("account.move", [("id", "=", mid)], ["partner_id", "invoice_date", "company_id", "state"], company_ids=TODAS)
+        if not m or not m[0]["partner_id"] or not m[0]["invoice_date"] or m[0]["state"] == "cancel":
+            return None
+        dias = plazo_de(m[0]["partner_id"][0])
+        if dias is None:
+            return None
+        v = str(dt.date.fromisoformat(m[0]["invoice_date"]) + dt.timedelta(days=int(dias)))
+        odoo.call("account.move", "write", [m[0]["company_id"][0]], ids=[mid], vals={"invoice_payment_term_id": False, "invoice_date_due": v})
+        return v
+
     def crear_factura_odoo(did, lec):
         """Crea la factura de proveedor en borrador en la empresa a la que va dirigido el PDF, con sus líneas, y adjunta el PDF."""
         with con() as c:
@@ -293,6 +320,10 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard, es_admin, de
         mid = odoo.call("account.move", "create", [cid], vals_list=[vals], context={"default_move_type": vals["move_type"]})
         mid = mid[0] if isinstance(mid, list) else mid
         poner_pdf("account.move", mid, r["nombre"] or "factura.pdf", (carpeta / r["fichero"]).read_bytes(), [cid])
+        try:
+            vence_auto(mid)
+        except Exception:
+            pass
         with lock, con() as c:
             c.execute("UPDATE docs SET empresa=?, estado='en_odoo', odoo_model='account.move', odoo_id=? WHERE id=?", (cid, mid, did))
 
@@ -2414,6 +2445,10 @@ th{{background:#f6f1fb}}tr.mal td{{background:#fdecea}}ul{{margin:4px 0;padding-
                 mid = mid[0] if isinstance(mid, list) else mid
                 poner_pdf("account.move", mid, r["nombre"] or "factura.pdf", (carpeta / r["fichero"]).read_bytes(), [emp])
             try:
+                vence_auto(mid)
+            except Exception:
+                pass
+            try:
                 lec = json.loads(r["lectura"] or "{}")
             except Exception:
                 lec = {}
@@ -2571,8 +2606,11 @@ th{{background:#f6f1fb}}tr.mal td{{background:#fdecea}}ul{{margin:4px 0;padding-
             emails = {p["id"]: p.get("email") or "" for p in odoo.search_read("res.partner", [("id", "in", list(provs))], ["email"], company_ids=TODAS)} if provs else {}
             # proveedores con facturas y sin ningún albarán pendiente ni pedido: son gastos (luz, renting, teléfono…), a validar aparte
             out = []
+            with con() as c:
+                plz = {r["partner_id"]: r["dias"] for r in c.execute("SELECT partner_id, dias FROM prov_plazo").fetchall()}
             for pv in provs.values():
                 pv["email"] = emails.get(pv["id"], "")
+                pv["plazo"] = plz.get(pv["id"])
                 pv.setdefault("contabilizadas", [])
                 pv["n_parejas"] = sum(1 for f in pv["contabilizadas"] if f["sugeridos"])
                 pend = [f for f in pv["facturas"] if not f["cuadrada"]]
@@ -2680,7 +2718,11 @@ th{{background:#f6f1fb}}tr.mal td{{background:#fdecea}}ul{{margin:4px 0;padding-
         _c.execute("CREATE TABLE IF NOT EXISTS fac_usadas (move_id INTEGER PRIMARY KEY, po_ids TEXT, usuario TEXT, cuando REAL)")
 
     def poner_vence(mid, vence):
-        if not vence:
+        if not vence:   # sin fecha a mano: la del plazo del proveedor
+            try:
+                vence_auto(mid)
+            except Exception:
+                pass
             return
         m = odoo.search_read("account.move", [("id", "=", mid)], ["company_id"], company_ids=TODAS)[0]
         odoo.call("account.move", "write", [m["company_id"][0]], ids=[mid], vals={"invoice_payment_term_id": False, "invoice_date_due": vence})
@@ -2767,7 +2809,46 @@ th{{background:#f6f1fb}}tr.mal td{{background:#fdecea}}ul{{margin:4px 0;padding-
             if not m:
                 raise HTTPException(400, "La factura ya no está en borrador")
             odoo.call("account.move", "write", [m[0]["company_id"][0]], ids=[m[0]["id"]], vals={"partner_id": int(b["partner_id"])})
+            try:
+                vence_auto(m[0]["id"])
+            except Exception:
+                pass
             return {"ok": True}
+        return guard(run)
+
+    @app.get("/api/compras/plazos")
+    async def plazos_lista(request: Request):
+        ctx(request, "all")
+        with con() as c:
+            rs = [dict(r) for r in c.execute("SELECT partner_id, dias, usuario, cuando FROM prov_plazo").fetchall()]
+        if rs:
+            nom = {p["id"]: p["name"] for p in odoo.search_read("res.partner", [("id", "in", [r["partner_id"] for r in rs])], ["name"], company_ids=TODAS)}
+            for r in rs:
+                r["nombre"] = nom.get(r["partner_id"], "?")
+        return sorted(rs, key=lambda r: r["nombre"])
+
+    @app.post("/api/compras/plazos")
+    async def plazos_poner(request: Request):
+        """{partner_id, dias}: plazo de pago del proveedor (días desde la fecha de factura). dias vacío = quitarlo.
+        Se aplica a sus facturas en borrador y, desde ahora, a las que entren."""
+        u, _ = ctx(request, "all")
+        b = await request.json()
+        pid = int(b.get("partner_id") or 0)
+        if not pid:
+            raise HTTPException(400, "Falta el proveedor")
+        d = b.get("dias")
+
+        def run():
+            cp = _comercial(pid)
+            with lock, con() as c:
+                if d in (None, ""):
+                    c.execute("DELETE FROM prov_plazo WHERE partner_id IN (?, ?)", (pid, cp))
+                    return {"ok": True, "aplicadas": 0}
+                c.execute("INSERT OR REPLACE INTO prov_plazo VALUES (?,?,?,?)", (cp, max(0, int(d)), u, time.time()))
+            bor = odoo.search_read("account.move", [("partner_id", "child_of", cp), ("move_type", "in", ["in_invoice", "in_refund"]), ("state", "=", "draft")],
+                                   ["id"], company_ids=TODAS, limit=200)
+            n = sum(1 for m in bor if vence_auto(m["id"]))
+            return {"ok": True, "aplicadas": n}
         return guard(run)
 
     @app.post("/api/compras/tablero/sin_cruzar")

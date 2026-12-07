@@ -42,7 +42,10 @@ function tpPinta() {
     </div>
     <div id="tp-det">${sel ? tpDetalle(sel) : '<p class="muted">Elige un proveedor</p>'}</div>
   </div>
-  ${tpGastos()}`;
+  ${tpGastos()}
+  <details id="tp-plz" style="margin-top:14px;background:#fff;border:1px solid #e4e1da;border-radius:12px;padding:8px 14px"><summary style="cursor:pointer;font-weight:600">📅 Plazos de pago de los proveedores</summary><div id="tp-plz-b"><p class="muted">Cargando…</p></div></details>`;
+  $('#tp-plz').ontoggle = () => { if ($('#tp-plz').open) tpPlazos(); };
+  tpPlazoEventos(box);
   box.querySelectorAll('.tp-p').forEach(d => d.onclick = () => { TP_SEL = +d.dataset.id; tpPinta(); });
   box.querySelectorAll('.tp-ic').forEach(b => b.onclick = () => { TP_IC = b.dataset.v === '1'; TP_SEL = null; tpPinta(); });
   const bt = $('#tp-todas');
@@ -62,6 +65,7 @@ function tpDetalle(p) {
   const pend = p.facturas.filter(f => !f.cuadrada), hechas = p.facturas.filter(f => f.cuadrada);
   return `<div style="background:#fff;border:1px solid #e4e1da;border-radius:12px;padding:12px 14px">
     <div style="font-size:1.1em;font-weight:600;margin-bottom:8px;display:flex;gap:10px;align-items:center">${escH(p.nombre)}
+      <span style="font-size:.78em;font-weight:normal" title="El vencimiento de sus facturas se pone solo: fecha de factura + estos días">📅 Vence a <input type="number" min="0" step="1" class="tp-plazo" data-p="${p.id}" value="${p.plazo ?? ''}" placeholder="?" style="width:52px"> días fecha factura</span>
       ${p.albaranes.length ? `<a class="lnk" style="font-size:.8em;font-weight:normal;margin-left:auto" href="${tpPedirFac(p)}">✉️ Pedirle las facturas que faltan</a>` : ''}</div>
     ${tpContab(p)}
     <div style="display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px">
@@ -111,7 +115,7 @@ function tpEventos(p) {
     if (!fr) return msg('Elige la factura');
     if (!pos.length) return msg('Marca los albaranes que lleva la factura');
     const fid = +fr.value, body = { factura_id: fid, pedido_ids: pos, base_factura: det.querySelector(`.tp-base[data-f="${fid}"]`).value, vence: det.querySelector(`.tp-vence[data-f="${fid}"]`).value };
-    if (!body.vence && !confirm('La factura no tiene vencimiento: no saldrá en Vencimientos hasta que se lo pongas. ¿Seguir?')) return;
+    if (!body.vence && (TP.proveedores.find(p => p.id === TP_SEL) || {}).plazo == null && !confirm('La factura no tiene vencimiento: no saldrá en Vencimientos hasta que se lo pongas. ¿Seguir?')) return;
     cua.disabled = true; cua.textContent = 'Cuadrando…';
     try {
       let r = await jpost('/api/compras/tablero/cuadrar', body);
@@ -238,4 +242,32 @@ async function tpCorreo() {
       catch (er) { alertBox(er.message); e.target.disabled = false; }
     };
   } catch (e) { }
+}
+
+function tpPlazoEventos(box) {
+  box.querySelectorAll('.tp-plazo').forEach(i => i.onchange = async () => {
+    try { const r = await jpost('/api/compras/plazos', { partner_id: +i.dataset.p, dias: i.value });
+      const p = TP.proveedores.find(x => x.id === +i.dataset.p); if (p) p.plazo = i.value === '' ? null : +i.value;
+      alertBox(i.value === '' ? 'Plazo quitado' : `✅ Plazo guardado: ${i.value} días desde la fecha de factura` + (r.aplicadas ? ` · aplicado a ${r.aplicadas} factura(s) en borrador` : ''));
+      tpOpen();
+    } catch (e) { alertBox(e.message); }
+  });
+}
+async function tpPlazos() {
+  const b = $('#tp-plz-b');
+  try { const l = await api('/api/compras/plazos');
+    b.innerHTML = `<p class="muted" style="font-size:.88em">Cada factura que entre de estos proveedores (por correo, subida o a mano) lleva el vencimiento puesto solo: fecha de factura + sus días, y aparece en Vencimientos. Al cambiar un plazo se recalculan sus facturas en borrador.</p>
+      <table style="font-size:.9em;border-collapse:collapse">${l.map(r => `<tr><td style="padding:3px 10px 3px 0">${escH(r.nombre)}</td><td><input type="number" min="0" class="tp-plazo" data-p="${r.partner_id}" value="${r.dias}" style="width:56px"> días</td>
+        <td><a href="#" class="lnk tp-plz-x" data-p="${r.partner_id}" style="font-size:.85em">quitar</a></td></tr>`).join('') || '<tr><td class="muted">Aún no hay ninguno</td></tr>'}</table>
+      <div style="margin-top:8px;display:flex;gap:6px;align-items:center;flex-wrap:wrap">Añadir: <input id="tp-plz-q" type="search" placeholder="Buscar proveedor…" style="width:220px"><select id="tp-plz-s"></select>
+        <input id="tp-plz-d" type="number" min="0" placeholder="días" style="width:64px"><button class="btn" id="tp-plz-g">Guardar</button></div>`;
+    tpPlazoEventos(b);
+    b.querySelectorAll('.tp-plz-x').forEach(a => a.onclick = async e => { e.preventDefault(); await jpost('/api/compras/plazos', { partner_id: +a.dataset.p, dias: '' }); tpPlazos(); });
+    let t; $('#tp-plz-q').oninput = e => { clearTimeout(t); t = setTimeout(async () => {
+      const r = await api('/api/compras/proveedores?q=' + encodeURIComponent(e.target.value.trim()));
+      $('#tp-plz-s').innerHTML = r.map(p => `<option value="${p.id}">${escH(p.display_name)}</option>`).join(''); }, 300); };
+    $('#tp-plz-g').onclick = async () => { const pid = +$('#tp-plz-s').value, d = $('#tp-plz-d').value;
+      if (!pid || d === '') return alertBox('Elige proveedor y días');
+      try { const r = await jpost('/api/compras/plazos', { partner_id: pid, dias: d }); alertBox(`✅ Guardado` + (r.aplicadas ? ` · aplicado a ${r.aplicadas} borrador(es)` : '')); tpPlazos(); } catch (e) { alertBox(e.message); } };
+  } catch (e) { b.innerHTML = `<p class="err">${escH(e.message)}</p>`; }
 }
