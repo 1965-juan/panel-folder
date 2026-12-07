@@ -93,7 +93,7 @@ Ejemplo:
 111050502|1110505|1|Rotulador permanente Edding 300 negro
 |||Papel adhesivo A4 hoja completa"""}],
                    max_tokens=6000)
-            txt = (r.get("content") or [{}])[0].get("text", "")
+            txt = "\n".join(c.get("text", "") for c in (r.get("content") or []) if c.get("type") == "text")
             datos = []
             for fila in txt.splitlines():
                 if fila.count("|") < 3:
