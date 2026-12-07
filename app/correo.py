@@ -127,10 +127,10 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard):
                     nota = r
             except Exception as e:
                 nota = (nota + f" · No se pudo apuntar en Vencimientos: {e}")[:380]
-        # facturas / albaranes de proveedor en PDF -> Bandeja de Compras
-        # ahora se pasan a mano con el botón 🧾 de la lista (así se decide qué entra en Compras)
-        if False and clase in ("factura_proveedor", "albaran_proveedor") and getattr(app.state, "compras_alta", None):
-            pasados = 0
+        # FACTURAS de proveedor en PDF -> Compras: se leen y quedan en borrador en Odoo, y salen en el Cuadre por proveedor.
+        # (los albaranes se siguen pasando a mano; y nunca lo que enviamos nosotros mismos)
+        pasados = 0
+        if clase == "factura_proveedor" and not propio(m["de"]) and getattr(app.state, "compras_alta", None):
             for a in adj:
                 if a.get("doc_id") or not a["nombre"].lower().endswith(".pdf"):
                     continue
@@ -141,11 +141,11 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard):
                 except Exception:
                     pass
             if pasados:
-                nota = f"{pasados} PDF pasado(s) a la Bandeja de Compras"
+                nota = f"Factura pasada a Compras: sale en el Cuadre por proveedor ({pasados} PDF)"
         with lock, con() as c:
             c.execute("UPDATE mensajes SET clase=?, urgencia=?, resumen=?, que_hacer=?, adjuntos=?, estado=? WHERE id=?",
                       (clase, d.get("urgencia") or "media", (d.get("resumen") or "")[:400], (nota + (f" · Plazo: {d['plazo']}" if d.get("plazo") else ""))[:400],
-                       json.dumps(adj, ensure_ascii=False), "hecho" if clase == "publicidad" else "nuevo", mid))
+                       json.dumps(adj, ensure_ascii=False), "hecho" if clase == "publicidad" or pasados else "nuevo", mid))
 
     @app.post("/api/correo/entrada")
     async def entrada(request: Request):
@@ -435,6 +435,50 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard):
             for i in ids:
                 c.execute("UPDATE mensajes SET estado=?, usuario=?, recordar=? WHERE id=?", (e, u, rec, i))
         return {"ok": True, "n": len(ids)}
+
+    PROPIOS = ("foldercastellon.es", "foldercastellon.com", "foldercs.es", "distripluslevante.es", "logipaper", "ingraf")
+
+    def propio(de):
+        return any(p in (de or "").lower() for p in PROPIOS)
+
+    def facturas_sin_pasar():
+        with con() as c:
+            rs = c.execute("SELECT id, de, adjuntos FROM mensajes WHERE clase='factura_proveedor' AND estado != 'descartado'").fetchall()
+        out = []
+        for r in rs:
+            adj = json.loads(r["adjuntos"] or "[]")
+            if not propio(r["de"]) and any((a.get("nombre") or "").lower().endswith(".pdf") and not a.get("doc_id") for a in adj):
+                out.append(r["id"])
+        return out
+
+    @app.get("/api/correo_facturas/pendientes")
+    def facturas_sin_pasar_n(request: Request):
+        current_user(request)
+        return {"n": len(facturas_sin_pasar())}
+
+    @app.post("/api/correo_facturas/pasar")
+    def facturas_a_compras(request: Request):
+        """Todas las facturas de proveedor que han llegado por correo y aún no están en Compras: se pasan (se leen de 3 en 3 en segundo plano)."""
+        u = current_user(request)
+        alta = getattr(app.state, "compras_alta", None)
+        if not alta:
+            raise HTTPException(400, "El módulo de Compras no está disponible")
+        n, err = 0, []
+        for mid in facturas_sin_pasar():
+            with con() as c:
+                r = c.execute("SELECT adjuntos FROM mensajes WHERE id=?", (mid,)).fetchone()
+            adj = json.loads(r["adjuntos"] or "[]")
+            for a in adj:
+                if (a.get("nombre") or "").lower().endswith(".pdf") and not a.get("doc_id"):
+                    try:
+                        a["doc_id"] = alta(a["nombre"], (carpeta / a["fichero"]).read_bytes(), "factura", DISTRI, u)
+                        n += 1
+                    except Exception as e:
+                        err.append(f"{a['nombre']}: {e}"[:120])
+            with lock, con() as c:
+                c.execute("UPDATE mensajes SET adjuntos=?, estado='hecho', usuario=?, que_hacer=? WHERE id=?",
+                          (json.dumps(adj, ensure_ascii=False), u, "Factura pasada a Compras (Cuadre por proveedor)", mid))
+        return {"ok": True, "pdfs": n, "errores": err}
 
     @app.post("/api/correo/{mid}/a_compras")
     async def a_compras(mid: str, request: Request):

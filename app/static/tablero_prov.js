@@ -2,7 +2,7 @@
 let TP = null, TP_SEL = null, TP_IC = false;
 const tpEur = n => eur(+n || 0);
 const tpPdf = id => id ? `<a href="${ODOO}/web/content/${id}" target="_blank" rel="noopener">📄 PDF</a>` : '';
-const tpSem = { naranja: ['#e8590c', 'por cuadrar'], rojo: ['#c92a2a', 'revisar'], gris: ['#868e96', 'sin factura aún'], verde: ['#2b8a3e', 'al día'] };
+const tpSem = { naranja: ['#e8590c', 'por cuadrar'], azul: ['#1971c2', 'ya facturado en Odoo: enlazar'], rojo: ['#c92a2a', 'revisar'], gris: ['#868e96', 'sin factura aún'], verde: ['#2b8a3e', 'al día'] };
 
 async function tpOpen() {
   const box = $('#co-cua');
@@ -21,6 +21,9 @@ function tpPinta() {
   <div style="display:flex;gap:10px;flex-wrap:wrap;margin:6px 0 12px">
     ${[['Albaranes sin factura', `${R.albaranes} · ${tpEur(R.base_albaranes)}`], ['Facturas por cuadrar', R.facturas], ['Gastos por validar', R.gastos]]
       .map(([t, v]) => `<div style="background:#f3f0f7;border-radius:10px;padding:8px 14px;min-width:150px"><div class="muted" style="font-size:.85em">${t}</div><div style="font-size:1.25em;font-weight:600">${v}</div></div>`).join('')}
+    ${R.parejas ? `<div style="background:#e7f1fb;border-radius:10px;padding:8px 14px"><div class="muted" style="font-size:.85em">Ya facturados en Odoo sin enlazar</div>
+      <div style="font-weight:600">${R.alb_con_pareja} albaranes en ${R.parejas} facturas <button class="btn" id="tp-todas" style="margin-left:6px">✅ Enlazarlos todos</button></div></div>` : ''}
+    <div id="tp-correo" style="align-self:center"></div>
     <div style="align-self:center;margin-left:auto;font-size:.9em">Margen para validar aunque no cuadre:
       <input id="tp-tol" type="number" min="0" step="0.5" value="${TP.tolerancia}" style="width:64px"> €</div>
   </div>
@@ -42,15 +45,25 @@ function tpPinta() {
   ${tpGastos()}`;
   box.querySelectorAll('.tp-p').forEach(d => d.onclick = () => { TP_SEL = +d.dataset.id; tpPinta(); });
   box.querySelectorAll('.tp-ic').forEach(b => b.onclick = () => { TP_IC = b.dataset.v === '1'; TP_SEL = null; tpPinta(); });
+  const bt = $('#tp-todas');
+  if (bt) bt.onclick = async () => {
+    if (!confirm(`Se darán por facturados ${R.alb_con_pareja} albaranes que cuadran por importe con ${R.parejas} facturas ya contabilizadas en Odoo.\n\nRevisa antes algún proveedor si quieres. ¿Enlazar todos?`)) return;
+    bt.disabled = true; bt.textContent = 'Enlazando…';
+    try { const r = await jpost('/api/compras/tablero/ya_facturado', { todas: true }); alertBox(`✅ ${r.albaranes} albaranes dados por facturados con ${r.facturas} facturas`); tpOpen(); }
+    catch (e) { alertBox(e.message); bt.disabled = false; }
+  };
+  tpCorreo();
   $('#tp-tol').onchange = async e => { try { await jpost('/api/compras/tablero/tolerancia', { euros: e.target.value }); TP.tolerancia = +e.target.value; tpCalc(); } catch (er) { alertBox(er.message); } };
-  if (sel) tpEventos(sel);
+  if (sel) { tpEventos(sel); tpEventosContab(); }
   tpEventosGastos();
 }
 
 function tpDetalle(p) {
   const pend = p.facturas.filter(f => !f.cuadrada), hechas = p.facturas.filter(f => f.cuadrada);
   return `<div style="background:#fff;border:1px solid #e4e1da;border-radius:12px;padding:12px 14px">
-    <div style="font-size:1.1em;font-weight:600;margin-bottom:8px">${escH(p.nombre)}</div>
+    <div style="font-size:1.1em;font-weight:600;margin-bottom:8px;display:flex;gap:10px;align-items:center">${escH(p.nombre)}
+      ${p.albaranes.length ? `<a class="lnk" style="font-size:.8em;font-weight:normal;margin-left:auto" href="${tpPedirFac(p)}">✉️ Pedirle las facturas que faltan</a>` : ''}</div>
+    ${tpContab(p)}
     <div style="display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px">
       <div><div class="muted" style="font-size:.85em;margin-bottom:4px">📦 Albaranes recibidos sin factura</div>
         ${p.albaranes.map(a => `<label style="display:flex;gap:6px;align-items:center;border-bottom:1px solid #f0eef3;padding:5px 0;font-size:.9em;cursor:pointer">
@@ -144,4 +157,58 @@ function tpEventosGastos() {
       catch (e) { alertBox(e.message); ok.disabled = false; }
     };
   });
+}
+
+function tpPedirFac(p) {
+  const pend = p.albaranes.filter(a => !(p.contabilizadas || []).some(f => f.sugeridos.includes(a.id)));
+  const cuerpo = `Buenos días,\n\nNo nos constan las facturas de estos albaranes:\n\n${pend.map(a => `- Albarán ${a.albaran || '(sin nº)'} del ${coDate(a.fecha)}: ${tpEur(a.base)} + IVA`).join('\n')}\n\n¿Nos las podéis enviar, por favor? Si ya están facturadas, indicadnos el número de factura.\n\nGracias,\nFolder Castellón`;
+  return `mailto:${encodeURIComponent(p.email || '')}?subject=${encodeURIComponent('Facturas pendientes de recibir')}&body=${encodeURIComponent(cuerpo)}`;
+}
+
+function tpContab(p) {
+  const C = p.contabilizadas || [];
+  if (!C.length) return '';
+  const con = C.filter(f => f.sugeridos.length), sin = C.filter(f => !f.sugeridos.length);
+  const alb = id => p.albaranes.find(a => a.id === id) || {};
+  const fila = f => `<div class="tp-c" data-m="${f.id}" style="border:1px solid #cfe0f3;background:#f6faff;border-radius:8px;padding:7px 9px;margin-bottom:6px;font-size:.9em">
+      <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap"><b>Factura ${escH(f.numero)}</b> <span class="muted">${coDate(f.fecha)} · ${escH(f.empresa)} · ${escH(f.asiento)}</span>
+        ${f.pagada ? '<small style="color:#2b8a3e">pagada</small>' : ''} <b style="margin-left:auto">${tpEur(f.base)}</b> ${tpPdf(f.pdf)}</div>
+      <details ${f.sugeridos.length ? 'open' : ''} style="margin-top:4px"><summary class="muted" style="cursor:pointer">${f.sugeridos.length ? `Cuadra con ${f.sugeridos.length} albarán${f.sugeridos.length > 1 ? 'es' : ''}` : 'Elegir sus albaranes a mano'}</summary>
+        ${(f.sugeridos.length ? f.sugeridos.map(alb).concat(p.albaranes.filter(a => !f.sugeridos.includes(a.id))) : p.albaranes).map(a => `<label style="display:flex;gap:6px;padding:2px 0">
+          <input type="checkbox" class="tp-ca" value="${a.id}" data-b="${a.base}" ${f.sugeridos.includes(a.id) ? 'checked' : ''}>
+          <span style="flex:1">${escH(a.albaran || a.pedido)} <span class="muted">${escH(a.pedido)} · ${coDate(a.fecha)}</span></span><span>${tpEur(a.base)}</span></label>`).join('')}
+        <div style="display:flex;gap:6px;margin-top:4px;flex-wrap:wrap"><button class="btn tp-cok">✅ Son de esta factura: darlos por facturados</button>
+          <button class="btn tp-cno" title="Es de albaranes ya enlazados antes, o de un gasto">No es de ningún albarán pendiente</button><span class="tp-cmsg" style="font-weight:600"></span></div>
+      </details></div>`;
+  return `<div style="margin-bottom:12px"><div class="muted" style="font-size:.85em;margin-bottom:4px">📘 Facturas que contabilidad ya metió en Odoo sin enlazar a los albaranes</div>
+    ${con.map(fila).join('')}
+    ${sin.length ? `<details><summary class="muted" style="cursor:pointer;font-size:.88em">${sin.length} factura${sin.length > 1 ? 's' : ''} más sin pareja por importe</summary>${sin.map(fila).join('')}</details>` : ''}</div>`;
+}
+
+function tpEventosContab() {
+  document.querySelectorAll('.tp-c').forEach(d => {
+    const mid = +d.dataset.m, msg = d.querySelector('.tp-cmsg');
+    const go = async pos => {
+      try { await jpost('/api/compras/tablero/ya_facturado', { move_id: mid, pedido_ids: pos }); d.style.opacity = .45; msg.style.color = '#2b8a3e';
+        msg.textContent = pos.length ? `✓ ${pos.length} albarán${pos.length > 1 ? 'es' : ''} dado${pos.length > 1 ? 's' : ''} por facturado${pos.length > 1 ? 's' : ''}` : '✓ quitada';
+        setTimeout(tpOpen, 1200); }
+      catch (e) { msg.style.color = '#c92a2a'; msg.textContent = e.message; }
+    };
+    d.querySelector('.tp-cok').onclick = () => { const pos = [...d.querySelectorAll('.tp-ca:checked')].map(x => +x.value); if (!pos.length) { msg.textContent = 'Marca sus albaranes'; return; } go(pos); };
+    d.querySelector('.tp-cno').onclick = () => go([]);
+  });
+}
+
+async function tpCorreo() {
+  const b = $('#tp-correo'); if (!b) return;
+  try { const r = await api('/api/correo_facturas/pendientes'); if (!r.n) return;
+    b.innerHTML = `<button class="ac-go" id="tp-traer">📧 Traer ${r.n} factura${r.n > 1 ? 's' : ''} del correo</button>`;
+    $('#tp-traer').onclick = async e => {
+      e.target.disabled = true; e.target.textContent = 'Pasándolas…';
+      try { const x = await jpost('/api/correo_facturas/pasar', {});
+        b.innerHTML = `<span style="color:#2b8a3e;font-weight:600">✓ ${x.pdfs} PDF pasados: se están leyendo (de 3 en 3) y aparecerán aquí en unos minutos</span>${x.errores.length ? '<br><small class="err">' + escH(x.errores.join(' · ')) + '</small>' : ''}`;
+        setTimeout(tpOpen, 90000); }
+      catch (er) { alertBox(er.message); e.target.disabled = false; }
+    };
+  } catch (e) { }
 }

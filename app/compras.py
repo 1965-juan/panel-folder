@@ -120,6 +120,8 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard, es_admin, de
 
     LEYENDO = set()
 
+    SEM_LEER = threading.Semaphore(3)
+
     def leer_en_segundo_plano(did):
         if demo or did in LEYENDO:
             return
@@ -131,7 +133,8 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard, es_admin, de
                     r = c.execute("SELECT fichero, lectura FROM docs WHERE id=?", (did,)).fetchone()
                 if not r or r["lectura"]:
                     return
-                datos = leer_con_claude((carpeta / r["fichero"]).read_bytes(), _mime(r["fichero"]))
+                with SEM_LEER:   # de 3 en 3, para no saturar a Claude cuando entran muchas a la vez
+                    datos = leer_con_claude((carpeta / r["fichero"]).read_bytes(), _mime(r["fichero"]))
                 with lock, con() as c:
                     if datos.get("error"):
                         c.execute("UPDATE docs SET lectura=? WHERE id=?", (json.dumps({"error": str(datos["error"])[:300]}, ensure_ascii=False), did))
@@ -283,6 +286,9 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard, es_admin, de
 
     def alta_doc(nombre, datos, tipo, empresa, usuario):
         """Da de alta un PDF en la bandeja de Compras (lo usa también el correo) y lo manda a leer."""
+        rep = ya_subido(datos)
+        if rep:   # el mismo PDF ya está en la bandeja (llegó por otro correo o se subió a mano): no se duplica
+            return rep["id"]
         did = secrets.token_hex(8)
         (carpeta / f"{did}.pdf").write_bytes(datos)
         with lock, con() as c:
@@ -2356,8 +2362,10 @@ th{{background:#f6f1fb}}tr.mal td{{background:#fdecea}}ul{{margin:4px 0;padding-
         u_, _ = ctx(request, "all")
         if solo_albaranes(u_) or not es_admin(u_):
             raise HTTPException(403, "Solo administración y contabilidad")
+        return guard(datos_tablero)
 
-        def run():
+    def datos_tablero():
+        if True:
             hoy = dt.date.today()
             mias = {c["partner_id"][0] for c in odoo.search_read("res.company", [], ["partner_id"], company_ids=TODAS)}
             corte, ocultos = corte_y_ocultos()
@@ -2413,9 +2421,46 @@ th{{background:#f6f1fb}}tr.mal td{{background:#fdecea}}ul{{margin:4px 0;padding-
                     gastos.append(x)
                 else:
                     prov(f["partner_id"][0])["facturas"].append(x)
+            # facturas YA CONTABILIZADAS en Odoo sin enlazar a los albaranes (las metió contabilidad a mano): se proponen sus albaranes por importe
+            tol = tolerancia()
+            con_alb = [pv for pv in provs.values() if pv["albaranes"] and not pv["entre_empresas"]]
+            if con_alb:
+                with con() as c:
+                    usadas = {r["move_id"] for r in c.execute("SELECT move_id FROM fac_usadas").fetchall()}
+                desde = min(a["fecha"] for pv in con_alb for a in pv["albaranes"] if a["fecha"]) or str(hoy)
+                desde = str(dt.date.fromisoformat(desde) - dt.timedelta(days=10))
+                post = odoo.search_read("account.move", [("move_type", "in", ["in_invoice", "in_refund"]), ("state", "=", "posted"), ("invoice_date", ">=", desde),
+                                                         ("partner_id", "child_of", [pv["id"] for pv in con_alb]), ("invoice_origin", "in", [False, ""])],
+                                        ["partner_id", "ref", "name", "invoice_date", "invoice_date_due", "amount_untaxed", "amount_total", "move_type", "company_id", "payment_state"],
+                                        company_ids=TODAS, limit=1000)
+                post = [m for m in post if m["id"] not in usadas]
+                if post:
+                    enl = {l["move_id"][0] for l in odoo.search_read("account.move.line", [("move_id", "in", [m["id"] for m in post]), ("purchase_line_id", "!=", False)], ["move_id"], company_ids=TODAS)}
+                    post = [m for m in post if m["id"] not in enl]
+                    patt = {a["res_id"]: a["id"] for a in odoo.search_read("ir.attachment", [("res_model", "=", "account.move"), ("res_id", "in", [m["id"] for m in post]),
+                                                                                             ("mimetype", "=", "application/pdf")], ["res_id"], company_ids=TODAS)}
+                    pc = {p["id"]: p["commercial_partner_id"][0] for p in odoo.search_read("res.partner", [("id", "in", list({m["partner_id"][0] for m in post}))], ["commercial_partner_id"], company_ids=TODAS)}
+                    for pv in con_alb:
+                        mias_f = sorted([m for m in post if pc.get(m["partner_id"][0]) == pv["id"]], key=lambda m: m["invoice_date"])
+                        libres = {a["id"]: a for a in pv["albaranes"]}
+                        lista = []
+                        for m in mias_f:
+                            sg = -1 if m["move_type"] == "in_refund" else 1
+                            sug = emparejar(sg * m["amount_untaxed"], m["invoice_date"], list(libres.values()), tol)
+                            for i in sug:
+                                libres.pop(i, None)
+                            lista.append({"id": m["id"], "numero": m.get("ref") or m["name"], "asiento": m["name"], "fecha": m["invoice_date"], "vence": m.get("invoice_date_due") or "",
+                                          "base": round(sg * m["amount_untaxed"], 2), "total": round(sg * m["amount_total"], 2), "pdf": patt.get(m["id"]),
+                                          "empresa": EMP_NOMBRE.get(m["company_id"][0], ""), "pagada": m.get("payment_state") in ("paid", "in_payment"), "sugeridos": sug})
+                        # primero las que tienen pareja, luego las demás (pueden ser de albaranes ya facturados antes o de gastos)
+                        pv["contabilizadas"] = sorted(lista, key=lambda f: (not f["sugeridos"], f["fecha"]))
+            emails = {p["id"]: p.get("email") or "" for p in odoo.search_read("res.partner", [("id", "in", list(provs))], ["email"], company_ids=TODAS)} if provs else {}
             # proveedores con facturas y sin ningún albarán pendiente ni pedido: son gastos (luz, renting, teléfono…), a validar aparte
             out = []
             for pv in provs.values():
+                pv["email"] = emails.get(pv["id"], "")
+                pv.setdefault("contabilizadas", [])
+                pv["n_parejas"] = sum(1 for f in pv["contabilizadas"] if f["sugeridos"])
                 pend = [f for f in pv["facturas"] if not f["cuadrada"]]
                 if not pv["albaranes"] and pend and not pv["entre_empresas"]:
                     for f in pend:
@@ -2431,15 +2476,94 @@ th{{background:#f6f1fb}}tr.mal td{{background:#fdecea}}ul{{margin:4px 0;padding-
                 pv["dias_max"] = viejo
                 pv["semaforo"] = ("verde" if not pend and not pv["albaranes"] else
                                   "naranja" if pend and pv["albaranes"] else
+                                  "azul" if pv["n_parejas"] else
                                   "rojo" if (pend and not pv["albaranes"]) or viejo > 30 else "gris")
                 out.append(pv)
-            orden = {"naranja": 0, "rojo": 1, "gris": 2, "verde": 3}
+            orden = {"naranja": 0, "azul": 1, "rojo": 2, "gris": 3, "verde": 4}
             out.sort(key=lambda p: (p["entre_empresas"], orden[p["semaforo"]], -p["base_facturas"], -p["base_albaranes"]))
             return {"proveedores": out, "gastos": sorted(gastos, key=lambda f: f["fecha"] or ""), "sin_proveedor": sin_prov, "tolerancia": tolerancia(),
                     "resumen": {"albaranes": sum(len(p["albaranes"]) for p in out if not p["entre_empresas"]),
                                 "base_albaranes": round(sum(p["base_albaranes"] for p in out if not p["entre_empresas"]), 2),
-                                "facturas": sum(1 for p in out for f in p["facturas"] if not f["cuadrada"]) + len(sin_prov), "gastos": len(gastos)}}
+                                "facturas": sum(1 for p in out for f in p["facturas"] if not f["cuadrada"]) + len(sin_prov), "gastos": len(gastos),
+                                "parejas": sum(p["n_parejas"] for p in out),
+                                "alb_con_pareja": sum(len(f["sugeridos"]) for p in out for f in p["contabilizadas"])}}
+
+    def emparejar(base, fecha, albs, tol):
+        """Albaranes que suman la base de la factura (dentro del margen): uno solo, una racha seguida por fecha o una combinación de hasta 5.
+        Solo albaranes de hasta 75 días antes de la factura (o 7 después). Se prefiere el menor número de albaranes y los más cercanos en fecha."""
+        import itertools
+        try:
+            f = dt.date.fromisoformat(fecha)
+        except Exception:
+            return []
+        cand = [a for a in albs if a["fecha"] and -7 <= (f - dt.date.fromisoformat(a["fecha"])).days <= 75]
+        cand.sort(key=lambda a: a["fecha"])
+        if not cand or base <= 0:
+            return []
+        lim = min(tol, max(0.5, abs(base) * 0.01))   # en importes pequeños no se acepta un margen de 5 € entero
+        dist = lambda a: abs((f - dt.date.fromisoformat(a["fecha"])).days)
+        uno = sorted([a for a in cand if abs(a["base"] - base) <= lim], key=lambda a: (abs(a["base"] - base), dist(a)))
+        if uno:
+            return [uno[0]["id"]]
+        mejor = None
+        for i in range(len(cand)):           # rachas seguidas (factura mensual de varios albaranes)
+            s = 0
+            for j in range(i, len(cand)):
+                s += cand[j]["base"]
+                if abs(s - base) <= lim and j > i:
+                    k = [a["id"] for a in cand[i:j + 1]]
+                    if not mejor or len(k) < len(mejor):
+                        mejor = k
+                if s > base + lim:
+                    break
+        if mejor:
+            return mejor
+        cerca = sorted(cand, key=dist)[:14]
+        for n in range(2, 6):
+            for comb in itertools.combinations(cerca, n):
+                if abs(sum(a["base"] for a in comb) - base) <= lim:
+                    return [a["id"] for a in comb]
+        return []
+
+    def dar_facturados(move_id, po_ids, u):
+        m = odoo.search_read("account.move", [("id", "=", move_id)], ["name", "ref"], company_ids=TODAS)
+        ref = (m[0].get("ref") or m[0]["name"]) if m else str(move_id)
+        with lock, con() as c:
+            for i in po_ids:
+                c.execute("INSERT OR REPLACE INTO po_ocultos VALUES (?,?,?)", (i, u, time.time()))
+            c.execute("INSERT OR REPLACE INTO fac_usadas VALUES (?,?,?,?)", (move_id, json.dumps(po_ids), u, time.time()))
+        for po in odoo.search_read("purchase.order", [("id", "in", po_ids)], ["company_id"], company_ids=TODAS):
+            try:
+                odoo.call("purchase.order", "message_post", [po["company_id"][0]], ids=[po["id"]], body=f"Facturado en la factura del proveedor {ref} (ya contabilizada). Cuadrado en el panel por {u}.")
+            except Exception:
+                pass
+        return ref
+
+    @app.post("/api/compras/tablero/ya_facturado")
+    async def tablero_ya_facturado(request: Request):
+        """{move_id, pedido_ids} o {todas: true}: albaranes ya facturados en una factura contabilizada → dejan de salir como pendientes.
+        Con move_id y sin pedidos: la factura no es de ningún albarán pendiente y se quita de la lista."""
+        u, _ = ctx(request, "all")
+        b = await request.json()
+
+        def run():
+            if b.get("todas"):
+                t = datos_tablero()
+                n, alb = 0, 0
+                for p in t["proveedores"]:
+                    for f in p.get("contabilizadas") or []:
+                        if f["sugeridos"]:
+                            dar_facturados(f["id"], f["sugeridos"], u)
+                            n += 1
+                            alb += len(f["sugeridos"])
+                return {"ok": True, "facturas": n, "albaranes": alb}
+            mid = int(b.get("move_id") or 0)
+            pos = [int(x) for x in b.get("pedido_ids") or []]
+            return {"ok": True, "factura": dar_facturados(mid, pos, u), "albaranes": len(pos)}
         return guard(run)
+
+    with con() as _c:
+        _c.execute("CREATE TABLE IF NOT EXISTS fac_usadas (move_id INTEGER PRIMARY KEY, po_ids TEXT, usuario TEXT, cuando REAL)")
 
     def poner_vence(mid, vence):
         if not vence:
