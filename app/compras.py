@@ -2537,9 +2537,9 @@ th{{background:#f6f1fb}}tr.mal td{{background:#fdecea}}ul{{margin:4px 0;padding-
                         f["sugerido_gasto"] = True
                     gastos += pend
                     pv["facturas"] = [f for f in pv["facturas"] if f["cuadrada"]]
-                if not pv["albaranes"] and not pv["facturas"]:
-                    continue
                 pend = [f for f in pv["facturas"] if not f["cuadrada"]]
+                if not pv["albaranes"] and not pend:   # nada que hacer con este proveedor (lo ya cuadrado espera solo a contabilidad)
+                    continue
                 viejo = max([a["dias"] for a in pv["albaranes"]] or [0])
                 pv["base_albaranes"] = round(sum(a["base"] for a in pv["albaranes"]), 2)
                 pv["base_facturas"] = round(sum(f["base"] for f in pend), 2)
