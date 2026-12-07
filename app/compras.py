@@ -1052,6 +1052,20 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard, es_admin, de
             with lock, con() as c:
                 c.execute("UPDATE docs SET nota=? WHERE id=?", (f"Cuadrado, pero no se pudo dar entrada solo: {getattr(e, 'detail', None) or str(e)[:150]}. Valídala en la pestaña Recepciones"[:300], did))
 
+    def para_almacen(did):
+        """NORMA: subir un albarán nunca da entrada. Se cuadra el pedido con él y la recepción queda «albarán contrastado» para que
+        almacén cuente lo que llega y pulse Recibir."""
+        try:
+            cp = json.loads(_doc(did)["compra"] or "{}")
+            pk = odoo.search_read("stock.picking", [("purchase_id", "=", cp.get("pedido_id")), ("state", "in", ["assigned", "confirmed", "waiting"])], ["name"],
+                                  company_ids=TODAS) if cp.get("pedido_id") else []
+            t = (f"✅ Cuadrado con {cp.get('pedido')}: pendiente de que almacén cuente lo que llega y lo reciba (Recepciones → {', '.join(x['name'] for x in pk)})"
+                 if pk else f"✅ Cuadrado con {cp.get('pedido')}")
+        except Exception:
+            t = "✅ Cuadrado: pendiente de que almacén lo reciba en Recepciones"
+        with lock, con() as c:
+            c.execute("UPDATE docs SET nota=? WHERE id=?", (t[:300], did))
+
     def auto_cuadrar(did):
         """Al subir un albarán o factura: se cruza solo con compras. Si todo está identificado (o es nuevo con EAN) y la base cuadra,
         deja el pedido igual que el documento, mete lo nuevo, pasa lo que no llega a pendiente y saca la entrada para almacén.
@@ -1110,7 +1124,7 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard, es_admin, de
                     hecho = sumar_a_confirmado(did, cp["id"], info["proveedor"]["id"])
                     if hecho:
                         if r["tipo"] == "albaran":
-                            recibir_seguro(did)
+                            para_almacen(did)
                         return
                 except Exception as e:
                     return nota(f"Es del pedido {cp['name']} pero no pude añadirle lo que falta: {str(e)[:120]}. Pulsa Cuadrar")
@@ -1126,7 +1140,7 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard, es_admin, de
                 with lock, con() as c:
                     c.execute("UPDATE docs SET compra=?, nota=NULL WHERE id=?", (json.dumps(comp, ensure_ascii=False), did))
                 if r["tipo"] == "albaran":
-                    recibir_seguro(did)
+                    para_almacen(did)
                 return
             if r["tipo"] == "factura":
                 # una factura no crea pedidos ni entradas sola: se cruza con sus albaranes, se valida o es un gasto
@@ -1168,7 +1182,7 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard, es_admin, de
             with lock, con() as c:
                 c.execute("UPDATE docs SET nota=NULL WHERE id=?", (did,))
             if r["tipo"] == "albaran":
-                recibir_seguro(did)
+                para_almacen(did)
         except Exception as e:
             nota(f"No se pudo cuadrar solo: {str(e)[:200]}. Pulsa Cuadrar")
 
@@ -1242,18 +1256,10 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard, es_admin, de
 
         def run():
             res = aplicar_cuadre(r, TODAS, u, partner_id, po_id, lineas, nv)
-            if r["tipo"] == "albaran":
-                cant = {}
-                for l in lineas:
-                    if l.get("product_id"):
-                        cant[int(l["product_id"])] = cant.get(int(l["product_id"]), 0) + _num(l.get("cantidad"))
-                try:
-                    rec = recibir_albaran(did, cant)
-                    res["recibido"] = bool(rec)
-                    if rec and rec.get("queda_pendiente"):
-                        res["avisos"].append("Lo que no ha venido queda pendiente en otra entrada")
-                except Exception as e:
-                    res["avisos"].append(f"No se pudo dar entrada sola: {getattr(e, 'detail', None) or str(e)[:150]}. Recíbelo con «Recibir la mercancía ahora»")
+            if r["tipo"] == "albaran":   # NORMA: cuadrar no da entrada; la recepción la hace almacén contando lo que llega
+                para_almacen(did)
+                res["recibido"] = False
+                res["avisos"].append("Cuadrado. La entrada la hace almacén en Recepciones cuando cuente lo que ha llegado")
             return res
         return guard(run)
 
