@@ -443,7 +443,7 @@ async function coFac() {
     document.querySelector(`.col[data-k="${k}"] .n`).textContent = l.length;
     l.forEach(x => {
       const d = document.createElement('div'); d.className = 'card fcard ' + x.estado;
-      const MARCA = { gasto: '🧾 Gasto sin entrada', recibido: '📦 Marcado como recibido', pedido: '⇄ Cruzada con pedido del almacén' };
+      const MARCA = { gasto: '🧾 Gasto sin entrada', recibido: '📦 Marcado como recibido', pedido: '⇄ Cruzada con pedido del almacén', validada: '⚖️ Cuadrada con sus albaranes', sin_cruzar: '✓ Validada sin cruzar' };
       const chipEntrada = x.marca && x.marca.tipo !== 'pedido' ? `<span class="chip verde" title="${escH(x.marca.usuario)}">${MARCA[x.marca.tipo]} · ${escH(x.marca.usuario)}</span>`
         : x.recepcion === 'recibido' ? '<span class="chip verde">✓ Material recibido</span>'
         : x.recepcion === 'pendiente' ? '<span class="chip rojo">Almacén no lo ha recibido todo</span>' : '<span class="chip rojo">Sin cuadrar con albarán / pedido</span>';

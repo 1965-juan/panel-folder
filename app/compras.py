@@ -220,6 +220,17 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard, es_admin, de
                 return c["id"]
         return por_defecto
 
+    def factura_existente(partner_id, numero):
+        """¿Ya hay en Odoo una factura de ese proveedor con ese número? (se compara sin espacios ni guiones: «A - 059272» = «A-059272»)."""
+        n = re.sub(r"[^A-Z0-9]", "", (numero or "").upper())
+        if not partner_id or len(n) < 3:
+            return None
+        for m in odoo.search_read("account.move", [("partner_id", "child_of", partner_id), ("move_type", "in", ["in_invoice", "in_refund"]), ("state", "!=", "cancel"),
+                                                   ("ref", "ilike", n[-5:])], ["name", "ref", "company_id", "state"], company_ids=TODAS, limit=50):
+            if re.sub(r"[^A-Z0-9]", "", (m.get("ref") or "").upper()) == n:
+                return m
+        return None
+
     def crear_factura_odoo(did, lec):
         """Crea la factura de proveedor en borrador en la empresa a la que va dirigido el PDF, con sus líneas, y adjunta el PDF."""
         with con() as c:
@@ -233,6 +244,9 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard, es_admin, de
             num = (lec.get("numero") or "").strip()
             base_dom = [("partner_id", "child_of", prov["id"]), ("move_type", "in", ["in_invoice", "in_refund"]), ("state", "!=", "cancel")]
             ya = odoo.search_read("account.move", base_dom + [("ref", "=ilike", num)], ["name", "company_id"], company_ids=TODAS, limit=1) if num else []
+            if not ya and num:
+                x = factura_existente(prov["id"], num)
+                ya = [x] if x else []
             pref = re.split(r"[*]", num)[0].strip()
             if not ya and "*" in num and len(pref) >= 4:   # número tapado (Telefónica: FMPVAKJ004****)
                 ya = odoo.search_read("account.move", base_dom + [("ref", "=ilike", pref + "%")] + ([("invoice_date", "=", lec["fecha"])] if lec.get("fecha") else []),
@@ -421,17 +435,41 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard, es_admin, de
                 '"base": 0, "iva_total": 0, "total": 0, "portes": 0}. Precios unitarios sin IVA y ya con el descuento de línea aplicado en "precio" '
                 'solo si el documento no muestra el descuento aparte. "cliente"/"nif_cliente" es a quién va dirigido el documento (el comprador). '
                 'En un abono o factura rectificativa los importes van en negativo. Números con punto decimal. No inventes nada: si un dato no está, déjalo vacío.')
-        r = _hx.post(_os.environ.get("ANTHROPIC_BASE_URL", "https://api.anthropic.com") + "/v1/messages", timeout=180, headers={
-            "x-api-key": k[0], "anthropic-version": "2023-06-01", "content-type": "application/json"},
-            json={"model": _os.environ.get("PANEL_MODEL", "claude-sonnet-5-5"), "max_tokens": 8000, "messages": [{"role": "user", "content": [
-                ({"type": "image", "source": {"type": "base64", "media_type": mime, "data": base64.b64encode(datos).decode()}} if mime.startswith("image/")
-                 else {"type": "document", "source": {"type": "base64", "media_type": "application/pdf", "data": base64.b64encode(datos).decode()}}),
-                {"type": "text", "text": pide}]}]})
-        if r.status_code != 200:
-            raise HTTPException(502, f"Claude respondió {r.status_code}: {r.text[:200]}")
-        txt = "".join(b.get("text", "") for b in r.json().get("content", []) if b.get("type") == "text")
-        m = re.search(r"\{[\s\S]*\}", txt)
-        return json.loads(m.group(0)) if m else {"error": txt[:500]}
+        doc = ({"type": "image", "source": {"type": "base64", "media_type": mime, "data": base64.b64encode(datos).decode()}} if mime.startswith("image/")
+               else {"type": "document", "source": {"type": "base64", "media_type": "application/pdf", "data": base64.b64encode(datos).decode()}})
+
+        def pedir(texto, maxt):
+            r = _hx.post(_os.environ.get("ANTHROPIC_BASE_URL", "https://api.anthropic.com") + "/v1/messages", timeout=300, headers={
+                "x-api-key": k[0], "anthropic-version": "2023-06-01", "content-type": "application/json"},
+                json={"model": _os.environ.get("PANEL_MODEL", "claude-sonnet-5-5"), "max_tokens": maxt, "messages": [{"role": "user", "content": [doc, {"type": "text", "text": texto}]}]})
+            if r.status_code != 200:
+                raise HTTPException(502, f"Claude respondió {r.status_code}: {r.text[:200]}")
+            txt = "".join(b.get("text", "") for b in r.json().get("content", []) if b.get("type") == "text")
+            m = re.search(r"\{[\s\S]*\}", txt)
+            return json.loads(m.group(0)) if m else None
+
+        try:
+            res = pedir(pide, 16000)
+            if res:
+                return res
+        except HTTPException:
+            raise
+        except Exception:
+            pass
+        # facturas muy largas (Folder: muchos albaranes por factura): la factura manda, basta con la cabecera y los totales
+        try:
+            res = pedir("Es un documento largo. Devuelve SOLO un JSON con la cabecera y los totales, sin líneas: "
+                        '{"tipo": "factura|albaran|pedido", "proveedor": "", "nif_proveedor": "", "cliente": "", "nif_cliente": "", "numero": "", "fecha": "AAAA-MM-DD", '
+                        '"lineas": [], "base": 0, "iva_total": 0, "total": 0, "portes": 0, "albaranes": ["números de albarán que incluye"]}. Números con punto decimal. '
+                        'Si hay varios tipos de IVA, suma las bases en "base". No inventes nada.', 4000)
+            if res:
+                res["solo_totales"] = True
+                return res
+        except HTTPException:
+            raise
+        except Exception as e:
+            return {"error": f"No he podido leer el PDF: {str(e)[:200]}"}
+        return {"error": "No he podido leer el PDF"}
 
     @app.post("/api/compras/docs/{did}/leer")
     def doc_leer(did: str, request: Request):
@@ -2357,6 +2395,12 @@ th{{background:#f6f1fb}}tr.mal td{{background:#fdecea}}ul{{margin:4px 0;padding-
                 odoo.call("account.move", "write", [m[0]["company_id"][0]], ids=[mid], vals=v)
                 emp = m[0]["company_id"][0]
             else:
+                ya = factura_existente(pid, numero)
+                if ya:   # ya la metió contabilidad (o entró por otro sitio): no se duplica, se enlaza
+                    with lock, con() as c:
+                        c.execute("UPDATE docs SET estado='en_odoo', odoo_model='account.move', odoo_id=?, empresa=?, nota=? WHERE id=?",
+                                  (ya["id"], ya["company_id"][0], f"Esta factura ya estaba en Odoo ({ya['name'] or 'borrador'}): no se ha duplicado", did))
+                    return {"ok": True, "ya_estaba": ya["name"] or "borrador", "factura_id": ya["id"]}
                 emp = int(b.get("empresa") or 1)
                 if emp not in (1, 4, 5):
                     raise HTTPException(400, "Elige la empresa")
