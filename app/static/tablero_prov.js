@@ -75,7 +75,7 @@ function tpDetalle(p) {
       <div><div class="muted" style="font-size:.85em;margin-bottom:4px">🧾 Facturas por cuadrar</div>
         ${pend.map((f, i) => `<label style="display:block;border:1px solid #e4e1da;border-radius:8px;padding:7px 9px;margin-bottom:6px;cursor:pointer">
           <div style="display:flex;gap:6px;align-items:center"><input type="radio" name="tp-f" class="tp-f" value="${f.id}" ${i === 0 ? 'checked' : ''}>
-            <b>${f.abono ? 'Abono' : 'Factura'} ${escH(f.numero || 'sin nº')}</b> <span class="muted">${coDate(f.fecha)} · ${escH(f.empresa)}</span> <span style="margin-left:auto">${tpPdf(f.pdf)}</span></div>
+            <b>${f.abono ? 'Abono' : 'Factura'} ${escH(f.numero || 'sin nº')}</b>${f.duplicada ? ` <span style="color:#c92a2a;font-weight:600" title="Mismo proveedor y número">⚠️ duplicada: ya está ${escH(f.duplicada)}</span>` : ''} <span class="muted">${coDate(f.fecha)} · ${escH(f.empresa)}</span> <span style="margin-left:auto">${tpPdf(f.pdf)}</span></div>
           <div style="font-size:.88em;margin-top:4px">Base de la factura <input type="number" step="0.01" class="tp-base" data-f="${f.id}" value="${f.base}" style="width:96px">
             <small class="muted">${f.base_fuente === 'pdf' ? 'leída del PDF' : 'del borrador de Odoo'}</small> · total ${tpEur(f.total)}</div>
           <div style="font-size:.88em;margin-top:4px">Vence <input type="date" class="tp-vence" data-f="${f.id}" value="${escH(f.vence)}"></div></label>`).join('') || '<p class="muted" style="font-size:.9em">No hay facturas suyas por cuadrar.</p>'}
@@ -138,7 +138,7 @@ function tpGastos() {
   return `<div style="margin-top:16px;background:#fff;border:1px solid #e4e1da;border-radius:12px;padding:10px 14px">
     <div style="font-weight:600;margin-bottom:6px">💡 Facturas de gasto, sin albarán (${G.length}) <small class="muted" style="font-weight:normal">luz, renting, teléfono, servicios… · revísalas, ponles vencimiento y valídalas: quedan en borrador para contabilidad</small></div>
     ${G.map(f => `<div class="tp-g" data-f="${f.id}" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;border-bottom:1px solid #f0eef3;padding:6px 0;font-size:.92em">
-      <b style="min-width:200px">${escH(f.proveedor)}</b><span class="muted">${escH(f.numero || 'sin nº')} · ${coDate(f.fecha)} · ${escH(f.empresa)}</span>
+      <b style="min-width:200px">${escH(f.proveedor)}</b>${f.duplicada ? ` <span style="color:#c92a2a;font-weight:600">⚠️ duplicada (${escH(f.duplicada)})</span>` : ''}<span class="muted">${escH(f.numero || 'sin nº')} · ${coDate(f.fecha)} · ${escH(f.empresa)}</span>
       <span style="margin-left:auto"><b>${tpEur(f.total)}</b> <small class="muted">(base ${tpEur(f.base_odoo)})</small></span> ${tpPdf(f.pdf)}
       vence <input type="date" class="tp-gv" value="${escH(f.vence)}">
       ${f.marca === 'gasto' ? '<span style="color:#2b8a3e;font-weight:600">✓ validada</span>' : '<button class="btn tp-gok">Validar</button>'}</div>`).join('') || '<p class="muted">Ninguna</p>'}

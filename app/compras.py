@@ -269,12 +269,15 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard, es_admin, de
         with lock, con() as c:
             c.execute("UPDATE docs SET empresa=?, estado='en_odoo', odoo_model='account.move', odoo_id=? WHERE id=?", (cid, mid, did))
 
-    def ya_subido(datos):
-        """Mismo PDF ya en la bandeja (no descartado): se compara el contenido, no el nombre."""
+    def ya_subido(datos, tipo=None):
+        """Mismo PDF ya en la bandeja (no descartado): se compara el contenido, no el nombre.
+        Con tipo: solo cuenta si se subió como ese tipo (la factura de Atramentum entra por correo como FACTURA y la tienda la sube como ALBARÁN para cuadrar el pedido)."""
         import hashlib
         h = hashlib.sha1(datos).hexdigest()
         with con() as c:
-            rs = c.execute("SELECT id, nombre, fichero, subido FROM docs WHERE estado != 'descartado' AND subido > ?", (time.time() - 120 * 86400,)).fetchall()
+            rs = c.execute("SELECT id, nombre, fichero, subido, tipo FROM docs WHERE estado != 'descartado' AND subido > ?", (time.time() - 120 * 86400,)).fetchall()
+        if tipo:
+            rs = [r for r in rs if r["tipo"] == tipo]
         for r in rs:
             f = carpeta / r["fichero"]
             try:
@@ -286,7 +289,7 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard, es_admin, de
 
     def alta_doc(nombre, datos, tipo, empresa, usuario):
         """Da de alta un PDF en la bandeja de Compras (lo usa también el correo) y lo manda a leer."""
-        rep = ya_subido(datos)
+        rep = ya_subido(datos, tipo)
         if rep:   # el mismo PDF ya está en la bandeja (llegó por otro correo o se subió a mano): no se duplica
             return rep["id"]
         did = secrets.token_hex(8)
@@ -316,7 +319,7 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard, es_admin, de
                 if not ext:
                     out.append({"nombre": f.filename, "error": "No es un PDF ni una foto (JPG/PNG)" if tipo == "albaran" else "No es un PDF"})
                     continue
-            igual = ya_subido(datos)
+            igual = ya_subido(datos, tipo)
             if igual:
                 out.append({"nombre": f.filename, "error": f"Este PDF ya está subido ({igual['nombre']}, {time.strftime('%d/%m %H:%M', time.localtime(igual['subido']))}). No lo subo otra vez."})
                 continue
@@ -2392,6 +2395,12 @@ th{{background:#f6f1fb}}tr.mal td{{background:#fdecea}}ul{{margin:4px 0;padding-
                                                                      ["move_id"], company_ids=TODAS)} if fac else set()
             atts = {a["res_id"]: a["id"] for a in odoo.search_read("ir.attachment", [("res_model", "=", "account.move"), ("res_id", "in", [f["id"] for f in fac]),
                                                                                     ("mimetype", "=", "application/pdf")], ["res_id"], company_ids=TODAS)} if fac else {}
+            refs = list({(f.get("ref") or "").strip() for f in fac if (f.get("ref") or "").strip()})
+            dup = {}
+            if refs:
+                for m in odoo.search_read("account.move", [("move_type", "in", ["in_invoice", "in_refund"]), ("state", "!=", "cancel"), ("ref", "in", refs)],
+                                          ["ref", "partner_id", "name", "state"], company_ids=TODAS):
+                    dup.setdefault(((m.get("ref") or "").strip().lower(), (m.get("partner_id") or [0])[0]), []).append(m)
             pids = list({x["partner_id"][0] for x in ps + fac if x.get("partner_id")})
             com = {p["id"]: (p["commercial_partner_id"][0], p["commercial_partner_id"][1]) for p in odoo.search_read("res.partner", [("id", "in", pids)], ["commercial_partner_id"], company_ids=TODAS)} if pids else {}
             provs = {}
@@ -2415,6 +2424,9 @@ th{{background:#f6f1fb}}tr.mal td{{background:#fdecea}}ul{{margin:4px 0;padding-
                      "empresa_id": f["company_id"][0], "empresa": EMP_NOMBRE.get(f["company_id"][0], ""), "pdf": atts.get(f["id"]), "abono": sg < 0,
                      "cuadrada": f["id"] in con_pedido or mk.get("tipo") in ("pedido", "recibido"), "marca": mk.get("tipo") or "",
                      "pedidos": f.get("invoice_origin") or "", "proveedor": (f.get("partner_id") or [0, ""])[1]}
+                otras = [m for m in dup.get(((f.get("ref") or "").strip().lower(), (f.get("partner_id") or [0])[0]), []) if m["id"] != f["id"]]
+                if otras:
+                    x["duplicada"] = ", ".join((m["name"] if m["name"] and m["name"] != "/" else "otro borrador") + (" contabilizada" if m["state"] == "posted" else "") for m in otras)
                 if not f.get("partner_id"):
                     sin_prov.append(x)
                 elif mk.get("tipo") == "gasto":
