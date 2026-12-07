@@ -76,6 +76,11 @@
     <div id="co-cua" class="co-pane" hidden></div>
     <div id="co-subir" class="co-pane">
       <div class="co-drops">
+        <div id="co-lleg" style="grid-column:1/-1;background:#f3f0f7;border-radius:10px;padding:8px 12px;font-size:.92em;display:flex;gap:16px;flex-wrap:wrap;align-items:center">
+          <b>Albarán:</b>
+          <label style="cursor:pointer"><input type="radio" name="co-lleg" value="1"> 📦 <b>La mercancía ya está aquí</b> · se cuadra el pedido y se da entrada (cierra el ciclo)</label>
+          <label style="cursor:pointer"><input type="radio" name="co-lleg" value="0"> 📄 <b>Llegará después</b> · solo se actualiza el pedido; almacén lo recibirá al contarlo</label>
+        </div>
         <label class="drop d-alb"><input type="file" accept="application/pdf,.pdf,image/jpeg,image/png,image/webp,.jpg,.jpeg,.png" multiple data-tipo="albaran"><b>Albaranes de proveedor</b><span>Arrastra aquí el PDF o la foto del albarán, o pulsa para elegirlos</span><small>Se cruzan con el pedido de compra y el material entra solo; quedan esperando su factura</small></label>
         <label class="drop d-fac"><input type="file" accept="application/pdf,.pdf" multiple data-tipo="factura"><b>Facturas de proveedor</b><span>Arrastra aquí los PDF o pulsa para elegirlos</span><small>Se cruzan con sus albaranes (o se marcan como gasto) y pasan a borradores de Odoo para Mayte</small></label>
       </div>

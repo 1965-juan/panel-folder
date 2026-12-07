@@ -20,7 +20,13 @@ function coSoloAlbaranes() {   // almacén (sin facturación): solo subir albara
   const df = document.querySelector('.drop.d-fac'); if (df) df.hidden = solo;
   return solo;
 }
+function coLlegDefecto() {
+  let v = null; try { v = localStorage.getItem('pf_co_lleg'); } catch (_) { }
+  if (v === null) v = (MODS.length && !MODS.includes('facturacion')) ? '1' : '0';
+  const r = document.querySelector(`input[name="co-lleg"][value="${v}"]`); if (r && !document.querySelector('input[name="co-lleg"]:checked')) r.checked = true;
+}
 function coOpen() {
+  coLlegDefecto();
   if (coSoloAlbaranes()) return coTab(CO_TAB && ['subir', 'rec'].includes(CO_TAB) ? CO_TAB : 'subir');
   // Mayte (solo compras) entra directamente en Facturas
   coTab(CO_TAB && (CO_TAB !== 'cua' || ADMIN) ? CO_TAB : (ADMIN ? 'cua' : 'fac'));
@@ -29,6 +35,11 @@ function coOpen() {
 async function coSubir(files, tipo) {
   if (!files.length) return;
   const fd = new FormData(); fd.append('tipo', tipo); fd.append('company', company);
+  if (tipo === 'albaran') {
+    const l = document.querySelector('input[name="co-lleg"]:checked');
+    if (!l) { alertBox('Indica primero si la mercancía ya está aquí o llegará después'); return; }
+    fd.append('llegado', l.value); try { localStorage.setItem('pf_co_lleg', l.value); } catch (_) { }
+  }
   [...files].forEach(f => fd.append('archivos', f));
   const box = $('#co-docs'); box.insertAdjacentHTML('afterbegin', `<p class="co-up">Subiendo ${files.length} ${tipo === 'albaran' ? 'albarán(es)' : 'factura(s)'}…</p>`);
   try {
@@ -75,6 +86,7 @@ async function coDocs() {
       fichas: `<button class="lnk" data-a="fichas">📷 Fichas</button>`, auto: `<button class="ac-go" data-a="auto">🤖 Terminar automático</button>`, releer: `<button class="lnk" data-a="releer">volver a leer</button>`,
       descartar: `<button class="lnk del" data-a="descartar">🗑 Eliminar</button>` };
     return `<div class="bj-card p-${x.paso}" data-id="${x.id}"><div class="bj-1"><span>${tipo}</span><b>${escH(x.proveedor || x.nombre)}</b>
+        ${x.tipo === 'albaran' ? (x.llegado ? '<span class="bdg" style="background:#e6f4ea;color:#1e6b34">📦 mercancía aquí: se da entrada</span>' : '<span class="bdg" style="background:#f1f3f5;color:#495057">📄 llegará después</span>') : ''}
         <span class="bdg ${pc}">${pt}</span></div>
       <div class="bj-2">${x.numero ? 'Nº ' + escH(x.numero) : ''} ${x.fecha ? '· ' + coDate(x.fecha) : ''} ${x.total ? '· <b>' + eu2(x.total) + '</b>' : ''}
         ${x.tipo_leido && x.tipo_leido !== (x.tipo === 'albaran' ? 'albaran' : 'factura') ? `<small class="muted">(el PDF parece ${escH(x.tipo_leido)})</small>` : ''}

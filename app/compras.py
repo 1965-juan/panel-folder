@@ -54,6 +54,10 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard, es_admin, de
             c.execute("ALTER TABLE docs ADD COLUMN factura_id INTEGER")
         except sqlite3.OperationalError:
             pass
+        try:   # 1 = el albarán se sube con la mercancía ya aquí (se cuadra y se da entrada); 0 = llegará después
+            c.execute("ALTER TABLE docs ADD COLUMN llegado INTEGER DEFAULT 0")
+        except sqlite3.OperationalError:
+            pass
         return c
 
     # fotos de albaranes (móvil): se guardan tal cual y Claude las lee igual que un PDF
@@ -311,7 +315,7 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard, es_admin, de
     app.state.compras_alta = alta_doc
 
     @app.post("/api/compras/subir")
-    async def subir(request: Request, tipo: str = Form(...), company: str = Form("all"), archivos: list[UploadFile] = File(...)):
+    async def subir(request: Request, tipo: str = Form(...), company: str = Form("all"), llegado: str = Form(""), archivos: list[UploadFile] = File(...)):
         """Sin elegir empresa: el albarán va a la empresa de su pedido y la factura a la que pone el PDF (se decide al cruzarla)."""
         u, cid, cids = una_empresa(request, company)
         cid = 1
@@ -359,6 +363,8 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard, es_admin, de
             with lock, con() as c:
                 c.execute("INSERT INTO docs (id, tipo, nombre, fichero, empresa, subido, usuario, estado, odoo_model, odoo_id, nota) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
                           (did, tipo, f.filename, fich.name, cid, time.time(), u, estado, model, oid, item.get("error")))
+                if tipo == "albaran" and llegado == "1":
+                    c.execute("UPDATE docs SET llegado=1 WHERE id=?", (did,))
             item.update(estado=estado, odoo_id=oid)
             out.append(item)
             leer_en_segundo_plano(did)
@@ -1066,6 +1072,18 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard, es_admin, de
         with lock, con() as c:
             c.execute("UPDATE docs SET nota=? WHERE id=?", (t[:300], did))
 
+    def tras_cuadrar(did, llegado=None):
+        """Mercancía ya aquí (el albarán vino en la caja): se da entrada con lo que dice el albarán y se cierra el ciclo.
+        Si llegará después: el pedido queda contrastado y almacén lo recibe al contar lo que llegue."""
+        if llegado is None:
+            with con() as c:
+                r = c.execute("SELECT llegado FROM docs WHERE id=?", (did,)).fetchone()
+            llegado = bool(r and r["llegado"])
+        if llegado:
+            recibir_seguro(did)
+        else:
+            para_almacen(did)
+
     def auto_cuadrar(did):
         """Al subir un albarán o factura: se cruza solo con compras. Si todo está identificado (o es nuevo con EAN) y la base cuadra,
         deja el pedido igual que el documento, mete lo nuevo, pasa lo que no llega a pendiente y saca la entrada para almacén.
@@ -1124,7 +1142,7 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard, es_admin, de
                     hecho = sumar_a_confirmado(did, cp["id"], info["proveedor"]["id"])
                     if hecho:
                         if r["tipo"] == "albaran":
-                            para_almacen(did)
+                            tras_cuadrar(did)
                         return
                 except Exception as e:
                     return nota(f"Es del pedido {cp['name']} pero no pude añadirle lo que falta: {str(e)[:120]}. Pulsa Cuadrar")
@@ -1140,7 +1158,7 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard, es_admin, de
                 with lock, con() as c:
                     c.execute("UPDATE docs SET compra=?, nota=NULL WHERE id=?", (json.dumps(comp, ensure_ascii=False), did))
                 if r["tipo"] == "albaran":
-                    para_almacen(did)
+                    tras_cuadrar(did)
                 return
             if r["tipo"] == "factura":
                 # una factura no crea pedidos ni entradas sola: se cruza con sus albaranes, se valida o es un gasto
@@ -1182,7 +1200,7 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard, es_admin, de
             with lock, con() as c:
                 c.execute("UPDATE docs SET nota=NULL WHERE id=?", (did,))
             if r["tipo"] == "albaran":
-                para_almacen(did)
+                tras_cuadrar(did)
         except Exception as e:
             nota(f"No se pudo cuadrar solo: {str(e)[:200]}. Pulsa Cuadrar")
 
@@ -1256,10 +1274,12 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard, es_admin, de
 
         def run():
             res = aplicar_cuadre(r, TODAS, u, partner_id, po_id, lineas, nv)
-            if r["tipo"] == "albaran":   # NORMA: cuadrar no da entrada; la recepción la hace almacén contando lo que llega
-                para_almacen(did)
-                res["recibido"] = False
-                res["avisos"].append("Cuadrado. La entrada la hace almacén en Recepciones cuando cuente lo que ha llegado")
+            if r["tipo"] == "albaran":
+                lleg = bool(b.get("llegado")) if b.get("llegado") is not None else bool(r["llegado"] if "llegado" in r.keys() else 0)
+                tras_cuadrar(did, lleg)
+                res["recibido"] = lleg
+                res["avisos"].append("Cuadrado y recibido: mercancía dentro, ciclo cerrado" if lleg else
+                                     "Cuadrado. La entrada la hace almacén en Recepciones cuando cuente lo que ha llegado")
             return res
         return guard(run)
 
