@@ -199,6 +199,55 @@ def setup(app, *, odoo, current_user, scope, guard, odoo_url):
             return {"ok": True}
         return guard(run)
 
+    def desde_vp(b, vp, cen, out):
+        """Lo que se coge del almacén VP (Logipaper) no es un traspaso: se hace la venta de Logipaper a Distriplus (precio coste + 5 %).
+        Odoo crea solo la compra de Distriplus y su entrada en el almacén central; se validan la salida de VP y esa entrada,
+        y lo cogido pasa a servirse desde el central como el resto."""
+        import time as _t
+        prods = {}
+        for tipo, model, clave in (("lineas", "sale.order.line", "order_line_id"), ("reposicion", "stock.move", "move_id")):
+            ids = []
+            cand = [int(x["id"]) for x in b.get(tipo, []) if float((x.get("transfers") or {}).get(str(vp)) or 0) > 0]
+            # solo lo que es de Distriplus; un pedido de la propia Logipaper sale de VP sin venta entre empresas
+            de_dis = {r["id"] for r in odoo.search_read(model, [("id", "in", cand), ("company_id", "=", 1)], ["id"], company_ids=TODAS)} if cand else set()
+            for x in b.get(tipo, []):
+                q = float((x.get("transfers") or {}).get(str(vp)) or 0)
+                if q > 0 and int(x["id"]) in de_dis:
+                    ids.append((int(x["id"]), q))
+                    t = x["transfers"]
+                    t[str(cen)] = float(t.get(str(cen)) or 0) + q
+                    t.pop(str(vp), None)
+            if ids:
+                for r in odoo.search_read(model, [("id", "in", [i for i, _ in ids])], ["product_id"], company_ids=TODAS):
+                    prods[r["product_id"][0]] = prods.get(r["product_id"][0], 0) + dict(ids)[r["id"]]
+        if not prods:
+            return
+        LOGI, DIS = 4, 1
+        dis_partner = odoo.search_read("res.company", [("id", "=", DIS)], ["partner_id"], company_ids=TODAS)[0]["partner_id"][0]
+        coste = {p["id"]: p.get("standard_price") or 0 for p in odoo.search_read("product.product", [("id", "in", list(prods))], ["standard_price"], company_ids=[LOGI])}
+        so = odoo.call("sale.order", "create", [LOGI], vals_list=[{"partner_id": dis_partner, "company_id": LOGI, "client_order_ref": "Panel AC: cogido del almacén VP",
+                                                                   "order_line": [[0, 0, {"product_id": p, "product_uom_qty": q, "price_unit": round(coste.get(p, 0) * 1.05, 4)}] for p, q in prods.items()]}])
+        so = so[0] if isinstance(so, list) else so
+        odoo.call("sale.order", "action_confirm", [LOGI], ids=[so])
+        nso = odoo.search_read("sale.order", [("id", "=", so)], ["name", "picking_ids"], company_ids=[LOGI])[0]
+
+        def validar(pids, emp):
+            for pk in odoo.search_read("stock.picking", [("id", "in", pids), ("state", "not in", ["done", "cancel"])], ["id"], company_ids=[emp]):
+                for m in odoo.search_read("stock.move", [("picking_id", "=", pk["id"])], ["product_uom_qty"], company_ids=[emp]):
+                    odoo.call("stock.move", "write", [emp], ids=[m["id"]], vals={"quantity": m["product_uom_qty"], "picked": True})
+                odoo.call("stock.picking", "button_validate", [emp], ids=[pk["id"]], context={"skip_backorder": True, "skip_sms": True})
+        validar(nso["picking_ids"], LOGI)
+        po = []
+        for _ in range(6):   # la compra espejo de Distriplus la crea Odoo al confirmar la venta
+            po = odoo.search_read("purchase.order", [("origin", "=", nso["name"]), ("company_id", "=", DIS)], ["name", "picking_ids"], company_ids=[DIS])
+            if po:
+                break
+            _t.sleep(1)
+        if po:
+            validar(po[0]["picking_ids"], DIS)
+        out.setdefault("vp", []).append({"venta": nso["name"], "compra": po[0]["name"] if po else "", "lineas": len(prods)})
+        out["picking_names"].append(f"{nso['name']} (Logipaper → Distriplus)" + (f" · {po[0]['name']}" if po else " · ⚠️ falta la compra espejo"))
+
     @app.post("/api/ac/validar")
     async def ac_validar(request: Request, company: str = "all"):
         _, cids = ctx(request, company)
@@ -206,6 +255,9 @@ def setup(app, *, odoo, current_user, scope, guard, odoo_url):
         out = {"picking_names": [], "documents": []}
 
         def run():
+            vp, cen = int(b.get("vp") or 0), int(b.get("central") or 0)
+            if vp and cen:
+                desde_vp(b, vp, cen, out)
             for tipo, metodo, clave in (("lineas", "validate_panel_selection", "order_line_id"),
                                         ("reposicion", "validate_reposicion_selection", "move_id")):
                 sel = [{clave: int(x["id"]), "transfers": {str(k): float(v) for k, v in x["transfers"].items() if float(v) > 0}}

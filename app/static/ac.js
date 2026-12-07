@@ -109,7 +109,7 @@ async function acImpreso(ids) {
 }
 function acAuto(g, l) {
   let falta = l.qty_pending; const t = {};
-  const locs = acLocs().filter(x => !x.read_only).sort((a, b) => (b.is_central - a.is_central));
+  const locs = acLocs().filter(x => !x.read_only).sort((a, b) => (b.is_central - a.is_central) || ((a.vp ? 1 : 0) - (b.vp ? 1 : 0)));
   for (const x of locs) { if (falta <= 0) break; const s = Math.max(0, l.stock_by_loc[String(x.id)] || 0); const q = Math.min(s, falta); if (q > 0) { t[x.id] = q; falta -= q; } }
   if (Object.keys(t).length) ACSEL[acKey(g, l)] = { tipo: g.tipo, id: l.line_id, t };
 }
@@ -168,7 +168,8 @@ function acLine(g, l, locs, i) {
   return r;
 }
 async function acValidar(keys) {
-  const body = { lineas: [], reposicion: [] };
+  const vp = acLocs().find(x => x.vp), cen = acLocs().find(x => x.is_central);
+  const body = { lineas: [], reposicion: [], vp: vp ? vp.id : 0, central: cen ? cen.id : 0 };
   keys.forEach(k => { const s = ACSEL[k]; if (s) (s.tipo === 'cliente' ? body.lineas : body.reposicion).push({ id: s.id, transfers: s.t }); });
   if (!body.lineas.length && !body.reposicion.length) return;
   // lo que se va a servir, agrupado por destino (tienda o cliente), para la hoja de reparto
@@ -219,7 +220,10 @@ let acT; $('#ac-q').oninput = () => { clearTimeout(acT); acT = setTimeout(acRend
 let acCargando = false;
 async function acLoad() {
   if (acCargando) return; acCargando = true; $('#ac-list').classList.add('cargando');
-  try { const d = await api(`/api/ac/datos?company=${company}`); AC = d; acRender(); } catch (e) { showErr(e.message); }
+  try { const d = await api(`/api/ac/datos?company=${company}`); AC = d;
+    // VP (almacén de Logipaper) se puede usar como una tienda más: lo que se coja de ahí se hace venta de Logipaper a Distriplus
+    (AC.locations || []).forEach(x => { if (x.read_only && /VP/i.test(x.code + ' ' + x.name)) { x.read_only = false; x.vp = true; x.name = x.name + ' · se hace venta Logipaper → Distriplus'; } });
+    acRender(); } catch (e) { showErr(e.message); }
   // reposiciones que una tienda ha confirmado con diferencias (últimos 7 días)
   try {
     const D = await api('/api/tienda/recepciones/diferencias?dias=7'), bx = $('#ac-difrec');
