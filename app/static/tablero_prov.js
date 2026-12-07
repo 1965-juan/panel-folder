@@ -69,7 +69,7 @@ function tpDetalle(p) {
         ${p.albaranes.map(a => `<label style="display:flex;gap:6px;align-items:center;border-bottom:1px solid #f0eef3;padding:5px 0;font-size:.9em;cursor:pointer">
           <input type="checkbox" class="tp-a" value="${a.id}" data-b="${a.base}" data-e="${a.empresa_id}">
           <span style="flex:1"><b>${escH(a.albaran || a.pedido)}</b> <span class="muted">${escH(a.pedido)} · ${coDate(a.fecha)} · ${escH(a.empresa)}</span>${a.recibido !== 'full' ? ' <small style="color:#a35a00">(recibido en parte)</small>' : ''}</span>
-          <b>${tpEur(a.base)}</b></label>`).join('') || '<p class="muted" style="font-size:.9em">No hay albaranes pendientes de este proveedor. Si la factura es de algo sin albarán, márcala como gasto.</p>'}
+          <b>${tpEur(a.base)}</b> <a href="#" class="lnk tp-pas" data-po="${a.id}" title="Ya está facturado o no hace falta cruzarlo: que deje de salir" style="font-size:.8em">dar por pasado</a></label>`).join('') || '<p class="muted" style="font-size:.9em">No hay albaranes pendientes de este proveedor. Si la factura es de algo sin albarán, márcala como gasto.</p>'}
         ${p.albaranes.length ? `<div style="margin-top:6px;font-size:.9em"><a href="#" class="lnk tp-todos">marcar todos</a> · Marcados: <b id="tp-sum">0,00 €</b></div>` : ''}
       </div>
       <div><div class="muted" style="font-size:.85em;margin-bottom:4px">🧾 Facturas por cuadrar</div>
@@ -80,8 +80,8 @@ function tpDetalle(p) {
             <small class="muted">${f.base_fuente === 'pdf' ? 'leída del PDF' : 'del borrador de Odoo'}</small> · total ${tpEur(f.total)}</div>
           <div style="font-size:.88em;margin-top:4px">Vence <input type="date" class="tp-vence" data-f="${f.id}" value="${escH(f.vence)}"></div></label>`).join('') || '<p class="muted" style="font-size:.9em">No hay facturas suyas por cuadrar.</p>'}
         ${pend.length && p.albaranes.length ? `<div id="tp-dif" style="margin:6px 0;font-weight:600"></div>
-          <div style="display:flex;gap:6px;flex-wrap:wrap"><button class="ac-go" id="tp-cua">⚖️ Cuadrar y dejar en borrador</button><button class="btn" id="tp-gasto">Es un gasto (sin albarán)</button></div>
-          <div id="tp-msg" style="margin-top:6px;font-weight:600"></div>` : pend.length ? `<button class="btn" id="tp-gasto">Validar como gasto</button><div id="tp-msg" style="margin-top:6px;font-weight:600"></div>` : ''}
+          <div style="display:flex;gap:6px;flex-wrap:wrap"><button class="ac-go" id="tp-cua">⚖️ Cuadrar y dejar en borrador</button><button class="btn" id="tp-gasto">Es un gasto (sin albarán)</button><button class="btn" id="tp-sc" title="Revisada: no se cruza con albaranes (los marcados se dan por pasados)">✓ Validar sin cruzar</button></div>
+          <div id="tp-msg" style="margin-top:6px;font-weight:600"></div>` : pend.length ? `<button class="btn" id="tp-gasto">Validar como gasto</button> <button class="btn" id="tp-sc">✓ Validar sin cruzar</button><div id="tp-msg" style="margin-top:6px;font-weight:600"></div>` : ''}
         ${hechas.length ? `<div class="muted" style="font-size:.85em;margin-top:10px">✓ Ya cuadradas, pendientes de contabilizar: ${hechas.map(f => `${escH(f.numero || 'sin nº')} (${tpEur(f.base_odoo)}${f.vence ? ', vence ' + coDate(f.vence) : ''})`).join(' · ')}</div>` : ''}
       </div>
     </div></div>`;
@@ -122,6 +122,17 @@ function tpEventos(p) {
       msg(`✅ Cuadrada con ${r.pedido}${r.ajuste ? ` · ajuste ${tpEur(r.ajuste)}` : ''} · queda en borrador (${tpEur(r.total)} con IVA)`, true);
       setTimeout(tpOpen, 1800);
     } catch (e) { msg('⚠️ ' + e.message); cua.disabled = false; cua.textContent = '⚖️ Cuadrar y dejar en borrador'; }
+  };
+  det.querySelectorAll('.tp-pas').forEach(x => x.onclick = async e => { e.preventDefault(); e.stopPropagation();
+    try { await jpost('/api/compras/pedidos/ocultar', { pedido_ids: [+x.dataset.po] }); x.closest('label').style.opacity = .35; x.textContent = '✓ pasado'; setTimeout(tpOpen, 900); } catch (er) { alertBox(er.message); } });
+  const sc = $('#tp-sc');
+  if (sc) sc.onclick = async () => {
+    const fr = det.querySelector('.tp-f:checked'); if (!fr) return msg('Elige la factura');
+    const fid = +fr.value, vence = det.querySelector(`.tp-vence[data-f="${fid}"]`).value, pos = [...det.querySelectorAll('.tp-a:checked')].map(x => +x.value);
+    const motivo = prompt(`¿Por qué no se cruza? (queda anotado en la factura)${pos.length ? `\nLos ${pos.length} albaranes marcados se darán por pasados.` : ''}`, 'Revisada, no cuadra con los albaranes del panel');
+    if (motivo === null) return;
+    try { await jpost('/api/compras/tablero/sin_cruzar', { factura_id: fid, vence, motivo, pedido_ids: pos }); msg('✅ Validada sin cruzar: queda en borrador para contabilidad', true); setTimeout(tpOpen, 1400); }
+    catch (e) { msg('⚠️ ' + e.message); }
   };
   const ga = $('#tp-gasto');
   if (ga) ga.onclick = async () => {

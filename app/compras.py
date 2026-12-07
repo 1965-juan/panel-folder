@@ -225,9 +225,18 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard, es_admin, de
         cid = empresa_del_pdf(lec, r["empresa"])
         prov = _buscar_proveedor(lec, TODAS)
         # ¿ya existe esa factura del proveedor en Odoo? (mismo proveedor y nº) -> no se duplica, se enlaza
-        if prov and (lec.get("numero") or "").strip():
-            ya = odoo.search_read("account.move", [("partner_id", "child_of", prov["id"]), ("ref", "=ilike", lec["numero"].strip()),
-                                                   ("move_type", "in", ["in_invoice", "in_refund"]), ("state", "!=", "cancel")], ["name", "company_id"], company_ids=TODAS, limit=1)
+        if prov and ((lec.get("numero") or "").strip() or lec.get("fecha")):
+            num = (lec.get("numero") or "").strip()
+            base_dom = [("partner_id", "child_of", prov["id"]), ("move_type", "in", ["in_invoice", "in_refund"]), ("state", "!=", "cancel")]
+            ya = odoo.search_read("account.move", base_dom + [("ref", "=ilike", num)], ["name", "company_id"], company_ids=TODAS, limit=1) if num else []
+            pref = re.split(r"[*]", num)[0].strip()
+            if not ya and "*" in num and len(pref) >= 4:   # número tapado (Telefónica: FMPVAKJ004****)
+                ya = odoo.search_read("account.move", base_dom + [("ref", "=ilike", pref + "%")] + ([("invoice_date", "=", lec["fecha"])] if lec.get("fecha") else []),
+                                      ["name", "company_id"], company_ids=TODAS, limit=1)
+            if not ya and lec.get("fecha") and lec.get("total") not in (None, ""):   # mismo proveedor, mismo día y mismo total
+                t = abs(_num(lec.get("total")))
+                ya = odoo.search_read("account.move", base_dom + [("invoice_date", "=", lec["fecha"]), ("amount_total", ">=", t - 0.05), ("amount_total", "<=", t + 0.05)],
+                                      ["name", "company_id"], company_ids=TODAS, limit=1)
             if ya:
                 with lock, con() as c:
                     c.execute("UPDATE docs SET empresa=?, estado='en_odoo', odoo_model='account.move', odoo_id=?, nota=? WHERE id=?",
@@ -2445,7 +2454,7 @@ th{{background:#f6f1fb}}tr.mal td{{background:#fdecea}}ul{{margin:4px 0;padding-
                 x = {"id": f["id"], "numero": f.get("ref") or "", "fecha": f.get("invoice_date") or "", "vence": f.get("invoice_date_due") or "",
                      "base": round(sg * base, 2), "base_fuente": fuente, "base_odoo": round(sg * f["amount_untaxed"], 2), "total": round(sg * f["amount_total"], 2),
                      "empresa_id": f["company_id"][0], "empresa": EMP_NOMBRE.get(f["company_id"][0], ""), "pdf": atts.get(f["id"]), "abono": sg < 0,
-                     "cuadrada": f["id"] in con_pedido or mk.get("tipo") in ("pedido", "recibido"), "marca": mk.get("tipo") or "",
+                     "cuadrada": f["id"] in con_pedido or mk.get("tipo") in ("pedido", "recibido", "sin_cruzar", "validada"), "marca": mk.get("tipo") or "",
                      "pedidos": f.get("invoice_origin") or "", "proveedor": (f.get("partner_id") or [0, ""])[1]}
                 otras = [m for m in dup.get(((f.get("ref") or "").strip().lower(), (f.get("partner_id") or [0])[0]), []) if m["id"] != f["id"]]
                 if otras:
@@ -2688,6 +2697,29 @@ th{{background:#f6f1fb}}tr.mal td{{background:#fdecea}}ul{{margin:4px 0;padding-
             if not m:
                 raise HTTPException(400, "La factura ya no está en borrador")
             odoo.call("account.move", "write", [m[0]["company_id"][0]], ids=[m[0]["id"]], vals={"partner_id": int(b["partner_id"])})
+            return {"ok": True}
+        return guard(run)
+
+    @app.post("/api/compras/tablero/sin_cruzar")
+    async def tablero_sin_cruzar(request: Request):
+        """{factura_id, vence, motivo, pedido_ids?}: factura revisada que no se cruza con albaranes (por el motivo que sea): queda en borrador
+        para contabilidad, con su vencimiento; y si se indican, esos albaranes se dan por pasados."""
+        u, _ = ctx(request, "all")
+        b = await request.json()
+        mid = int(b.get("factura_id") or 0)
+
+        def run():
+            poner_vence(mid, b.get("vence"))
+            pos = [int(x) for x in b.get("pedido_ids") or []]
+            with lock, con() as c:
+                c.execute("INSERT OR REPLACE INTO factura_marcas VALUES (?,?,?,?,?)", (mid, "sin_cruzar", u, time.time(), json.dumps({"motivo": b.get("motivo") or "", "pedido_ids": pos})))
+                for i in pos:
+                    c.execute("INSERT OR REPLACE INTO po_ocultos VALUES (?,?,?)", (i, u, time.time()))
+            try:
+                m = odoo.search_read("account.move", [("id", "=", mid)], ["company_id"], company_ids=TODAS)[0]
+                odoo.call("account.move", "message_post", [m["company_id"][0]], ids=[mid], body=f"Validada en el panel por {u} sin cruzar con albaranes" + (f": {b.get('motivo')}" if b.get("motivo") else "") + ". Queda en borrador para contabilidad.")
+            except Exception:
+                pass
             return {"ok": True}
         return guard(run)
 
