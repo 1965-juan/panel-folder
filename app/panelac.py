@@ -34,13 +34,14 @@ def setup(app, *, odoo, current_user, scope, guard, odoo_url):
             d["orders"] = [o for o in d.get("orders", []) if not (extra.get(o["order_id"]) and (extra[o["order_id"]].get("company_id") or [1])[0] != 1
                                                                  and (extra[o["order_id"]].get("partner_id") or [0])[0] in propias())]
             # la empresa elegida arriba: el Panel AC de Odoo devuelve las de todas, se filtra aquí
-            d["orders"] = [o for o in d.get("orders", []) if (extra.get(o["order_id"], {}).get("company_id") or [0])[0] in cids]
+            sel = [int(company)] if str(company).isdigit() and int(company) in cids else cids
+            d["orders"] = [o for o in d.get("orders", []) if (extra.get(o["order_id"], {}).get("company_id") or [0])[0] in sel]
             for o in d["orders"]:
                 o["empresa"] = ((extra.get(o["order_id"], {}).get("company_id") or [0, ""])[1] or "").split()[0].capitalize()
             try:
                 rp = [o["picking_id"] for o in d.get("reposicion", []) if o.get("picking_id")]
                 emp_rp = {p["id"]: p["company_id"][0] for p in odoo.search_read("stock.picking", [("id", "in", rp)], ["company_id"], company_ids=TODAS)} if rp else {}
-                d["reposicion"] = [o for o in d.get("reposicion", []) if emp_rp.get(o.get("picking_id"), cids[0]) in cids]
+                d["reposicion"] = [o for o in d.get("reposicion", []) if emp_rp.get(o.get("picking_id"), sel[0]) in sel]
             except Exception:
                 pass
             quitar_pedidos_entre_empresas(d)
