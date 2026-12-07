@@ -84,7 +84,9 @@ function pePinta() {
       tr.innerHTML = `<td colspan="3"><input class="pe-tx" style="width:100%;${l.tipo === 'seccion' ? 'font-weight:700;background:#f3f0f7' : 'font-style:italic'}" placeholder="${l.tipo === 'seccion' ? 'Título de la sección (p. ej. «Imprenta»)' : 'Nota: sale como texto en el presupuesto y el pedido'}"></td>${botones(i)}`;
       tr.querySelector('.pe-tx').value = l.texto || '';
     } else if (l.tipo === 'libre') {
-      tr.innerHTML = `<td><textarea class="pe-tx" rows="2" style="width:100%" placeholder="Descripción del trabajo (p. ej. 50 carteles A3 «En Nadal al teu poble 2026»)"></textarea><br><small class="muted">línea libre · TRABAJOS IMPRENTA</small></td>
+      tr.innerHTML = `<td${l.validar ? ' style="background:#fff4e0"' : ''}><textarea class="pe-tx" rows="2" style="width:100%" placeholder="Descripción del trabajo (p. ej. 50 carteles A3 «En Nadal al teu poble 2026»)"></textarea><br>
+        ${l.validar ? `<small style="color:#a35a00;font-weight:600">⚠️ por validar${l.codigo ? ' · ref. cliente ' + escH(l.codigo) : ''}</small> <a href="#" class="lnk pe-bv">🔎 buscar el artículo y cambiarlo</a>${(l.opciones || []).length ? `<select class="pe-op" style="max-width:100%;margin-top:3px"><option value="">— o elige una opción (${l.opciones.length}) —</option>${l.opciones.map((o, k) => `<option value="${k}">${escH(o.ref)} · ${escH(o.nombre.slice(0, 50))} · stock ${o.stock}</option>`).join('')}</select>` : ''}`
+          : '<small class="muted">línea libre · TRABAJOS IMPRENTA</small>'}</td>
         <td><input type="number" min="0" step="any" value="${l.cantidad}" class="pe-n"></td><td><input type="number" min="0" step="0.01" value="${l.precio ?? ''}" placeholder="precio" class="pe-p"></td>${botones(i)}`;
       tr.querySelector('.pe-tx').value = l.texto || '';
     } else {
@@ -96,6 +98,8 @@ function pePinta() {
       tr.querySelector('.pe-tx').value = l.texto || '';
       tr.querySelector('.pe-cm').onclick = e => { e.preventDefault(); e.target.textContent = ''; const t = tr.querySelector('.pe-tx'); t.style.display = ''; t.focus(); };
     }
+    const bv = tr.querySelector('.pe-bv'); if (bv) bv.onclick = e => { e.preventDefault(); PE.reemplazar = i; const q = $('#pe-aq'); q.value = l.descripcion || l.texto || ''; q.scrollIntoView({ block: 'center' }); q.focus(); q.dispatchEvent(new Event('input')); alertBox('Elige el artículo en el buscador: sustituirá a esa línea'); };
+    const op = tr.querySelector('.pe-op'); if (op) op.onchange = e => { if (e.target.value === '') return; PE.reemplazar = i; peAnade(l.opciones[+e.target.value]); };
     const tx = tr.querySelector('.pe-tx'); if (tx) tx.oninput = e => { l.texto = e.target.value; peGuarda(); };
     const n = tr.querySelector('.pe-n'); if (n) n.onchange = e => { l.cantidad = +e.target.value || 0; peGuarda(); };
     const p = tr.querySelector('.pe-p'); if (p) p.onchange = e => { l.precio = e.target.value === '' ? null : +e.target.value; peGuarda(); };
@@ -108,11 +112,12 @@ function pePinta() {
   if (!mas) {
     $('#pe-lin').closest('table').insertAdjacentHTML('afterend', `<div id="pe-mas" style="display:flex;gap:6px;flex-wrap:wrap;margin:8px 0">
       <button class="btn" data-m="art">＋ Otro artículo</button><button class="btn" data-m="libre">＋ Línea libre (escrita a mano)</button>
-      <button class="btn" data-m="nueva">＋ Artículo nuevo (darlo de alta)</button><button class="btn" data-m="nota">＋ Nota</button><button class="btn" data-m="seccion">＋ Sección</button></div>`);
+      <button class="btn" data-m="nueva">＋ Artículo nuevo (darlo de alta)</button><button class="btn" data-m="lista" style="background:#4c1d70;color:#fff">📋 Pegar la lista del cliente (referencias)</button><button class="btn" data-m="nota">＋ Nota</button><button class="btn" data-m="seccion">＋ Sección</button></div>`);
     mas = $('#pe-mas');
     mas.querySelectorAll('[data-m]').forEach(b => b.onclick = () => {
       const m = b.dataset.m;
       if (m === 'art') { $('#pe-aq').scrollIntoView({ block: 'center' }); $('#pe-aq').focus(); return; }
+      if (m === 'lista') return peLista();
       if (m === 'nueva') { $('#pe-aq').scrollIntoView({ block: 'center' }); peNuevoArt($('#pe-aq').value.trim()); return; }
       PE.lin.push(m === 'libre' ? { tipo: 'libre', texto: '', cantidad: 1, precio: null } : { tipo: m, texto: '' });
       peGuarda(); pePinta();
@@ -129,6 +134,11 @@ function pePinta() {
 }
 
 function peAnade(a) {
+  if (PE.reemplazar != null && PE.lin[PE.reemplazar]) {   // cambiar una línea «por validar» por el artículo elegido, con su cantidad
+    const v = PE.lin[PE.reemplazar]; PE.reemplazar = null;
+    Object.assign(v, { tipo: '', product_id: a.id, nombre: a.nombre, ref: a.ref, ref_fab: a.ref_fab, pvp: a.pvp, precio: null, texto: '', validar: false });
+    peGuarda(); pePinta(); return;
+  }
   const ya = PE.lin.find(l => !l.tipo && l.product_id === a.id && !l.texto);
   if (ya) ya.cantidad = (+ya.cantidad || 0) + 1;
   else PE.lin.push({ product_id: a.id, nombre: a.nombre, ref: a.ref, ref_fab: a.ref_fab, pvp: a.pvp, cantidad: 1, precio: null });
@@ -192,6 +202,8 @@ $('#pe-borra').onclick = () => { if (!PE.lin.length && !PE.cli) return; if (!con
 async function peCrea(confirmar) {
   if (!PE.cli) return alertBox('Elige primero el cliente');
   if (!PE.lin.length) return alertBox('Añade algún artículo');
+  const pv = PE.lin.filter(l => l.validar).length;
+  if (pv && !confirm(`Quedan ${pv} línea(s) ⚠️ por validar. Si sigues, irán como línea de texto con su descripción (sin artículo). ${confirmar ? '¿Confirmar el pedido igualmente?' : '¿Guardar el presupuesto igualmente?'}`)) return;
   const emp = $('#pe-emp'), nomEmp = emp.options[emp.selectedIndex]?.text || '';
   const avi = confirmar && $('#pe-avi').checked && PE.cli.email;
   if (!confirm(`¿${confirmar ? 'Crear el PEDIDO' + (avi ? ' y enviar la confirmación a ' + PE.cli.email : '') : 'Guardar el PRESUPUESTO'} de ${PE.cli.nombre} (${PE.lin.length} artículos) en ${nomEmp}?`)) return;
@@ -236,3 +248,35 @@ pePinta();
 
 // si el panel se abrió directamente en #pedidos o #articulos antes de cargar este archivo
 if (location.hash.startsWith('#pedidos')) peOpen(); else if (location.hash.startsWith('#articulos')) arOpen();
+
+// lista de artículos que manda el cliente (correo con referencias Folder): se lee entera y entra al pedido; lo que no se encuentra queda «por validar»
+async function peLista() {
+  let box = $('#pe-lista');
+  if (!box) { $('#pe-mas').insertAdjacentHTML('afterend', '<div id="pe-lista" style="background:#f3f0f7;border-radius:10px;padding:10px 12px;margin:8px 0"></div>'); box = $('#pe-lista'); }
+  box.innerHTML = `<b>📋 Lista del cliente</b> <small class="muted">pega el texto del correo tal cual: se buscan las referencias y lo que no aparezca entra «por validar» con su descripción</small>
+    <textarea id="pe-ltx" rows="8" style="width:100%;margin-top:6px" placeholder="-PAPEL FOTOCOPIADORA ECONOMY. REFERENCIA: 1610113. 2 UNIDADES&#10;-ROTULADOR PERMANENTE. REFERENCIA:1110505+300+02 1 UNIDAD…"></textarea>
+    <div style="display:flex;gap:6px;margin-top:6px"><button class="ac-go" id="pe-lgo">Leer y meter en el pedido</button><button class="btn" id="pe-lx">Cerrar</button><span id="pe-lmsg" style="align-self:center;font-weight:600"></span></div>`;
+  $('#pe-lx').onclick = () => box.remove();
+  if (PE.sg && PE.sg.asunto) {   // si el pedido viene de un correo, se trae su texto
+    try { const t = await api(`/api/cuadre/correo?asunto=${encodeURIComponent(PE.sg.asunto)}&de=${encodeURIComponent(PE.sg.de || '')}`);
+      const m = (t.mensajes || t || []).slice ? (t.mensajes || t) : []; const ult = m[m.length - 1];
+      if (ult && (ult.texto || '').length > 20) $('#pe-ltx').value = ult.texto; } catch (_) { }
+  }
+  $('#pe-ltx').focus();
+  $('#pe-lgo').onclick = async () => {
+    const msg = $('#pe-lmsg'), b = $('#pe-lgo'); b.disabled = true; msg.style.color = '#4c1d70'; msg.textContent = 'Leyendo la lista y buscando las referencias…';
+    try {
+      const r = await jpost('/api/pedidos/leer_lista', { texto: $('#pe-ltx').value, company: $('#pe-emp') ? $('#pe-emp').value : 'all' });
+      let ok = 0, val = 0;
+      r.items.forEach(x => {
+        if (x.producto) { ok++; PE.lin.push({ product_id: x.producto.id, nombre: x.producto.nombre, ref: x.producto.ref, ref_fab: x.producto.ref_fab, pvp: x.producto.pvp, cantidad: +x.cantidad || 1, precio: null, stock: x.producto.stock }); }
+        else { val++; PE.lin.push({ tipo: 'libre', validar: true, codigo: x.codigo, descripcion: x.descripcion, opciones: x.opciones, texto: `${x.descripcion}${x.codigo ? ' (ref. ' + x.codigo + ')' : ''}`, cantidad: +x.cantidad || 1, precio: null }); }
+      });
+      peGuarda(); pePinta();
+      const sin = r.items.filter(x => x.producto && x.producto.stock < (+x.cantidad || 1)).map(x => `${x.producto.ref} (hay ${x.producto.stock}, pide ${x.cantidad})`);
+      box.innerHTML = `<b>📋 Lista leída:</b> ✅ ${ok} encontrados por referencia${val ? ` · <span style="color:#a35a00">⚠️ ${val} por validar</span> (en naranja en las líneas: elige la opción o pulsa 🔎 buscar)` : ''}
+        ${sin.length ? `<div style="margin-top:4px;color:#c92a2a"><b>Sin stock suficiente (${sin.length}):</b> ${escH(sin.join(' · '))}</div>` : ''} <a href="#" class="lnk" id="pe-lx2">cerrar</a>`;
+      $('#pe-lx2').onclick = e => { e.preventDefault(); box.remove(); };
+    } catch (e) { msg.style.color = '#c92a2a'; msg.textContent = e.message; b.disabled = false; }
+  };
+}

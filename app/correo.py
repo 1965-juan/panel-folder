@@ -622,6 +622,8 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard):
                 "cuando": time.strftime("%d/%m %H:%M", time.localtime(r["recibido"] or 0))}
 
     app.state.correo_estado = estado_mensaje
+    app.state.claude = claude
+    app.state.json_de = json_de
 
     @app.get("/api/llamadas/contacto")
     def api_contacto_llamada(request: Request, tel: str = ""):

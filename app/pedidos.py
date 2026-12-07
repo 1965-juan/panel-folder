@@ -65,6 +65,72 @@ def setup(app, *, odoo, current_user, scope, guard, odoo_url, allowed_companies,
             return {"articulos": out, "odoo_url": odoo_url}
         return guard(run)
 
+    @app.post("/api/pedidos/leer_lista")
+    async def leer_lista(request: Request):
+        """{texto, company}: la lista de artículos que manda un cliente (con referencias Folder tipo 1110505+300+02) → artículos de Odoo con cantidad y stock."""
+        u = current_user(request)
+        b = await request.json()
+        texto = (b.get("texto") or "").strip()
+        if len(texto) < 5:
+            raise HTTPException(400, "Pega la lista de artículos")
+        cl = getattr(app.state, "claude", None)
+        if not cl:
+            raise HTTPException(400, "Claude no está disponible en el panel")
+
+        def run():
+            import re as _re
+            r = cl("Lees pedidos de clientes de una papelería (Folder Castellón). Responde SOLO un JSON.",
+                   [{"role": "user", "content": texto[:12000] + """
+
+---
+Saca cada artículo pedido. Las referencias son del catálogo Folder: 7 cifras de base y, detrás de '+', partes de modelo y al final 2 cifras de color/variante.
+En Odoo el código es BASE + las 2 cifras finales, sin lo del medio. Ejemplos: 1110505+300+02 -> 111050502; 1151005+A G2 +01 -> 115100501; 1242504+B ERGONÓMICA 21 CM +03 -> 124250403;
+1140101+01, +04, +05 -> 114010101, 114010104, 114010105. Sin sufijo -> la base sola (1610113). Si hay un número suelto detrás (1549303 12) pon como alternativas 154930312 y 1549303.
+Si pide varios colores, una entrada por color con su cantidad ("2 de cada"; si da un TOTAL sin detalle, repártelo igual). Si no da referencia, deja codigos vacío y pon bien la descripción.
+Devuelve {"items":[{"linea":"la línea original resumida","descripcion":"qué es","codigos":[{"codigo":"111050502","alternativas":["1110505"],"cantidad":1}]}]}"""}],
+                   max_tokens=4000)
+            datos = (getattr(app.state, "json_de")((r.get("content") or [{}])[0].get("text", "")) or {}).get("items") or []
+            cids, _ = scope(u, b.get("company") or "all")
+            todos = set()
+            for it in datos:
+                for c in it.get("codigos") or []:
+                    todos.update([str(c.get("codigo") or "")] + [str(x) for x in c.get("alternativas") or []])
+            todos.discard("")
+            bases = {t[:7] for t in todos if len(t) >= 7}
+            campos = ["default_code", "name", "lst_price", "qty_available", "x_studio_manufacturer_ref"]
+            prods = odoo.search_read("product.product", ["|", ("default_code", "in", list(todos))] + (["|"] * (len(bases) - 1)) +
+                                     [("default_code", "=like", bb + "%") for bb in bases], campos, [1] + [c for c in cids if c != 1], limit=2000) if bases else []
+            por_cod = {p["default_code"]: p for p in prods if p.get("default_code")}
+
+            def fmt(p):
+                return {"id": p["id"], "ref": p.get("default_code") or "", "nombre": p["name"], "pvp": p.get("lst_price") or 0, "stock": round(p.get("qty_available") or 0, 2),
+                        "ref_fab": p.get("x_studio_manufacturer_ref") or ""}
+            out = []
+            for it in datos:
+                cods = it.get("codigos") or [{"codigo": "", "alternativas": [], "cantidad": 1}]
+                for c in cods:
+                    cod, alts = str(c.get("codigo") or ""), [str(x) for x in c.get("alternativas") or []]
+                    x = {"linea": it.get("linea") or "", "descripcion": it.get("descripcion") or "", "codigo": cod, "cantidad": c.get("cantidad") or 1, "producto": None, "opciones": []}
+                    hit = next((por_cod[k] for k in [cod] + alts if k in por_cod), None)
+                    if hit:
+                        x["producto"] = fmt(hit)
+                    else:
+                        base = (cod or (alts[0] if alts else ""))[:7]
+                        ops = [p for p in prods if base and (p.get("default_code") or "").startswith(base)] if len(base) == 7 else []
+                        if not ops and x["descripcion"]:
+                            pal = [w for w in _re.findall(r"[A-Za-zÁÉÍÓÚÑáéíóúñ0-9]{3,}", x["descripcion"])][:4]
+                            dom = [("sale_ok", "=", True)]
+                            for w in pal:
+                                dom.append(("name", "ilike", w))
+                            ops = odoo.search_read("product.product", dom, campos, [1] + [c for c in cids if c != 1], limit=8) if pal else []
+                        if len(ops) == 1:
+                            x["producto"] = fmt(ops[0])
+                        else:
+                            x["opciones"] = [fmt(p) for p in sorted(ops, key=lambda p: p.get("default_code") or "")[:12]]
+                    out.append(x)
+            return {"items": out}
+        return guard(run)
+
     @app.get("/api/pedidos/clientes")
     def clientes(request: Request, q: str = ""):
         u = current_user(request)
