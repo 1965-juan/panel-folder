@@ -1065,10 +1065,13 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard, es_admin, de
                         enlazar_factura(r["odoo_id"], po[0]["id"], "automático")
                     except Exception:
                         pass
+                # ese pedido ya estaba contrastado con su albarán: NO se da entrada sola (en almacén se cuenta lo que llega y se pulsa Recibir)
+                pend = odoo.search_read("stock.picking", [("purchase_id", "=", comp["pedido_id"]), ("state", "in", ["assigned", "confirmed", "waiting"])],
+                                        ["name"], company_ids=TODAS) if comp["pedido_id"] else []
+                aviso = (f"NO HACE FALTA: el pedido {info['ya_cuadrado']} ya tiene su albarán contrastado. Ve a Recepciones → {pend[0]['name']}, cuenta lo que ha llegado y pulsa Recibir"
+                         if pend else f"YA RECIBIDO: el pedido {info['ya_cuadrado']} ya se recibió. No hace falta este albarán")
                 with lock, con() as c:
-                    c.execute("UPDATE docs SET compra=?, nota=NULL WHERE id=?", (json.dumps(comp, ensure_ascii=False), did))
-                if r["tipo"] == "albaran":
-                    recibir_seguro(did)
+                    c.execute("UPDATE docs SET compra=?, nota=? WHERE id=?", (json.dumps(comp, ensure_ascii=False), aviso if r["tipo"] == "albaran" else None, did))
                 return
             if not info.get("proveedor"):
                 return nota("No encuentro el proveedor en Odoo: pulsa Cuadrar y elígelo")
