@@ -545,7 +545,7 @@ def setup(app, *, odoo, data_dir, current_user, es_admin):
             with con() as c:
                 ya = {r["gp_id"] for r in c.execute("SELECT gp_id FROM enlaces WHERE po_id IS NOT NULL")} | {r["gp_id"] for r in c.execute("SELECT gp_id FROM albaranes_gp")}
             for x in d.get("ped") or []:
-                if x.get("id") in ya or x.get("estado") not in ("delivered", "invoiced") or (x.get("fechaEntrega") or "") < ALBARAN_DESDE:
+                if x.get("id") in ya or x.get("limpieza") or x.get("estado") not in ("delivered", "invoiced") or (x.get("fechaEntrega") or "") < ALBARAN_DESDE:
                     continue
                 imp = float(x.get("importe") or 0)
                 prov = mp.get(pnom.get(x.get("proveedorId"), ""))
