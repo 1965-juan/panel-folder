@@ -72,7 +72,8 @@
   </section>
 
   <section id="v-co" hidden>
-    <div class="wa-tabs co-tabs"><button data-t="subir" class="on">⬆ Subir PDF</button><button data-t="rec">📦 Recepciones</button><button data-t="fac">🧾 Facturas</button><button data-t="recu">🔁 Recurrentes del mes</button><button data-t="ban">🏦 Bancos</button></div>
+    <div class="wa-tabs co-tabs"><button data-t="cua">⚖️ Cuadre por proveedor</button><button data-t="subir" class="on">⬆ Subir PDF</button><button data-t="rec">📦 Recepciones</button><button data-t="fac">🧾 Facturas</button><button data-t="recu">🔁 Recurrentes del mes</button><button data-t="ban">🏦 Bancos</button></div>
+    <div id="co-cua" class="co-pane" hidden></div>
     <div id="co-subir" class="co-pane">
       <div class="co-drops">
         <label class="drop d-alb"><input type="file" accept="application/pdf,.pdf,image/jpeg,image/png,image/webp,.jpg,.jpeg,.png" multiple data-tipo="albaran"><b>Albaranes de proveedor</b><span>Arrastra aquí el PDF o la foto del albarán, o pulsa para elegirlos</span><small>Se cruzan con el pedido de compra y el material entra solo; quedan esperando su factura</small></label>
@@ -384,6 +385,7 @@
 <script src="/static/ac.js"></script>
 <script src="/static/compras.js"></script>
 <script src="/static/cuadre.js"></script>
+<script src="/static/tablero_prov.js"></script>
 <script src="/static/correo.js"></script>
 <script src="/static/seguimiento.js"></script>
 <script src="/static/dashboard.js"></script>

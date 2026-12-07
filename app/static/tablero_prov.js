@@ -1,0 +1,147 @@
+/* ---------- Cuadre por proveedor: albaranes recibidos sin factura frente a sus facturas. La factura manda. ---------- */
+let TP = null, TP_SEL = null, TP_IC = false;
+const tpEur = n => eur(+n || 0);
+const tpPdf = id => id ? `<a href="${ODOO}/web/content/${id}" target="_blank" rel="noopener">📄 PDF</a>` : '';
+const tpSem = { naranja: ['#e8590c', 'por cuadrar'], rojo: ['#c92a2a', 'revisar'], gris: ['#868e96', 'sin factura aún'], verde: ['#2b8a3e', 'al día'] };
+
+async function tpOpen() {
+  const box = $('#co-cua');
+  box.innerHTML = '<p class="muted">Cargando proveedores…</p>';
+  try { TP = await api('/api/compras/tablero'); } catch (e) { box.innerHTML = `<p class="err">${escH(e.message)}</p>`; return; }
+  if (TP_SEL && !TP.proveedores.some(p => p.id === TP_SEL)) TP_SEL = null;
+  tpPinta();
+}
+
+function tpPinta() {
+  const box = $('#co-cua'), R = TP.resumen;
+  const lista = TP.proveedores.filter(p => TP_IC ? p.entre_empresas : !p.entre_empresas);
+  if (!TP_SEL && lista.length) TP_SEL = lista[0].id;
+  const sel = TP.proveedores.find(p => p.id === TP_SEL);
+  box.innerHTML = `
+  <div style="display:flex;gap:10px;flex-wrap:wrap;margin:6px 0 12px">
+    ${[['Albaranes sin factura', `${R.albaranes} · ${tpEur(R.base_albaranes)}`], ['Facturas por cuadrar', R.facturas], ['Gastos por validar', R.gastos]]
+      .map(([t, v]) => `<div style="background:#f3f0f7;border-radius:10px;padding:8px 14px;min-width:150px"><div class="muted" style="font-size:.85em">${t}</div><div style="font-size:1.25em;font-weight:600">${v}</div></div>`).join('')}
+    <div style="align-self:center;margin-left:auto;font-size:.9em">Margen para validar aunque no cuadre:
+      <input id="tp-tol" type="number" min="0" step="0.5" value="${TP.tolerancia}" style="width:64px"> €</div>
+  </div>
+  <div style="display:grid;grid-template-columns:260px minmax(0,1fr);gap:14px;align-items:start">
+    <div>
+      <div style="display:flex;gap:4px;margin-bottom:6px">
+        <button class="btn tp-ic" data-v="0" style="${!TP_IC ? 'background:#4c1d70;color:#fff' : ''}">Proveedores</button>
+        <button class="btn tp-ic" data-v="1" style="${TP_IC ? 'background:#4c1d70;color:#fff' : ''}" title="Compras entre Distriplus, Logipaper e Ingraf">Entre mis empresas</button></div>
+      <div style="display:flex;flex-direction:column;gap:6px;max-height:70vh;overflow:auto;padding-right:4px">
+      ${lista.map(p => { const [col, txt] = tpSem[p.semaforo] || ['#999', '']; const nf = p.facturas.filter(f => !f.cuadrada).length;
+        return `<div class="tp-p" data-id="${p.id}" style="cursor:pointer;background:#fff;border:${p.id === TP_SEL ? '2px solid #4c1d70' : '1px solid #e4e1da'};border-left:5px solid ${col};border-radius:8px;padding:7px 10px">
+          <div style="font-weight:600;font-size:.95em">${escH(p.nombre)}</div>
+          <div class="muted" style="font-size:.82em">${p.albaranes.length} alb. ${tpEur(p.base_albaranes)} · ${nf ? nf + ' factura' + (nf > 1 ? 's' : '') + ' ' + tpEur(p.base_facturas) : 'sin factura'}</div>
+          <div style="font-size:.78em;color:${col};font-weight:600">${txt}${p.dias_max > 30 ? ` · albarán de hace ${p.dias_max} días` : ''}</div></div>`; }).join('') || '<p class="muted">Nada pendiente 🎉</p>'}
+      </div>
+    </div>
+    <div id="tp-det">${sel ? tpDetalle(sel) : '<p class="muted">Elige un proveedor</p>'}</div>
+  </div>
+  ${tpGastos()}`;
+  box.querySelectorAll('.tp-p').forEach(d => d.onclick = () => { TP_SEL = +d.dataset.id; tpPinta(); });
+  box.querySelectorAll('.tp-ic').forEach(b => b.onclick = () => { TP_IC = b.dataset.v === '1'; TP_SEL = null; tpPinta(); });
+  $('#tp-tol').onchange = async e => { try { await jpost('/api/compras/tablero/tolerancia', { euros: e.target.value }); TP.tolerancia = +e.target.value; tpCalc(); } catch (er) { alertBox(er.message); } };
+  if (sel) tpEventos(sel);
+  tpEventosGastos();
+}
+
+function tpDetalle(p) {
+  const pend = p.facturas.filter(f => !f.cuadrada), hechas = p.facturas.filter(f => f.cuadrada);
+  return `<div style="background:#fff;border:1px solid #e4e1da;border-radius:12px;padding:12px 14px">
+    <div style="font-size:1.1em;font-weight:600;margin-bottom:8px">${escH(p.nombre)}</div>
+    <div style="display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px">
+      <div><div class="muted" style="font-size:.85em;margin-bottom:4px">📦 Albaranes recibidos sin factura</div>
+        ${p.albaranes.map(a => `<label style="display:flex;gap:6px;align-items:center;border-bottom:1px solid #f0eef3;padding:5px 0;font-size:.9em;cursor:pointer">
+          <input type="checkbox" class="tp-a" value="${a.id}" data-b="${a.base}" data-e="${a.empresa_id}">
+          <span style="flex:1"><b>${escH(a.albaran || a.pedido)}</b> <span class="muted">${escH(a.pedido)} · ${coDate(a.fecha)} · ${escH(a.empresa)}</span>${a.recibido !== 'full' ? ' <small style="color:#a35a00">(recibido en parte)</small>' : ''}</span>
+          <b>${tpEur(a.base)}</b></label>`).join('') || '<p class="muted" style="font-size:.9em">No hay albaranes pendientes de este proveedor. Si la factura es de algo sin albarán, márcala como gasto.</p>'}
+        ${p.albaranes.length ? `<div style="margin-top:6px;font-size:.9em"><a href="#" class="lnk tp-todos">marcar todos</a> · Marcados: <b id="tp-sum">0,00 €</b></div>` : ''}
+      </div>
+      <div><div class="muted" style="font-size:.85em;margin-bottom:4px">🧾 Facturas por cuadrar</div>
+        ${pend.map((f, i) => `<label style="display:block;border:1px solid #e4e1da;border-radius:8px;padding:7px 9px;margin-bottom:6px;cursor:pointer">
+          <div style="display:flex;gap:6px;align-items:center"><input type="radio" name="tp-f" class="tp-f" value="${f.id}" ${i === 0 ? 'checked' : ''}>
+            <b>${f.abono ? 'Abono' : 'Factura'} ${escH(f.numero || 'sin nº')}</b> <span class="muted">${coDate(f.fecha)} · ${escH(f.empresa)}</span> <span style="margin-left:auto">${tpPdf(f.pdf)}</span></div>
+          <div style="font-size:.88em;margin-top:4px">Base de la factura <input type="number" step="0.01" class="tp-base" data-f="${f.id}" value="${f.base}" style="width:96px">
+            <small class="muted">${f.base_fuente === 'pdf' ? 'leída del PDF' : 'del borrador de Odoo'}</small> · total ${tpEur(f.total)}</div>
+          <div style="font-size:.88em;margin-top:4px">Vence <input type="date" class="tp-vence" data-f="${f.id}" value="${escH(f.vence)}"></div></label>`).join('') || '<p class="muted" style="font-size:.9em">No hay facturas suyas por cuadrar.</p>'}
+        ${pend.length && p.albaranes.length ? `<div id="tp-dif" style="margin:6px 0;font-weight:600"></div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap"><button class="ac-go" id="tp-cua">⚖️ Cuadrar y dejar en borrador</button><button class="btn" id="tp-gasto">Es un gasto (sin albarán)</button></div>
+          <div id="tp-msg" style="margin-top:6px;font-weight:600"></div>` : pend.length ? `<button class="btn" id="tp-gasto">Validar como gasto</button><div id="tp-msg" style="margin-top:6px;font-weight:600"></div>` : ''}
+        ${hechas.length ? `<div class="muted" style="font-size:.85em;margin-top:10px">✓ Ya cuadradas, pendientes de contabilizar: ${hechas.map(f => `${escH(f.numero || 'sin nº')} (${tpEur(f.base_odoo)}${f.vence ? ', vence ' + coDate(f.vence) : ''})`).join(' · ')}</div>` : ''}
+      </div>
+    </div></div>`;
+}
+
+function tpCalc() {
+  const det = $('#tp-det'); if (!det) return;
+  const marc = [...det.querySelectorAll('.tp-a:checked')].reduce((s, x) => s + +x.dataset.b, 0);
+  const sum = $('#tp-sum'); if (sum) sum.textContent = tpEur(marc);
+  const fr = det.querySelector('.tp-f:checked'), dif = $('#tp-dif');
+  if (!fr || !dif) return;
+  const base = +det.querySelector(`.tp-base[data-f="${fr.value}"]`).value || 0, d = Math.round((base - marc) * 100) / 100;
+  if (!marc) { dif.textContent = 'Marca los albaranes que lleva la factura'; dif.style.color = '#666'; return; }
+  dif.textContent = Math.abs(d) < 0.01 ? '✅ Cuadra al céntimo' : Math.abs(d) <= TP.tolerancia ? `🟢 Diferencia ${tpEur(d)}: dentro del margen, se ajusta a la factura` : `🟠 Diferencia ${tpEur(d)}: más que el margen (${tpEur(TP.tolerancia)}), revísala`;
+  dif.style.color = Math.abs(d) <= TP.tolerancia ? '#2b8a3e' : '#e8590c';
+}
+
+function tpEventos(p) {
+  const det = $('#tp-det');
+  det.querySelectorAll('.tp-a, .tp-f, .tp-base').forEach(x => x.oninput = x.onchange = tpCalc);
+  const td = det.querySelector('.tp-todos'); if (td) td.onclick = e => { e.preventDefault(); det.querySelectorAll('.tp-a').forEach(x => x.checked = true); tpCalc(); };
+  tpCalc();
+  const msg = (t, ok) => { const m = $('#tp-msg'); if (m) { m.textContent = t; m.style.color = ok ? '#2b8a3e' : '#c92a2a'; } };
+  const cua = $('#tp-cua');
+  if (cua) cua.onclick = async () => {
+    const fr = det.querySelector('.tp-f:checked'); const pos = [...det.querySelectorAll('.tp-a:checked')].map(x => +x.value);
+    if (!fr) return msg('Elige la factura');
+    if (!pos.length) return msg('Marca los albaranes que lleva la factura');
+    const fid = +fr.value, body = { factura_id: fid, pedido_ids: pos, base_factura: det.querySelector(`.tp-base[data-f="${fid}"]`).value, vence: det.querySelector(`.tp-vence[data-f="${fid}"]`).value };
+    if (!body.vence && !confirm('La factura no tiene vencimiento: no saldrá en Vencimientos hasta que se lo pongas. ¿Seguir?')) return;
+    cua.disabled = true; cua.textContent = 'Cuadrando…';
+    try {
+      let r = await jpost('/api/compras/tablero/cuadrar', body);
+      if (!r.ok && r.diferencia !== undefined) {
+        if (!confirm(`La factura (${tpEur(r.base_factura)}) y los albaranes marcados (${tpEur(r.base_albaranes)}) se diferencian en ${tpEur(r.diferencia)}, más que el margen de ${tpEur(r.tolerancia)}.\n\n¿Lo has revisado y la validas igualmente? La diferencia irá en una línea de ajuste.`)) { cua.disabled = false; cua.textContent = '⚖️ Cuadrar y dejar en borrador'; return; }
+        r = await jpost('/api/compras/tablero/cuadrar', { ...body, forzar: true });
+      }
+      msg(`✅ Cuadrada con ${r.pedido}${r.ajuste ? ` · ajuste ${tpEur(r.ajuste)}` : ''} · queda en borrador (${tpEur(r.total)} con IVA)`, true);
+      setTimeout(tpOpen, 1800);
+    } catch (e) { msg('⚠️ ' + e.message); cua.disabled = false; cua.textContent = '⚖️ Cuadrar y dejar en borrador'; }
+  };
+  const ga = $('#tp-gasto');
+  if (ga) ga.onclick = async () => {
+    const fr = det.querySelector('.tp-f:checked'); if (!fr) return msg('Elige la factura');
+    const fid = +fr.value, vence = det.querySelector(`.tp-vence[data-f="${fid}"]`).value;
+    if (!vence && !confirm('Sin vencimiento no saldrá en Vencimientos. ¿Seguir?')) return;
+    try { await jpost('/api/compras/tablero/gasto', { factura_id: fid, vence }); msg('✅ Validada como gasto: queda en borrador', true); setTimeout(tpOpen, 1500); }
+    catch (e) { msg('⚠️ ' + e.message); }
+  };
+}
+
+function tpGastos() {
+  const G = TP.gastos, S = TP.sin_proveedor;
+  return `<div style="margin-top:16px;background:#fff;border:1px solid #e4e1da;border-radius:12px;padding:10px 14px">
+    <div style="font-weight:600;margin-bottom:6px">💡 Facturas de gasto, sin albarán (${G.length}) <small class="muted" style="font-weight:normal">luz, renting, teléfono, servicios… · revísalas, ponles vencimiento y valídalas: quedan en borrador para contabilidad</small></div>
+    ${G.map(f => `<div class="tp-g" data-f="${f.id}" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;border-bottom:1px solid #f0eef3;padding:6px 0;font-size:.92em">
+      <b style="min-width:200px">${escH(f.proveedor)}</b><span class="muted">${escH(f.numero || 'sin nº')} · ${coDate(f.fecha)} · ${escH(f.empresa)}</span>
+      <span style="margin-left:auto"><b>${tpEur(f.total)}</b> <small class="muted">(base ${tpEur(f.base_odoo)})</small></span> ${tpPdf(f.pdf)}
+      vence <input type="date" class="tp-gv" value="${escH(f.vence)}">
+      ${f.marca === 'gasto' ? '<span style="color:#2b8a3e;font-weight:600">✓ validada</span>' : '<button class="btn tp-gok">Validar</button>'}</div>`).join('') || '<p class="muted">Ninguna</p>'}
+    ${S.length ? `<div style="margin-top:10px;color:#c92a2a;font-weight:600">⚠️ ${S.length} factura${S.length > 1 ? 's' : ''} sin proveedor: pónselo en la pestaña 🧾 Facturas o en Odoo y aparecerán aquí.</div>` : ''}
+  </div>`;
+}
+
+function tpEventosGastos() {
+  document.querySelectorAll('.tp-g').forEach(r => {
+    const fid = +r.dataset.f, v = r.querySelector('.tp-gv'), ok = r.querySelector('.tp-gok');
+    v.onchange = async () => { try { await jpost('/api/compras/tablero/vence', { factura_id: fid, vence: v.value }); } catch (e) { alertBox(e.message); } };
+    if (ok) ok.onclick = async () => {
+      if (!v.value && !confirm('Sin vencimiento no saldrá en Vencimientos. ¿Validar igualmente?')) return;
+      ok.disabled = true;
+      try { await jpost('/api/compras/tablero/gasto', { factura_id: fid, vence: v.value }); ok.outerHTML = '<span style="color:#2b8a3e;font-weight:600">✓ validada</span>'; }
+      catch (e) { alertBox(e.message); ok.disabled = false; }
+    };
+  });
+}

@@ -224,6 +224,18 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard):
                             "concepto": (m.get("name") or l["move_id"][1]) + (f" · {m['ref']}" if m.get("ref") else ""), "importe": round(imp, 2),
                             "move_id": l["move_id"][0], "tipo_doc": m.get("move_type"), "forma": (m.get("invoice_payment_term_id") or [0, ""])[1],
                             "nota": mk.get("nota") or "", "pagado": False})
+            if tipo == "pagos":   # facturas de proveedor revisadas en el panel y aún en borrador (pendientes de contabilizar), con su vencimiento
+                try:
+                    for m in odoo.search_read("account.move", [("move_type", "in", ["in_invoice", "in_refund"]), ("state", "=", "draft"), ("invoice_date_due", "!=", False),
+                                                               ("partner_id", "!=", False), ("company_id", "in", cids)],
+                                              ["name", "ref", "partner_id", "invoice_date_due", "amount_total", "company_id", "move_type"], company_ids=cids, limit=500):
+                        out.append({"id": f"b{m['id']}", "origen": "borrador", "empresa": m["company_id"][0], "empresa_n": m["company_id"][1].split()[0],
+                                    "fecha": m["invoice_date_due"], "vence": m["invoice_date_due"], "tercero": m["partner_id"][1],
+                                    "concepto": "Factura " + (m.get("ref") or "sin nº") + " (borrador, falta contabilizar)",
+                                    "importe": round(m["amount_total"] * (-1 if m["move_type"] == "in_refund" else 1), 2), "move_id": m["id"],
+                                    "tipo_doc": m["move_type"], "forma": "", "nota": "", "pagado": False})
+                except Exception as ex:
+                    print("[vencimientos] borradores:", ex, flush=True)
             with con() as c:
                 q = "SELECT * FROM manuales WHERE tipo=? AND empresa IN (%s)" % ",".join("?" * len(cids))
                 if not incluir_pagados:

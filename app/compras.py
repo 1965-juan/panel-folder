@@ -2319,6 +2319,211 @@ th{{background:#f6f1fb}}tr.mal td{{background:#fdecea}}ul{{margin:4px 0;padding-
             return {"ok": True, "factura_id": mid, "proveedor": prov, "empresa": EMP_NOMBRE.get(emp)}
         return guard(run)
 
+    # ---------- TABLERO DE CUADRE: por proveedor, albaranes recibidos sin factura frente a sus facturas ----------
+    def tolerancia():
+        with con() as c:
+            r = c.execute("SELECT v FROM ajustes WHERE k='tolerancia_cuadre'").fetchone()
+        try:
+            return float(r["v"]) if r else 5.0
+        except Exception:
+            return 5.0
+
+    def base_de_factura(mid, defecto):
+        """La base de la factura tal como viene en el PDF (lectura del panel); si no, la del borrador de Odoo."""
+        with con() as c:
+            d = c.execute("SELECT lectura FROM docs WHERE odoo_model='account.move' AND odoo_id=? AND lectura IS NOT NULL", (mid,)).fetchone()
+        try:
+            lec = json.loads(d["lectura"]) if d else {}
+            if lec.get("base") not in (None, "", 0):
+                return round(float(lec["base"]), 2), "pdf"
+        except Exception:
+            pass
+        return round(defecto or 0, 2), "odoo"
+
+    def pendiente_pos(po_ids):
+        """Base de lo recibido y aún sin facturar de esos pedidos de compra."""
+        pls = odoo.search_read("purchase.order.line", [("order_id", "in", po_ids), ("display_type", "=", False)],
+                               ["order_id", "qty_received", "qty_invoiced", "price_unit", "discount"], company_ids=TODAS) if po_ids else []
+        imp = {}
+        for l in pls:
+            q = (l["qty_received"] or 0) - (l["qty_invoiced"] or 0)
+            if q > 0:
+                imp[l["order_id"][0]] = imp.get(l["order_id"][0], 0) + q * l["price_unit"] * (1 - (l.get("discount") or 0) / 100)
+        return imp
+
+    @app.get("/api/compras/tablero")
+    def tablero(request: Request):
+        u_, _ = ctx(request, "all")
+        if solo_albaranes(u_) or not es_admin(u_):
+            raise HTTPException(403, "Solo administración y contabilidad")
+
+        def run():
+            hoy = dt.date.today()
+            mias = {c["partner_id"][0] for c in odoo.search_read("res.company", [], ["partner_id"], company_ids=TODAS)}
+            corte, ocultos = corte_y_ocultos()
+            with con() as c:
+                ya = set()
+                marcas = {}
+                for mk in c.execute("SELECT * FROM factura_marcas").fetchall():
+                    marcas[mk["move_id"]] = dict(mk)
+                    if mk["tipo"] == "pedido":
+                        try:
+                            n = json.loads(mk["nota"] or "{}")
+                            ya.update(n.get("pedido_ids") or [n.get("pedido_id")])
+                        except Exception:
+                            pass
+            ps = odoo.search_read("purchase.order", [("state", "in", ["purchase", "done"]), ("invoice_status", "=", "to invoice")],
+                                  ["name", "date_order", "partner_ref", "partner_id", "company_id", "receipt_status", "date_approve"], company_ids=TODAS, limit=2000)
+            ps = [p for p in ps if p["id"] not in ya and p["id"] not in ocultos and (not corte or (p["date_order"] or "")[:10] >= corte)]
+            imp = pendiente_pos([p["id"] for p in ps])
+            ps = [p for p in ps if imp.get(p["id"], 0) > 0.004]
+            fac = odoo.search_read("account.move", [("move_type", "in", ["in_invoice", "in_refund"]), ("state", "=", "draft")],
+                                   ["partner_id", "ref", "invoice_date", "invoice_date_due", "amount_untaxed", "amount_total", "company_id", "invoice_origin", "move_type", "create_date"],
+                                   company_ids=TODAS, limit=500)
+            con_pedido = {l["move_id"][0] for l in odoo.search_read("account.move.line", [("move_id", "in", [f["id"] for f in fac]), ("purchase_line_id", "!=", False)],
+                                                                     ["move_id"], company_ids=TODAS)} if fac else set()
+            atts = {a["res_id"]: a["id"] for a in odoo.search_read("ir.attachment", [("res_model", "=", "account.move"), ("res_id", "in", [f["id"] for f in fac]),
+                                                                                    ("mimetype", "=", "application/pdf")], ["res_id"], company_ids=TODAS)} if fac else {}
+            pids = list({x["partner_id"][0] for x in ps + fac if x.get("partner_id")})
+            com = {p["id"]: (p["commercial_partner_id"][0], p["commercial_partner_id"][1]) for p in odoo.search_read("res.partner", [("id", "in", pids)], ["commercial_partner_id"], company_ids=TODAS)} if pids else {}
+            provs = {}
+
+            def prov(pid):
+                cid_, nom = com.get(pid, (pid, "?"))
+                return provs.setdefault(cid_, {"id": cid_, "nombre": nom, "entre_empresas": cid_ in mias, "albaranes": [], "facturas": []})
+
+            for p in ps:
+                dias = (hoy - dt.date.fromisoformat((p.get("date_approve") or p["date_order"] or str(hoy))[:10])).days
+                prov(p["partner_id"][0])["albaranes"].append({"id": p["id"], "pedido": p["name"], "albaran": p.get("partner_ref") or "", "fecha": (p["date_order"] or "")[:10],
+                                                              "base": round(imp[p["id"]], 2), "empresa_id": p["company_id"][0], "empresa": EMP_NOMBRE.get(p["company_id"][0], ""),
+                                                              "recibido": p.get("receipt_status"), "dias": dias})
+            gastos, sin_prov = [], []
+            for f in fac:
+                mk = marcas.get(f["id"]) or {}
+                base, fuente = base_de_factura(f["id"], f["amount_untaxed"])
+                sg = -1 if f["move_type"] == "in_refund" else 1
+                x = {"id": f["id"], "numero": f.get("ref") or "", "fecha": f.get("invoice_date") or "", "vence": f.get("invoice_date_due") or "",
+                     "base": round(sg * base, 2), "base_fuente": fuente, "base_odoo": round(sg * f["amount_untaxed"], 2), "total": round(sg * f["amount_total"], 2),
+                     "empresa_id": f["company_id"][0], "empresa": EMP_NOMBRE.get(f["company_id"][0], ""), "pdf": atts.get(f["id"]), "abono": sg < 0,
+                     "cuadrada": f["id"] in con_pedido or mk.get("tipo") in ("pedido", "recibido"), "marca": mk.get("tipo") or "",
+                     "pedidos": f.get("invoice_origin") or "", "proveedor": (f.get("partner_id") or [0, ""])[1]}
+                if not f.get("partner_id"):
+                    sin_prov.append(x)
+                elif mk.get("tipo") == "gasto":
+                    gastos.append(x)
+                else:
+                    prov(f["partner_id"][0])["facturas"].append(x)
+            # proveedores con facturas y sin ningún albarán pendiente ni pedido: son gastos (luz, renting, teléfono…), a validar aparte
+            out = []
+            for pv in provs.values():
+                pend = [f for f in pv["facturas"] if not f["cuadrada"]]
+                if not pv["albaranes"] and pend and not pv["entre_empresas"]:
+                    for f in pend:
+                        f["sugerido_gasto"] = True
+                    gastos += pend
+                    pv["facturas"] = [f for f in pv["facturas"] if f["cuadrada"]]
+                if not pv["albaranes"] and not pv["facturas"]:
+                    continue
+                pend = [f for f in pv["facturas"] if not f["cuadrada"]]
+                viejo = max([a["dias"] for a in pv["albaranes"]] or [0])
+                pv["base_albaranes"] = round(sum(a["base"] for a in pv["albaranes"]), 2)
+                pv["base_facturas"] = round(sum(f["base"] for f in pend), 2)
+                pv["dias_max"] = viejo
+                pv["semaforo"] = ("verde" if not pend and not pv["albaranes"] else
+                                  "naranja" if pend and pv["albaranes"] else
+                                  "rojo" if (pend and not pv["albaranes"]) or viejo > 30 else "gris")
+                out.append(pv)
+            orden = {"naranja": 0, "rojo": 1, "gris": 2, "verde": 3}
+            out.sort(key=lambda p: (p["entre_empresas"], orden[p["semaforo"]], -p["base_facturas"], -p["base_albaranes"]))
+            return {"proveedores": out, "gastos": sorted(gastos, key=lambda f: f["fecha"] or ""), "sin_proveedor": sin_prov, "tolerancia": tolerancia(),
+                    "resumen": {"albaranes": sum(len(p["albaranes"]) for p in out if not p["entre_empresas"]),
+                                "base_albaranes": round(sum(p["base_albaranes"] for p in out if not p["entre_empresas"]), 2),
+                                "facturas": sum(1 for p in out for f in p["facturas"] if not f["cuadrada"]) + len(sin_prov), "gastos": len(gastos)}}
+        return guard(run)
+
+    def poner_vence(mid, vence):
+        if not vence:
+            return
+        m = odoo.search_read("account.move", [("id", "=", mid)], ["company_id"], company_ids=TODAS)[0]
+        odoo.call("account.move", "write", [m["company_id"][0]], ids=[mid], vals={"invoice_payment_term_id": False, "invoice_date_due": vence})
+
+    @app.post("/api/compras/tablero/tolerancia")
+    async def tablero_tolerancia(request: Request):
+        u_, _ = ctx(request, "all")
+        if not es_admin(u_):
+            raise HTTPException(403)
+        v = float((await request.json()).get("euros") or 0)
+        with lock, con() as c:
+            c.execute("INSERT OR REPLACE INTO ajustes VALUES ('tolerancia_cuadre', ?)", (str(max(0, v)),))
+        return {"ok": True}
+
+    @app.post("/api/compras/tablero/cuadrar")
+    async def tablero_cuadrar(request: Request):
+        """{factura_id, pedido_ids, empresa?, base_factura, vence, forzar}: la FACTURA manda. Se cruza con esos albaranes y, si lo recibido no da
+        lo mismo que la factura, la diferencia va en una línea de ajuste (dentro del margen de tolerancia, o si se fuerza tras revisarlo)."""
+        u, _ = ctx(request, "all")
+        b = await request.json()
+        mid = int(b.get("factura_id") or 0)
+        po_ids = [int(x) for x in b.get("pedido_ids") or [] if x]
+        if not mid or not po_ids:
+            raise HTTPException(400, "Marca la factura y al menos un albarán")
+
+        def run():
+            m0 = odoo.search_read("account.move", [("id", "=", mid), ("state", "=", "draft")], ["amount_untaxed", "company_id", "move_type"], company_ids=TODAS)
+            if not m0:
+                raise HTTPException(400, "La factura ya no está en borrador")
+            base_fac = float(b.get("base_factura") or base_de_factura(mid, m0[0]["amount_untaxed"])[0])
+            imp = pendiente_pos(po_ids)
+            base_alb = round(sum(imp.values()), 2)
+            diff = round(base_fac - base_alb, 2)
+            tol = tolerancia()
+            if abs(diff) > tol and not b.get("forzar"):
+                return {"ok": False, "diferencia": diff, "tolerancia": tol, "base_factura": base_fac, "base_albaranes": base_alb}
+            pco = odoo.search_read("purchase.order", [("id", "in", po_ids)], ["company_id"], company_ids=TODAS)
+            emp = int(b.get("empresa") or 0) or pco[0]["company_id"][0]
+            nuevo = factura_a_empresa(mid, emp, u)
+            res = enlazar_factura(nuevo, po_ids, u)
+            ajuste = 0
+            if "base_pedido" not in res and abs(diff) >= 0.01:   # mismas empresas: las líneas son las del pedido → se ajusta a lo que dice la factura
+                ln = odoo.search_read("account.move.line", [("move_id", "=", nuevo), ("display_type", "=", "product")], ["account_id", "tax_ids"], company_ids=TODAS, limit=1)
+                vals = {"name": "Ajuste a la factura del proveedor (redondeos / diferencia con los albaranes)", "quantity": 1, "price_unit": diff}
+                if ln:
+                    vals.update(account_id=ln[0]["account_id"][0], tax_ids=[[6, 0, ln[0].get("tax_ids") or []]])
+                odoo.call("account.move", "write", [emp], ids=[nuevo], vals={"invoice_line_ids": [[0, 0, vals]]}, context={"default_move_type": m0[0]["move_type"]})
+                ajuste = diff
+            poner_vence(nuevo, b.get("vence"))
+            with lock, con() as c:
+                c.execute("INSERT OR REPLACE INTO factura_marcas VALUES (?,?,?,?,?)", (nuevo, "validada", u, time.time(),
+                          json.dumps({"pedido_ids": po_ids, "ajuste": ajuste, "base_factura": base_fac, "base_albaranes": base_alb})))
+            try:
+                odoo.call("account.move", "message_post", [emp], ids=[nuevo], body=f"Cuadrada en el panel por {u} con {res.get('pedido')}: base factura {base_fac:.2f} €, "
+                          f"albaranes {base_alb:.2f} €" + (f", ajuste {ajuste:+.2f} €" if ajuste else "") + (f". Vence {b.get('vence')}" if b.get("vence") else "") + ". Queda en borrador para contabilidad.")
+            except Exception:
+                pass
+            t = odoo.search_read("account.move", [("id", "=", nuevo)], ["amount_untaxed", "amount_total"], company_ids=TODAS)[0]
+            return {"ok": True, "factura_id": nuevo, "ajuste": ajuste, "base": t["amount_untaxed"], "total": t["amount_total"], "pedido": res.get("pedido")}
+        return guard(run)
+
+    @app.post("/api/compras/tablero/gasto")
+    async def tablero_gasto(request: Request):
+        """{factura_id, vence}: factura de gasto (sin albarán) revisada: queda en borrador, marcada y con su vencimiento."""
+        u, _ = ctx(request, "all")
+        b = await request.json()
+        mid = int(b.get("factura_id") or 0)
+
+        def run():
+            poner_vence(mid, b.get("vence"))
+            with lock, con() as c:
+                c.execute("INSERT OR REPLACE INTO factura_marcas VALUES (?,?,?,?,?)", (mid, "gasto", u, time.time(), "validada como gasto en el tablero"))
+            return {"ok": True}
+        return guard(run)
+
+    @app.post("/api/compras/tablero/vence")
+    async def tablero_vence(request: Request):
+        ctx(request, "all")
+        b = await request.json()
+        return guard(lambda: (poner_vence(int(b.get("factura_id") or 0), b.get("vence")), {"ok": True})[1])
+
     @app.get("/api/compras/proveedores")
     def proveedores(request: Request, q: str = "", company: str = "all"):
         _, cids = ctx(request, company)

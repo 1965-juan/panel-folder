@@ -10,8 +10,8 @@ async function coBadge() {
 function coTab(t) {
   CO_TAB = t;
   document.querySelectorAll('.co-tabs button').forEach(b => b.classList.toggle('on', b.dataset.t === t));
-  ['subir', 'rec', 'fac', 'recu', 'ban'].forEach(k => $('#co-' + k).hidden = k !== t);
-  ({ subir: coDocs, rec: coRec, fac: coFac, recu: coRecu, ban: bnPend })[t]();
+  ['cua', 'subir', 'rec', 'fac', 'recu', 'ban'].forEach(k => $('#co-' + k).hidden = k !== t);
+  ({ cua: tpOpen, subir: coDocs, rec: coRec, fac: coFac, recu: coRecu, ban: bnPend })[t]();
 }
 document.querySelectorAll('.co-tabs button').forEach(b => b.onclick = () => coTab(b.dataset.t));
 function coSoloAlbaranes() {   // almacén (sin facturación): solo subir albaranes y recepciones
@@ -23,7 +23,7 @@ function coSoloAlbaranes() {   // almacén (sin facturación): solo subir albara
 function coOpen() {
   if (coSoloAlbaranes()) return coTab(CO_TAB && ['subir', 'rec'].includes(CO_TAB) ? CO_TAB : 'subir');
   // Mayte (solo compras) entra directamente en Facturas
-  coTab(CO_TAB || (MODS.length && !MODS.includes('ac') ? 'fac' : 'subir'));
+  coTab(CO_TAB || 'cua');
 }
 /* --- subir --- */
 async function coSubir(files, tipo) {
