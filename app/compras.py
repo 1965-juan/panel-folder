@@ -272,6 +272,11 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard, es_admin, de
         if not r or r["tipo"] != "factura" or r["odoo_id"] or (lec.get("tipo") and lec["tipo"] not in ("factura", "")):
             return
         cid = empresa_del_pdf(lec, r["empresa"])
+        # factura emitida por una de nuestras empresas (de venta, reenviada por correo): no es una compra
+        if re.search(r"DISTRIPLUS|LOGIPAPER|INGRAF|FERMASA", (lec.get("proveedor") or ""), re.I):
+            with lock, con() as c:
+                c.execute("UPDATE docs SET estado='descartado', nota=? WHERE id=?", (f"Factura emitida por {lec.get('proveedor')}: es nuestra (de venta), no se mete en compras", did))
+            return
         prov = _buscar_proveedor(lec, TODAS)
         # ¿ya existe esa factura del proveedor en Odoo? (mismo proveedor y nº) -> no se duplica, se enlaza
         if prov and ((lec.get("numero") or "").strip() or lec.get("fecha")):

@@ -130,7 +130,7 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard):
         # FACTURAS de proveedor en PDF -> Compras: se leen y quedan en borrador en Odoo, y salen en el Cuadre por proveedor.
         # (los albaranes se siguen pasando a mano; y nunca lo que enviamos nosotros mismos)
         pasados = 0
-        if clase == "factura_proveedor" and not propio(m["de"]) and getattr(app.state, "compras_alta", None):
+        if clase == "factura_proveedor" and getattr(app.state, "compras_alta", None):   # también las reenviadas por nosotros: Compras descarta las que son nuestras de venta
             for a in adj:
                 if a.get("doc_id") or not a["nombre"].lower().endswith(".pdf"):
                     continue
@@ -476,7 +476,7 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard):
         out = []
         for r in rs:
             adj = json.loads(r["adjuntos"] or "[]")
-            if not propio(r["de"]) and any((a.get("nombre") or "").lower().endswith(".pdf") and not a.get("doc_id") for a in adj):
+            if any((a.get("nombre") or "").lower().endswith(".pdf") and not a.get("doc_id") for a in adj):
                 out.append(r["id"])
         return out
 
