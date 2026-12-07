@@ -134,7 +134,7 @@ function tpEventos(p) {
 }
 
 function tpGastos() {
-  const G = TP.gastos, S = TP.sin_proveedor;
+  const G = TP.gastos.filter(f => f.marca !== 'gasto'), V = TP.gastos.filter(f => f.marca === 'gasto'), S = TP.sin_proveedor;
   return `<div style="margin-top:16px;background:#fff;border:1px solid #e4e1da;border-radius:12px;padding:10px 14px">
     <div style="font-weight:600;margin-bottom:6px">💡 Facturas de gasto, sin albarán (${G.length}) <small class="muted" style="font-weight:normal">luz, renting, teléfono, servicios… · revísalas, ponles vencimiento y valídalas: quedan en borrador para contabilidad</small></div>
     ${G.map(f => `<div class="tp-g" data-f="${f.id}" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;border-bottom:1px solid #f0eef3;padding:6px 0;font-size:.92em">
@@ -142,11 +142,27 @@ function tpGastos() {
       <span style="margin-left:auto"><b>${tpEur(f.total)}</b> <small class="muted">(base ${tpEur(f.base_odoo)})</small></span> ${tpPdf(f.pdf)}
       vence <input type="date" class="tp-gv" value="${escH(f.vence)}">
       ${f.marca === 'gasto' ? '<span style="color:#2b8a3e;font-weight:600">✓ validada</span>' : '<button class="btn tp-gok">Validar</button>'}</div>`).join('') || '<p class="muted">Ninguna</p>'}
-    ${S.length ? `<div style="margin-top:10px;color:#c92a2a;font-weight:600">⚠️ ${S.length} factura${S.length > 1 ? 's' : ''} sin proveedor: pónselo en la pestaña 🧾 Facturas o en Odoo y aparecerán aquí.</div>` : ''}
+    ${V.length ? `<details style="margin-top:8px"><summary class="muted" style="cursor:pointer">✓ ${V.length} gasto${V.length > 1 ? 's' : ''} ya validado${V.length > 1 ? 's' : ''}, en borrador para que contabilidad los pase (${tpEur(V.reduce((a, f) => a + f.total, 0))})</summary>
+      ${V.map(f => `<div style="font-size:.88em;padding:2px 0">${escH(f.proveedor)} · ${escH(f.numero || 'sin nº')} · ${tpEur(f.total)}${f.vence ? ' · vence ' + coDate(f.vence) : ''} ${tpPdf(f.pdf)}</div>`).join('')}</details>` : ''}
+    ${S.length ? `<div style="margin-top:12px;padding:8px 10px;background:#fff0f0;border-radius:8px"><b style="color:#c92a2a">⚠️ ${S.length} factura${S.length > 1 ? 's' : ''} sin proveedor</b> <small class="muted">el panel no supo de quién era: abre el PDF y elige el proveedor</small>
+      ${S.map(f => `<div class="tp-sp" data-f="${f.id}" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:6px;font-size:.92em">
+        <span>${escH(f.numero || 'sin nº')} · ${coDate(f.fecha)} · ${escH(f.empresa)} · <b>${tpEur(f.total)}</b></span> ${tpPdf(f.pdf)}
+        <span style="position:relative"><input class="tp-spq" placeholder="Buscar proveedor por nombre o NIF…" style="width:240px"><span class="tp-sps" style="position:absolute;left:0;top:100%;background:#fff;border:1px solid #ddd;border-radius:6px;z-index:5;min-width:260px"></span></span></div>`).join('')}</div>` : ''}
   </div>`;
 }
 
 function tpEventosGastos() {
+  document.querySelectorAll('.tp-sp').forEach(r => {
+    const q = r.querySelector('.tp-spq'), box = r.querySelector('.tp-sps'); let t;
+    q.oninput = () => { clearTimeout(t); t = setTimeout(async () => {
+      if (q.value.trim().length < 2) { box.innerHTML = ''; return; }
+      const l = await api('/api/compras/proveedores?q=' + encodeURIComponent(q.value.trim()));
+      box.innerHTML = l.map(p => `<a href="#" data-p="${p.id}" style="display:block;padding:4px 8px">${escH(p.display_name)} <small class="muted">${escH(p.vat || '')}</small></a>`).join('') || '<small class="muted" style="padding:4px 8px;display:block">Ninguno</small>';
+      box.querySelectorAll('[data-p]').forEach(a => a.onclick = async e => { e.preventDefault();
+        try { await jpost('/api/compras/tablero/proveedor', { factura_id: +r.dataset.f, partner_id: +a.dataset.p }); box.innerHTML = ''; q.value = '✓ ' + a.textContent.trim(); q.disabled = true; setTimeout(tpOpen, 1200); }
+        catch (er) { alertBox(er.message); } });
+    }, 300); };
+  });
   document.querySelectorAll('.tp-g').forEach(r => {
     const fid = +r.dataset.f, v = r.querySelector('.tp-gv'), ok = r.querySelector('.tp-gok');
     v.onchange = async () => { try { await jpost('/api/compras/tablero/vence', { factura_id: fid, vence: v.value }); } catch (e) { alertBox(e.message); } };

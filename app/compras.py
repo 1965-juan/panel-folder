@@ -2677,6 +2677,20 @@ th{{background:#f6f1fb}}tr.mal td{{background:#fdecea}}ul{{margin:4px 0;padding-
             return {"ok": True}
         return guard(run)
 
+    @app.post("/api/compras/tablero/proveedor")
+    async def tablero_proveedor(request: Request):
+        """{factura_id, partner_id}: ponerle el proveedor a una factura en borrador que llegó sin él."""
+        ctx(request, "all")
+        b = await request.json()
+
+        def run():
+            m = odoo.search_read("account.move", [("id", "=", int(b["factura_id"])), ("state", "=", "draft")], ["company_id"], company_ids=TODAS)
+            if not m:
+                raise HTTPException(400, "La factura ya no está en borrador")
+            odoo.call("account.move", "write", [m[0]["company_id"][0]], ids=[m[0]["id"]], vals={"partner_id": int(b["partner_id"])})
+            return {"ok": True}
+        return guard(run)
+
     @app.post("/api/compras/tablero/vence")
     async def tablero_vence(request: Request):
         ctx(request, "all")
