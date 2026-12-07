@@ -82,7 +82,7 @@
           <label style="cursor:pointer"><input type="radio" name="co-lleg" value="0"> 📄 <b>Llegará después</b> · solo se actualiza el pedido; almacén lo recibirá al contarlo</label>
         </div>
         <label class="drop d-alb"><input type="file" accept="application/pdf,.pdf,image/jpeg,image/png,image/webp,.jpg,.jpeg,.png" multiple data-tipo="albaran"><b>Albaranes de proveedor</b><span>Arrastra aquí el PDF o la foto del albarán, o pulsa para elegirlos</span><small>Se cruzan con el pedido de compra y el material entra solo; quedan esperando su factura</small></label>
-        <label class="drop d-fac"><input type="file" accept="application/pdf,.pdf" multiple data-tipo="factura"><b>Facturas de proveedor</b><span>Arrastra aquí los PDF o pulsa para elegirlos</span><small>Se cruzan con sus albaranes (o se marcan como gasto) y pasan a borradores de Odoo para Mayte</small></label>
+        <label class="drop d-fac"><input type="file" accept="application/pdf,.pdf" multiple data-tipo="factura"><b>Facturas de proveedor</b><span>Arrastra aquí los PDF o pulsa para elegirlos</span><small>Quedan en borrador y se cuadran en ⚖️ Cuadre por proveedor; cuando se validan, pasan a 🧾 Facturas para contabilizar</small></label>
       </div>
       <p class="muted co-emp">Da igual la empresa: el albarán entra en la empresa de su pedido y la factura se factura en la que elijas al cruzarla.</p>
       <div class="bj-head"><h3>Por hacer</h3><span class="muted" id="bj-res"></span></div><div id="co-docs"></div>
@@ -102,12 +102,14 @@
       <div><h3>Pendiente de llegar de proveedores</h3><input id="co-rq" type="search" placeholder="Buscar proveedor, pedido o artículo…"><div id="co-recs"></div></div></div>
     </div>
     <div id="co-fac" class="co-pane" hidden>
-      <section class="kpis kpis3"><div class="kpi k-ped"><span>Leyendo (Odoo)</span><b id="kf-l">–</b><small>se rellenan solas en unos minutos</small></div>
-        <div class="kpi k-web"><span>Listas para el OK</span><b id="kf-o">–</b><small id="kf-oe"></small></div>
-        <div class="kpi k-fac"><span>Con diferencias</span><b id="kf-d">–</b><small>revisar antes de contabilizar</small></div></section>
+      <p class="muted" style="margin:0 0 10px">Aquí solo llegan las facturas <b>ya cuadradas o validadas en ⚖️ Cuadre por proveedor</b>. Contabilidad solo tiene que revisarlas y darles el OK; al contabilizarlas desaparecen de aquí.</p>
+      <section class="kpis kpis3"><div class="kpi k-web"><span>Listas para contabilizar</span><b id="kf-o">–</b><small id="kf-oe"></small></div>
+        <div class="kpi k-fac"><span>Cuadradas con avisos</span><b id="kf-d">–</b><small>mirar el aviso antes del OK</small></div>
+        <div class="kpi k-ped"><span>Esperando el cuadre</span><b id="kf-e">–</b><small>aún no están validadas; no tocar</small></div></section>
+      <details id="kf-esp" class="fac-esp"><summary>⏳ Facturas que aún no se han cuadrado (<span id="kf-en">0</span>) · no son para contabilizar todavía</summary><div id="kf-esp-l"></div></details>
       <section class="board board3">
-        <div class="col" data-k="f-ok"><h2>Para dar el OK <span class="n"></span></h2><p class="hint">Cuadran con el pedido y el material ha llegado</p><div class="cards"></div></div>
-        <div class="col" data-k="f-dif"><h2>Con diferencias <span class="n"></span></h2><p class="hint">Cantidad o precio no cuadran, o falta algún dato</p><div class="cards"></div></div>
+        <div class="col" data-k="f-ok"><h2>Para dar el OK <span class="n"></span></h2><p class="hint">Cuadradas o validadas: revisar y contabilizar</p><div class="cards"></div></div>
+        <div class="col" data-k="f-dif"><h2>Cuadradas con avisos <span class="n"></span></h2><p class="hint">Validadas, pero con algún aviso (fecha, importe, falta algún dato)</p><div class="cards"></div></div>
         <div class="col" data-k="f-lee"><h2>Leyendo <span class="n"></span></h2><p class="hint">Odoo está leyendo el PDF</p><div class="cards"></div></div>
       </section>
     </div>

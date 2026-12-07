@@ -80,7 +80,7 @@ function tpDetalle(p) {
             <small class="muted">${f.base_fuente === 'pdf' ? 'leída del PDF' : 'del borrador de Odoo'}</small> · total ${tpEur(f.total)}</div>
           <div style="font-size:.88em;margin-top:4px">Vence <input type="date" class="tp-vence" data-f="${f.id}" value="${escH(f.vence)}"></div></label>`).join('') || '<p class="muted" style="font-size:.9em">No hay facturas suyas por cuadrar.</p>'}
         ${pend.length && p.albaranes.length ? `<div id="tp-dif" style="margin:6px 0;font-weight:600"></div>
-          <div style="display:flex;gap:6px;flex-wrap:wrap"><button class="ac-go" id="tp-cua">⚖️ Cuadrar y dejar en borrador</button><button class="btn" id="tp-gasto">Es un gasto (sin albarán)</button><button class="btn" id="tp-sc" title="Revisada: no se cruza con albaranes (los marcados se dan por pasados)">✓ Validar sin cruzar</button></div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap"><button class="ac-go" id="tp-cua">⚖️ Cuadrar y pasar a contabilidad</button><button class="btn" id="tp-gasto">Es un gasto (sin albarán)</button><button class="btn" id="tp-sc" title="Revisada: no se cruza con albaranes (los marcados se dan por pasados)">✓ Validar sin cruzar</button></div>
           <div id="tp-msg" style="margin-top:6px;font-weight:600"></div>` : pend.length ? `<button class="btn" id="tp-gasto">Validar como gasto</button> <button class="btn" id="tp-sc">✓ Validar sin cruzar</button><div id="tp-msg" style="margin-top:6px;font-weight:600"></div>` : ''}
         ${hechas.length ? `<div class="muted" style="font-size:.85em;margin-top:10px">✓ Ya cuadradas, pendientes de contabilizar: ${hechas.map(f => `${escH(f.numero || 'sin nº')} (${tpEur(f.base_odoo)}${f.vence ? ', vence ' + coDate(f.vence) : ''})`).join(' · ')}</div>` : ''}
       </div>
@@ -116,12 +116,12 @@ function tpEventos(p) {
     try {
       let r = await jpost('/api/compras/tablero/cuadrar', body);
       if (!r.ok && r.diferencia !== undefined) {
-        if (!confirm(`La factura (${tpEur(r.base_factura)}) y los albaranes marcados (${tpEur(r.base_albaranes)}) se diferencian en ${tpEur(r.diferencia)}, más que el margen de ${tpEur(r.tolerancia)}.\n\n¿Lo has revisado y la validas igualmente? La diferencia irá en una línea de ajuste.`)) { cua.disabled = false; cua.textContent = '⚖️ Cuadrar y dejar en borrador'; return; }
+        if (!confirm(`La factura (${tpEur(r.base_factura)}) y los albaranes marcados (${tpEur(r.base_albaranes)}) se diferencian en ${tpEur(r.diferencia)}, más que el margen de ${tpEur(r.tolerancia)}.\n\n¿Lo has revisado y la validas igualmente? La diferencia irá en una línea de ajuste.`)) { cua.disabled = false; cua.textContent = '⚖️ Cuadrar y pasar a contabilidad'; return; }
         r = await jpost('/api/compras/tablero/cuadrar', { ...body, forzar: true });
       }
       msg(`✅ Cuadrada con ${r.pedido}${r.ajuste ? ` · ajuste ${tpEur(r.ajuste)}` : ''} · queda en borrador (${tpEur(r.total)} con IVA)`, true);
       setTimeout(tpOpen, 1800);
-    } catch (e) { msg('⚠️ ' + e.message); cua.disabled = false; cua.textContent = '⚖️ Cuadrar y dejar en borrador'; }
+    } catch (e) { msg('⚠️ ' + e.message); cua.disabled = false; cua.textContent = '⚖️ Cuadrar y pasar a contabilidad'; }
   };
   det.querySelectorAll('.tp-pas').forEach(x => x.onclick = async e => { e.preventDefault(); e.stopPropagation();
     try { await jpost('/api/compras/pedidos/ocultar', { pedido_ids: [+x.dataset.po] }); x.closest('label').style.opacity = .35; x.textContent = '✓ pasado'; setTimeout(tpOpen, 900); } catch (er) { alertBox(er.message); } });

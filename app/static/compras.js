@@ -4,7 +4,7 @@ const coEmpNombre = () => { const o = $('#company').selectedOptions[0]; return o
 const coDate = s => s ? s.slice(8, 10) + '/' + s.slice(5, 7) + '/' + s.slice(0, 4) : '';
 async function coBadge() {
   if (typeof MODS !== 'undefined' && MODS.length && !MODS.includes('facturacion')) { const b = $('#nb-co'); if (b) b.hidden = true; return null; }
-  try { const f = await api(`/api/compras/facturas?company=${company}`); const n = f.filter(x => x.estado !== 'leyendo').length;
+  try { const f = await api(`/api/compras/facturas?company=${company}`); const n = f.filter(x => x.estado !== 'leyendo' && x.entrada_ok).length;
     const b = $('#nb-co'); b.textContent = n; b.hidden = !n; return f; } catch (e) { return null; }
 }
 function coTab(t) {
@@ -435,9 +435,16 @@ $('#co-drawer').onclick = e => { if (e.target.id === 'co-drawer') $('#co-drawer'
 /* --- facturas (Mayte) --- */
 async function coFac() {
   const f = await coBadge(); if (!f) return;
-  const ok = f.filter(x => x.estado === 'ok'), dif = f.filter(x => x.estado === 'diferencias'), lee = f.filter(x => x.estado === 'leyendo');
-  $('#kf-l').textContent = lee.length; $('#kf-o').textContent = ok.length; $('#kf-d').textContent = dif.length;
+  // un solo camino: se cuadran/validan en ⚖️ Cuadre; aquí solo lo ya validado, para contabilizar
+  const lee = f.filter(x => x.estado === 'leyendo'), listas = f.filter(x => x.estado !== 'leyendo' && x.entrada_ok);
+  const esp = f.filter(x => x.estado !== 'leyendo' && !x.entrada_ok);
+  const ok = listas.filter(x => x.estado === 'ok'), dif = listas.filter(x => x.estado !== 'ok');
+  $('#kf-o').textContent = ok.length; $('#kf-d').textContent = dif.length; $('#kf-e').textContent = esp.length; $('#kf-en').textContent = esp.length;
   $('#kf-oe').textContent = eur(ok.reduce((a, x) => a + x.total, 0));
+  $('#kf-esp').hidden = !esp.length;
+  $('#kf-esp-l').innerHTML = (ADMIN ? '<p><button class="ac-go" onclick="coTab(\'cua\')">⚖️ Ir al Cuadre por proveedor</button></p>' : '<p class="muted">Las está cuadrando el administrador. En cuanto las valide aparecerán arriba para contabilizar.</p>')
+    + esp.map(x => `<div class="fac-esp-r"><b>${escH(x.proveedor || 'Sin proveedor')}</b> · ${x.numero ? 'Nº ' + escH(x.numero) : '<i>sin nº</i>'} · ${coDate(x.fecha) || ''} · <b>${eur(x.total)}</b>
+      ${x.pdf ? ` · <a class="lnk" target="_blank" rel="noopener" href="${ODOO}/web/content/${x.pdf}">PDF</a>` : ''}</div>`).join('');
   const pinta = (k, l) => {
     const box = document.querySelector(`.col[data-k="${k}"] .cards`); box.innerHTML = l.length ? '' : '<p class="empty">Nada por aquí</p>';
     document.querySelector(`.col[data-k="${k}"] .n`).textContent = l.length;
@@ -451,10 +458,7 @@ async function coFac() {
         <div class="cli">${x.numero ? 'Nº ' + escH(x.numero) : '<i>sin nº</i>'} · ${coDate(x.fecha) || '<i>sin fecha</i>'}${x.abono ? ' · <b>ABONO</b>' : ''}</div>
         <div class="chips">${x.pedidos.map(p => `<span class="chip">${escH(p)}</span>`).join('')}
           ${x.estado === 'leyendo' ? '' : chipEntrada}</div>
-        ${x.estado === 'leyendo' ? '' : `<div class="fent">${x.marca ? `<button class="lnk" data-a="quitar">quitar marca</button>`
-          : `${x.recepcion === 'sin_pedido' ? `<button class="lnk" data-a="cuadrar">⇄ Cuadrar con pedido</button>` : ''}
-             <button class="lnk" data-a="gasto">🧾 Es un gasto (sin entrada)</button>
-             ${x.recepcion !== 'recibido' ? `<button class="lnk" data-a="recibido">📦 Material recibido</button>` : ''}`}</div>`}
+        ${x.estado !== 'leyendo' && x.marca && ADMIN ? `<div class="fent"><button class="lnk" data-a="quitar" title="Quita la validación y la devuelve a ⚖️ Cuadre por proveedor">↩ Devolver al Cuadre</button></div>` : ''}
         <div class="avs"></div>
         <div class="c3"><span class="emp"></span><span>${x.vence ? 'vence ' + coDate(x.vence) : ''}</span></div>
         <div class="fbtn">${x.pdf ? `<a class="lnk" target="_blank" rel="noopener" href="${ODOO}/web/content/${x.pdf}">Ver PDF</a>` : ''}
