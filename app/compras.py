@@ -2660,6 +2660,28 @@ th{{background:#f6f1fb}}tr.mal td{{background:#fdecea}}ul{{margin:4px 0;padding-
         b = await request.json()
         return guard(lambda: (poner_vence(int(b.get("factura_id") or 0), b.get("vence")), {"ok": True})[1])
 
+    @app.post("/api/compras/docs/{did}/es_de")
+    async def doc_es_de(did: str, request: Request):
+        """{picking}: el albarán se subió después de validar la recepción en Odoo: se adjunta a esa recepción y sale de 'por recibir'."""
+        u, _ = ctx(request, "all")
+        b = await request.json()
+
+        def run():
+            pk = odoo.search_read("stock.picking", ["|", ("name", "=", str(b.get("picking") or "")), ("id", "=", int(b.get("picking_id") or 0))],
+                                  ["company_id", "name"], company_ids=TODAS)
+            if not pk:
+                raise HTTPException(404, "Recepción no encontrada")
+            with con() as c:
+                r = c.execute("SELECT fichero, nombre FROM docs WHERE id=?", (did,)).fetchone()
+            if not r:
+                raise HTTPException(404, "Documento no encontrado")
+            poner_pdf("stock.picking", pk[0]["id"], r["nombre"] or "albaran.pdf", (carpeta / r["fichero"]).read_bytes(), [pk[0]["company_id"][0]])
+            with lock, con() as c:
+                c.execute("UPDATE docs SET estado='recibido', odoo_model='stock.picking', odoo_id=?, nota=? WHERE id=?",
+                          (pk[0]["id"], f"Recepción {pk[0]['name']} (enlazado por {u})", did))
+            return {"ok": True, "recepcion": pk[0]["name"]}
+        return guard(run)
+
     @app.get("/api/compras/proveedores")
     def proveedores(request: Request, q: str = "", company: str = "all"):
         _, cids = ctx(request, company)
