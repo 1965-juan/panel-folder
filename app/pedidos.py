@@ -79,24 +79,36 @@ def setup(app, *, odoo, current_user, scope, guard, odoo_url, allowed_companies,
 
         def run():
             import re as _re
-            r = cl("Lees pedidos de clientes de una papelería (Folder Castellón). Responde SOLO un JSON.",
+            r = cl("Lees pedidos de clientes de una papelería (Folder Castellón). Respondes solo con las filas pedidas.",
                    [{"role": "user", "content": texto[:12000] + """
 
 ---
 Saca cada artículo pedido. Las referencias son del catálogo Folder: 7 cifras de base y, detrás de '+', partes de modelo y al final 2 cifras de color/variante.
 En Odoo el código es BASE + las 2 cifras finales, sin lo del medio. Ejemplos: 1110505+300+02 -> 111050502; 1151005+A G2 +01 -> 115100501; 1242504+B ERGONÓMICA 21 CM +03 -> 124250403;
 1140101+01, +04, +05 -> 114010101, 114010104, 114010105. Sin sufijo -> la base sola (1610113). Si hay un número suelto detrás (1549303 12) pon como alternativas 154930312 y 1549303.
-Si pide varios colores, una entrada por color con su cantidad ("2 de cada"; si da un TOTAL sin detalle, repártelo igual). Si no da referencia, deja codigos vacío y pon bien la descripción.
-Devuelve JSON compacto, sin espacios de más: {"items":[{"linea":"la línea original en pocas palabras","descripcion":"qué es","codigos":[{"codigo":"111050502","alternativas":["1110505"],"cantidad":1}]}]}"""}],
-                   max_tokens=12000)
+Si pide varios colores, una fila por color con su cantidad ("2 de cada"; si da un TOTAL sin detalle, repártelo igual). Si no da referencia, deja el código vacío y pon bien la descripción.
+Responde SOLO con filas, una por artículo, con este formato exacto separado por | (sin cabecera ni nada más):
+codigo|alternativas separadas por coma|cantidad|descripción corta
+Ejemplo:
+111050502|1110505|1|Rotulador permanente Edding 300 negro
+|||Papel adhesivo A4 hoja completa"""}],
+                   max_tokens=6000)
             txt = (r.get("content") or [{}])[0].get("text", "")
-            try:
-                datos = (getattr(app.state, "json_de")(txt) or {}).get("items") or []
-            except Exception:
-                datos = []
+            datos = []
+            for fila in txt.splitlines():
+                if fila.count("|") < 3:
+                    continue
+                cod, alts, cant, desc = [x.strip() for x in fila.split("|", 3)]
+                cod = _re.sub(r"\D", "", cod)
+                try:
+                    cant = float(cant.replace(",", ".")) if cant else 1
+                except Exception:
+                    cant = 1
+                datos.append({"linea": desc, "descripcion": desc, "codigos": [{"codigo": cod, "cantidad": cant or 1,
+                                                                             "alternativas": [_re.sub(r"\D", "", a) for a in alts.split(",") if _re.sub(r"\D", "", a)]}]})
             if not datos:
-                print("[leer_lista] sin items:", r.get("stop_reason"), txt[-300:], flush=True)
-                raise HTTPException(400, "No he sabido leer la lista" + (" (es muy larga: pártela en dos)" if r.get("stop_reason") == "max_tokens" else ""))
+                print("[leer_lista] sin filas:", r.get("stop_reason"), txt[-300:], flush=True)
+                raise HTTPException(400, "No he sabido leer la lista")
             cids, _ = scope(u, b.get("company") or "all")
             todos = set()
             for it in datos:
