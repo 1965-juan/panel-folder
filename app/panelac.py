@@ -21,7 +21,9 @@ def setup(app, *, odoo, current_user, scope, guard, odoo_url):
         _, cids = ctx(request, company)
 
         def run():
-            d = odoo.call_kw("sale.order", "get_panel_data", [], company_ids=cids)
+            # con Logipaper siempre en el contexto, para que el stock de VP salga también a quien solo ve Distriplus (almacén);
+            # los pedidos se filtran luego por la empresa elegida / las permitidas
+            d = odoo.call_kw("sale.order", "get_panel_data", [], company_ids=sorted(set(cids) | {4}))
             ids = [o["order_id"] for o in d.get("orders", [])]
             extra = {}
             if ids:
