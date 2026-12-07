@@ -31,6 +31,8 @@ T = [1, 2, 3, 4, 5]
 ESTADOS = {"pending": "pendiente de precio", "quoted": "presupuestado", "accepted": "aceptado", "production": "en producción",
            "delivered": "entregado", "invoiced": "facturado", "overdue": "retrasado", "discarded": "descartado"}
 # proveedores de GestProv → ficha de proveedor en Odoo (por nombre; se puede cambiar en gestprov_proveedores.json)
+GENERICO_IMPRENTA = 219496          # TRABAJOS IMPRENTA
+ALBARAN_DESDE = "2026-12-07"        # lo entregado antes ya se dio por cuadrado
 MAPA_DEF = {"GRAFIC BOB": 7195, "PRINT ALCALANS": 9897, "DIGITAL AMAT": 20722, "ZAMIT": 11175}
 
 
@@ -81,6 +83,7 @@ def setup(app, *, odoo, data_dir, current_user, es_admin):
                      line_id INTEGER, company INTEGER, prov_gp INTEGER, estado TEXT, importe REAL, coste_puesto REAL,
                      po_id INTEGER, recibido INTEGER DEFAULT 0, facturado INTEGER DEFAULT 0, creado REAL, notas TEXT)""")
         c.execute("CREATE TABLE IF NOT EXISTS ya_pedidos (so_id INTEGER PRIMARY KEY, quien TEXT, cuando REAL)")
+        c.execute("CREATE TABLE IF NOT EXISTS albaranes_gp (gp_id INTEGER PRIMARY KEY, ref TEXT, po_id INTEGER, po_name TEXT, cuando REAL)")
         return c
 
     def mapa():
@@ -416,6 +419,9 @@ def setup(app, *, odoo, data_dir, current_user, es_admin):
                     x["estado"] = estado
                     if fecha_campo:
                         x[fecha_campo] = hoy()
+                    if estado == "delivered":
+                        x["entregadoPor"] = "panel"   # servido al cliente desde Odoo: cuenta como recogido por Folder
+                        x.pop("listo", None)
         escribir(cambio)
 
     def _precio_en_ficha(l, e, imp, qty, cid, pnom, mp):
@@ -533,6 +539,44 @@ def setup(app, *, odoo, data_dir, current_user, es_admin):
                     c.execute("UPDATE enlaces SET estado=? WHERE gp_id=?", (est, e["gp_id"]))
             except Exception as ex:
                 hechos.append(f"⚠️ {e['ref']}: {str(ex)[:140]}")
+        # 7) trabajos entregados en GestProv que no vienen de un pedido del panel (metidos a mano o por el proveedor):
+        #    albarán de compra de INGRAF a ese proveedor, recibido, para cuadrarlo con su factura en el Cuadre por proveedor
+        try:
+            with con() as c:
+                ya = {r["gp_id"] for r in c.execute("SELECT gp_id FROM enlaces WHERE po_id IS NOT NULL")} | {r["gp_id"] for r in c.execute("SELECT gp_id FROM albaranes_gp")}
+            for x in d.get("ped") or []:
+                if x.get("id") in ya or x.get("estado") not in ("delivered", "invoiced") or (x.get("fechaEntrega") or "") < ALBARAN_DESDE:
+                    continue
+                imp = float(x.get("importe") or 0)
+                prov = mp.get(pnom.get(x.get("proveedorId"), ""))
+                if imp <= 0 or not prov:
+                    if not prov:
+                        hechos.append(f"⚠️ {x.get('ref')}: el proveedor {pnom.get(x.get('proveedorId'))} no tiene ficha en Odoo asignada")
+                    continue
+                grupo = x.get("grupoNombre") or x.get("odooPedido") or ""
+                po = odoo.call("purchase.order", "create", [INGRAF], vals_list=[{
+                    "partner_id": prov, "company_id": INGRAF, "partner_ref": x.get("ref"), "origin": f"GestProv {x.get('ref')}" + (f" · {grupo}" if grupo else ""),
+                    "order_line": [[0, 0, {"product_id": GENERICO_IMPRENTA, "product_qty": 1, "price_unit": round(imp, 4),
+                                           "name": f"{x.get('ref')} · {x.get('descripcion') or ''}"[:250]}]]}])
+                po = po[0] if isinstance(po, list) else po
+                odoo.call("purchase.order", "button_confirm", [INGRAF], ids=[po])
+                pk = odoo.search_read("stock.picking", [("purchase_id", "=", po), ("state", "not in", ["done", "cancel"])], ["id"], [INGRAF])
+                for p in pk:
+                    for m in odoo.search_read("stock.move", [("picking_id", "=", p["id"]), ("state", "not in", ["done", "cancel"])], ["product_uom_qty"], [INGRAF]):
+                        odoo.call("stock.move", "write", [INGRAF], ids=[m["id"]], vals={"quantity": m["product_uom_qty"], "picked": True})
+                    odoo.call("stock.picking", "button_validate", [INGRAF], ids=[p["id"]], context={"skip_backorder": True, "skip_sms": True})
+                if not pk:
+                    for pl in odoo.search_read("purchase.order.line", [("order_id", "=", po)], ["product_qty"], [INGRAF]):
+                        try:
+                            odoo.call("purchase.order.line", "write", [INGRAF], ids=[pl["id"]], vals={"qty_received": pl["product_qty"]})
+                        except Exception:
+                            pass
+                n = odoo.search_read("purchase.order", [("id", "=", po)], ["name"], [INGRAF])[0]["name"]
+                with con() as c:
+                    c.execute("INSERT OR REPLACE INTO albaranes_gp VALUES (?,?,?,?,?)", (x["id"], x.get("ref"), po, n, time.time()))
+                hechos.append(f"{x.get('ref')}: albarán de compra {n} a {pnom.get(x.get('proveedorId'))} por {imp:.2f} € (para cuadrar con su factura)")
+        except Exception as ex:
+            hechos.append(f"⚠️ albaranes de GestProv: {str(ex)[:140]}")
         ESTADO.update(ultima=time.strftime("%d/%m/%Y %H:%M"), resumen="\n".join(hechos) or "Sin cambios", error="")
         return hechos
 
@@ -550,16 +594,17 @@ def setup(app, *, odoo, data_dir, current_user, es_admin):
         return {"ok": True, "cambios": h, "ultima": ESTADO["ultima"]}
 
     def bucle():
-        """Una vez al día, por la mañana (a partir de las 7:30), y también al arrancar el panel si hoy aún no se ha hecho."""
+        """Cada hora de 7:30 a 21:30 (y al arrancar el panel): así lo entregado en GestProv sale pronto como albarán en el panel."""
         hecho = ""
         time.sleep(90)
         while True:
             try:
                 ahora = dt.datetime.now()
-                if hecho != ahora.date().isoformat() and (ahora.hour, ahora.minute) >= (7, 30):
+                hora = ahora.strftime("%Y-%m-%d %H")
+                if hecho != hora and (7, 30) <= (ahora.hour, ahora.minute) and ahora.hour <= 21:
                     with lock:
                         sincronizar()
-                    hecho = ahora.date().isoformat()
+                    hecho = hora
             except Exception as e:
                 ESTADO["error"] = str(e)[:200]
             time.sleep(600)
