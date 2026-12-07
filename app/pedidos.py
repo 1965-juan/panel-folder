@@ -87,9 +87,16 @@ Saca cada artículo pedido. Las referencias son del catálogo Folder: 7 cifras d
 En Odoo el código es BASE + las 2 cifras finales, sin lo del medio. Ejemplos: 1110505+300+02 -> 111050502; 1151005+A G2 +01 -> 115100501; 1242504+B ERGONÓMICA 21 CM +03 -> 124250403;
 1140101+01, +04, +05 -> 114010101, 114010104, 114010105. Sin sufijo -> la base sola (1610113). Si hay un número suelto detrás (1549303 12) pon como alternativas 154930312 y 1549303.
 Si pide varios colores, una entrada por color con su cantidad ("2 de cada"; si da un TOTAL sin detalle, repártelo igual). Si no da referencia, deja codigos vacío y pon bien la descripción.
-Devuelve {"items":[{"linea":"la línea original resumida","descripcion":"qué es","codigos":[{"codigo":"111050502","alternativas":["1110505"],"cantidad":1}]}]}"""}],
-                   max_tokens=4000)
-            datos = (getattr(app.state, "json_de")((r.get("content") or [{}])[0].get("text", "")) or {}).get("items") or []
+Devuelve JSON compacto, sin espacios de más: {"items":[{"linea":"la línea original en pocas palabras","descripcion":"qué es","codigos":[{"codigo":"111050502","alternativas":["1110505"],"cantidad":1}]}]}"""}],
+                   max_tokens=12000)
+            txt = (r.get("content") or [{}])[0].get("text", "")
+            try:
+                datos = (getattr(app.state, "json_de")(txt) or {}).get("items") or []
+            except Exception:
+                datos = []
+            if not datos:
+                print("[leer_lista] sin items:", r.get("stop_reason"), txt[-300:], flush=True)
+                raise HTTPException(400, "No he sabido leer la lista" + (" (es muy larga: pártela en dos)" if r.get("stop_reason") == "max_tokens" else ""))
             cids, _ = scope(u, b.get("company") or "all")
             todos = set()
             for it in datos:
