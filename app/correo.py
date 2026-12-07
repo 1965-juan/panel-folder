@@ -401,6 +401,18 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard):
                 with lock, con() as c:
                     c.executemany("UPDATE mensajes SET estado='hecho', usuario='sin_atender' WHERE id=?", [(i,) for i in ids])
                 rs = [r for r in rs if r["msgid"] not in cerr]
+        # facturas y albaranes de proveedor cuyo PDF ya está en Compras: se siguen allí (⚖️ Cuadre), aquí ya no hacen falta
+        if estado == "pendientes":
+            ids = []
+            for r in rs:
+                if r["clase"] in ("factura_proveedor", "albaran_proveedor"):
+                    pdfs = [a for a in json.loads(r["adjuntos"] or "[]") if (a.get("nombre") or "").lower().endswith(".pdf")]
+                    if pdfs and all(a.get("doc_id") for a in pdfs):
+                        ids.append(r["id"])
+            if ids:
+                with lock, con() as c:
+                    c.executemany("UPDATE mensajes SET estado='hecho', usuario='compras' WHERE id=?", [(i,) for i in ids])
+                rs = [r for r in rs if r["id"] not in ids]
         orden = {"alta": 0, "media": 1, "baja": 2}
         for r in rs:
             r["adjuntos"] = [{"nombre": a["nombre"], "i": i, "doc": bool(a.get("doc_id"))} for i, a in enumerate(json.loads(r["adjuntos"] or "[]"))]
