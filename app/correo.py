@@ -376,7 +376,7 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard):
     @app.get("/api/correo")
     def lista(request: Request, estado: str = "pendientes"):
         current_user(request)
-        q = "SELECT id, cuenta, de, nombre, asunto, fecha, clase, urgencia, resumen, que_hacer, estado, pedido, recibido, adjuntos, recordar FROM mensajes"
+        q = "SELECT id, msgid, cuenta, de, nombre, asunto, fecha, clase, urgencia, resumen, que_hacer, estado, pedido, recibido, adjuntos, recordar FROM mensajes"
         hoy = time.strftime("%Y-%m-%d")
         args = []
         utiles = "('pedido','presupuesto','factura_proveedor','albaran_proveedor')"   # el resto (llamadas IA, cierres, avisos, publicidad…) no sale aquí
@@ -390,6 +390,17 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard):
             q += " WHERE estado NOT IN ('nuevo','clasificando','recordar')"
         with con() as c:
             rs = [dict(r) for r in c.execute(q + " ORDER BY recibido DESC LIMIT 300", args).fetchall()]
+        # lo ya archivado en «Correo sin atender» no vuelve a salir aquí: se da por hecho
+        if estado in ("pendientes", "recordar", "otros") and getattr(app.state, "seg_cerrados", None):
+            try:
+                cerr = app.state.seg_cerrados([r["msgid"] for r in rs])
+            except Exception:
+                cerr = set()
+            if cerr:
+                ids = [r["id"] for r in rs if r["msgid"] in cerr]
+                with lock, con() as c:
+                    c.executemany("UPDATE mensajes SET estado='hecho', usuario='sin_atender' WHERE id=?", [(i,) for i in ids])
+                rs = [r for r in rs if r["msgid"] not in cerr]
         orden = {"alta": 0, "media": 1, "baja": 2}
         for r in rs:
             r["adjuntos"] = [{"nombre": a["nombre"], "i": i, "doc": bool(a.get("doc_id"))} for i, a in enumerate(json.loads(r["adjuntos"] or "[]"))]
@@ -434,6 +445,12 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard):
         with lock, con() as c:
             for i in ids:
                 c.execute("UPDATE mensajes SET estado=?, usuario=?, recordar=? WHERE id=?", (e, u, rec, i))
+            mids = [r["msgid"] for r in c.execute(f"SELECT msgid FROM mensajes WHERE id IN ({','.join('?' * len(ids))})", ids).fetchall()] if ids else []
+        if getattr(app.state, "seg_marcar", None):   # mismo estado en «Correo sin atender»
+            try:
+                app.state.seg_marcar(mids, "hecho" if e == "hecho" else e, rec, u)
+            except Exception:
+                pass
         return {"ok": True, "n": len(ids)}
 
     PROPIOS = ("foldercastellon.es", "foldercastellon.com", "foldercs.es", "distripluslevante.es", "logipaper", "ingraf")

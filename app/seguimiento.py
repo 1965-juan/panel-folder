@@ -586,6 +586,7 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard, es_admin):
 
         ahora = time.time()
         items, usados = [], set()
+        mapa = {}          # Message-ID de cada correo -> clave de su hilo (para cruzar con la pantalla «Correo»)
 
         def so_info(s):
             return {"id": s["id"], "ref": s["name"], "estado": s["state"], "entrega": s.get("delivery_status") or "", "factura": s.get("invoice_status") or "",
@@ -636,6 +637,9 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard, es_admin):
             if cand:
                 usados.add(cand[0]["id"])
                 continue          # ya tiene presupuesto o pedido en Odoo: se sigue desde Ventas
+            for f in g:
+                if f["msgid"]:
+                    mapa[f["msgid"]] = f"h:{p0['id']}"
             ult = g[-1]
             ext_ts = max((f["ts"] for f in g if not f["enviado"] and f["de"] not in mias), default=p0["ts"])
             nuestro = [f for f in g if f["enviado"] or f["de"] in mias]
@@ -656,7 +660,7 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard, es_admin):
                           "cli": p0["cli"] or "", "ficha": cliente, "cliente": (cliente or {}).get("nombre") or p0["cli"] or p0["nombre"] or p0["de"],
                           "dias": int((ahora - p0["ts"]) // 86400), "ref": p0["ref"] or "",
                           "pdfs": [{"mid": f["id"], "nombre": a} for f in g if not f["enviado"] for a in json.loads(f["adjuntos"] or "[]") if a.lower().endswith(".pdf")][:6]})
-        return {"items": items, "calculado": ahora, "desde": desde, "correos": len(filas)}
+        return {"items": items, "calculado": ahora, "desde": desde, "correos": len(filas), "mapa": mapa}
 
     def con_marcas(items):
         with con() as c:
@@ -743,6 +747,40 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard, es_admin):
                 else:
                     c.execute("INSERT OR REPLACE INTO marcas VALUES (?,?,?,?,?,?)", (k, est, (b.get("recordar") or "")[:10], (b.get("nota") or "")[:500], u, time.time()))
         return {"ok": True, "n": len(claves)}
+
+    # --- enlace con la pantalla «Correo» (Por hacer): un solo estado para el mismo correo ---
+    def seg_cerrados(msgids):
+        """De estos Message-ID, los que pertenecen a un hilo ya archivado/hecho aquí (y el cliente no ha vuelto a escribir)."""
+        d = CACHE["datos"] or {}
+        mapa = d.get("mapa") or {}
+        claves = {m: mapa[m] for m in msgids if m and m in mapa}
+        if not claves:
+            return set()
+        ext = {it["clave"]: it.get("ext_ts", 0) for it in d.get("items") or []}
+        with con() as c:
+            marcas = {r["clave"]: dict(r) for r in c.execute("SELECT * FROM marcas")}
+        out = set()
+        for m, k in claves.items():
+            mk = marcas.get(k)
+            if mk and mk["estado"] in ("hecho", "descartado", "archivado") and ext.get(k, 0) <= (mk.get("cuando") or 0) + 60:
+                out.add(m)
+        return out
+
+    def seg_marcar(msgids, estado, recordar, u):
+        """Lo marcado en «Correo» se marca también en su hilo de «Correo sin atender»."""
+        mapa = (CACHE["datos"] or {}).get("mapa") or {}
+        claves = {mapa[m] for m in msgids if m and m in mapa}
+        if not claves:
+            return 0
+        with lock, con() as c:
+            for k in claves:
+                if estado == "nuevo":
+                    c.execute("DELETE FROM marcas WHERE clave=?", (k,))
+                else:
+                    c.execute("INSERT OR REPLACE INTO marcas VALUES (?,?,?,?,?,?)", (k, estado, (recordar or "")[:10], "desde Correo", u, time.time()))
+        return len(claves)
+    app.state.seg_cerrados = seg_cerrados
+    app.state.seg_marcar = seg_marcar
 
     def hilo_de(mid):
         with con() as c:
