@@ -16,14 +16,14 @@ function coTab(t) {
 document.querySelectorAll('.co-tabs button').forEach(b => b.onclick = () => coTab(b.dataset.t));
 function coSoloAlbaranes() {   // almacén (sin facturación): solo subir albaranes y recepciones
   const solo = MODS.length && !MODS.includes('facturacion');
-  document.querySelectorAll('.co-tabs button').forEach(b => b.hidden = solo && !['subir', 'rec'].includes(b.dataset.t));
+  document.querySelectorAll('.co-tabs button').forEach(b => b.hidden = (solo && !['subir', 'rec'].includes(b.dataset.t)) || (b.dataset.t === 'cua' && !ADMIN));
   const df = document.querySelector('.drop.d-fac'); if (df) df.hidden = solo;
   return solo;
 }
 function coOpen() {
   if (coSoloAlbaranes()) return coTab(CO_TAB && ['subir', 'rec'].includes(CO_TAB) ? CO_TAB : 'subir');
   // Mayte (solo compras) entra directamente en Facturas
-  coTab(CO_TAB || 'cua');
+  coTab(CO_TAB && (CO_TAB !== 'cua' || ADMIN) ? CO_TAB : (ADMIN ? 'cua' : 'fac'));
 }
 /* --- subir --- */
 async function coSubir(files, tipo) {
