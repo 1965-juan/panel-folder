@@ -108,7 +108,7 @@ Ejemplo:
                                                                              "alternativas": [_re.sub(r"\D", "", a) for a in alts.split(",") if _re.sub(r"\D", "", a)]}]})
             if not datos:
                 print("[leer_lista] sin filas:", r.get("stop_reason"), txt[-300:], flush=True)
-                raise HTTPException(400, "No he sabido leer la lista")
+                raise HTTPException(400, "No he sabido leer la lista" + (f" [{r.get('stop_reason')}: {txt[:200]}]" if b.get("debug") else ""))
             cids, _ = scope(u, b.get("company") or "all")
             todos = set()
             for it in datos:
