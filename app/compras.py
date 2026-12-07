@@ -2680,6 +2680,47 @@ th{{background:#f6f1fb}}tr.mal td{{background:#fdecea}}ul{{margin:4px 0;padding-
         b = await request.json()
         return guard(lambda: (poner_vence(int(b.get("factura_id") or 0), b.get("vence")), {"ok": True})[1])
 
+    @app.get("/api/compras/recibidas")
+    def recibidas(request: Request, dias: int = 3, company: str = "all"):
+        """Entradas de proveedor ya recibidas estos días (a mano o solas al subir el albarán), para ver para quién es lo que ha llegado."""
+        _, cids = ctx(request, company)
+
+        def run():
+            desde = (dt.datetime.utcnow() - dt.timedelta(days=dias)).strftime("%Y-%m-%d %H:%M:%S")
+            pk = odoo.search_read("stock.picking", [("picking_type_code", "=", "incoming"), ("state", "=", "done"), ("date_done", ">=", desde), ("purchase_id", "!=", False)],
+                                  ["name", "partner_id", "origin", "date_done", "purchase_id", "company_id", "move_ids"], company_ids=cids, order="date_done desc", limit=60)
+            propias = ("DISTRIPLUS", "LOGIPAPER", "INGRAF", "FERMASA")
+            por_pk = {}
+            with con() as c:
+                for d in c.execute("SELECT id, recepcion FROM docs WHERE recepcion IS NOT NULL").fetchall():
+                    try:
+                        rc = json.loads(d["recepcion"])
+                        por_pk[rc.get("picking_id")] = {"doc": d["id"], "por": rc.get("por") or ""}
+                    except Exception:
+                        pass
+                for d in c.execute("SELECT id, odoo_id FROM docs WHERE odoo_model='stock.picking' AND odoo_id IS NOT NULL").fetchall():
+                    por_pk.setdefault(d["odoo_id"], {"doc": d["id"], "por": ""})
+            out = []
+            for p in pk:
+                prov = (p.get("partner_id") or [0, ""])[1] or ""
+                if any(x in prov.upper() for x in propias) or p["name"].startswith("IMPT/"):
+                    continue
+                x = por_pk.get(p["id"]) or {}
+                out.append({"id": p["id"], "ref": p["name"], "proveedor": prov, "pedido": p["purchase_id"][1], "origen": p.get("origin") or "",
+                            "cuando": p["date_done"], "lineas": len(p.get("move_ids") or []), "doc": x.get("doc"), "solo": x.get("por") == "con el albarán"})
+            return out
+        return guard(run)
+
+    @app.get("/api/compras/servir_picking/{pid}")
+    def servir_picking(pid: int, request: Request):
+        """Para quién es lo que entró en esa recepción: pedidos de clientes y tiendas que lo esperaban."""
+        _, cids = ctx(request, "all")
+
+        def run():
+            pr = {m["product_id"][0] for m in odoo.search_read("stock.move", [("picking_id", "=", pid), ("quantity", ">", 0)], ["product_id"], company_ids=TODAS)}
+            return calc_servir(pr, cids)[1] if pr else []
+        return guard(run)
+
     @app.post("/api/compras/docs/{did}/es_de")
     async def doc_es_de(did: str, request: Request):
         """{picking}: el albarán se subió después de validar la recepción en Odoo: se adjunta a esa recepción y sale de 'por recibir'."""

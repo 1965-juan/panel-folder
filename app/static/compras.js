@@ -290,7 +290,28 @@ async function coRec() {
       $('#co-albs').appendChild(d);
     });
     coRecRender();
+    coRecibidas();
   } catch (e) { showErr(e.message); }
+}
+async function coRecibidas() {   // lo que ya entró estos días (también lo que se recibió solo al subir el albarán): para quién es
+  let box = $('#co-recib');
+  if (!box) { $('#co-recs').insertAdjacentHTML('afterend', '<h3 style="margin-top:16px">✅ Recibido estos días</h3><div id="co-recib"></div>'); box = $('#co-recib'); }
+  try {
+    const l = await api(`/api/compras/recibidas?company=${company}`);
+    const hh = s => { const d = new Date(s.replace(' ', 'T') + 'Z'); return d.toLocaleDateString('es-ES', { day: '2-digit', month: '2-digit' }) + ' ' + d.toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' }); };
+    box.innerHTML = l.map(r => `<div class="card" data-p="${r.id}" style="padding:8px 10px">
+      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><b>${escH(r.proveedor)}</b> <span class="muted">${escH(r.ref)} · ${escH(r.pedido)} · ${hh(r.cuando)}</span>
+        ${r.solo ? '<span class="bdg b-ok" title="Se dio entrada sola al subir la foto del albarán">entrada automática con el albarán</span>' : ''}
+        <span style="margin-left:auto"></span><button class="btn co-pq">🚚 Para quién es</button>${r.doc ? `<a class="lnk" target="_blank" href="/compras/informe/${r.doc}">📄 Informe</a>` : ''}</div>
+      <div class="co-pqb"></div></div>`).join('') || '<p class="empty">Nada recibido estos días</p>';
+    box.querySelectorAll('[data-p]').forEach(c => c.querySelector('.co-pq').onclick = async () => {
+      const b = c.querySelector('.co-pqb');
+      if (b.innerHTML) { b.innerHTML = ''; return; }
+      b.innerHTML = '<p class="muted">Buscando quién lo esperaba…</p>';
+      try { const sp = await api('/api/compras/servir_picking/' + c.dataset.p); b.innerHTML = sp.length ? coServirHTML(sp) : '<p class="muted">Nadie lo esperaba: es para stock (o ya está servido).</p>'; }
+      catch (e) { b.innerHTML = `<p class="err">${escH(e.message)}</p>`; }
+    });
+  } catch (e) { box.innerHTML = `<p class="err">${escH(e.message)}</p>`; }
 }
 function coRecRender() {
   const q = ($('#co-rq').value || '').toLowerCase(), box = $('#co-recs'); box.innerHTML = '';
