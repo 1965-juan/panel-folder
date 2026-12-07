@@ -1072,6 +1072,26 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard, es_admin, de
                 return
             if not info.get("proveedor"):
                 return nota("No encuentro el proveedor en Odoo: pulsa Cuadrar y elígelo")
+            # NORMA: si el pedido de ese proveedor ya tiene su albarán contrastado (lo hizo compras antes de que llegara), no se vuelve a cuadrar:
+            # en almacén solo se comprueba lo que ha llegado. Este albarán (la foto) se queda aparte con el aviso.
+            if r["tipo"] == "albaran":
+                with con() as c:
+                    ya_doc = {}
+                    for d in c.execute("SELECT id, compra FROM docs WHERE compra IS NOT NULL AND id != ? AND estado != 'descartado'", (did,)).fetchall():
+                        try:
+                            ya_doc[json.loads(d["compra"]).get("pedido_id")] = d["id"]
+                        except Exception:
+                            pass
+                pend = odoo.search_read("stock.picking", [("picking_type_code", "=", "incoming"), ("partner_id", "child_of", info["proveedor"]["id"]),
+                                                          "|", ("state", "in", ["assigned", "confirmed", "waiting"]),
+                                                          "&", ("state", "=", "done"), ("date_done", ">=", str(dt.date.today() - dt.timedelta(days=2)))],
+                                        ["name", "state", "purchase_id"], company_ids=TODAS)
+                ya = [p for p in pend if p.get("purchase_id") and p["purchase_id"][0] in ya_doc]
+                if ya:
+                    p = ya[0]
+                    if p["state"] == "done":
+                        return nota(f"YA RECIBIDO: el pedido {p['purchase_id'][1]} ya se recibió ({p['name']}). No hace falta este albarán: si quieres, enlázalo o descártalo")
+                    return nota(f"NO HACE FALTA: el pedido {p['purchase_id'][1]} ya tiene su albarán contrastado. Ve a Recepciones → {p['name']}, comprueba lo que ha llegado y pulsa Recibir. Este puedes descartarlo")
             if not info.get("confirmado") and info.get("confirmado_parcial"):
                 cp = info["confirmado_parcial"]
                 try:   # no se crea otro pedido: lo que trae el albarán y no estaba se añade a ese pedido ya lanzado

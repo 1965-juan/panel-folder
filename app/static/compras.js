@@ -281,7 +281,8 @@ async function coRec() {
     $('#co-albs').innerHTML = albs.length ? '' : '<p class="empty">No hay albaranes esperando. Súbelos en "Subir PDF".</p>';
     albs.forEach(a => {
       const d = document.createElement('div'); d.className = 'co-alb' + (CO_ALB && CO_ALB.id === a.id ? ' on' : '');
-      d.innerHTML = `<span class="ic">📦</span><div><b></b><small class="muted">${hora(a.subido)} · ${escH(a.usuario)}</small></div>
+      const nt = a.nota || '', aviso = /^(NO HACE FALTA|YA RECIBIDO)/.test(nt);
+      d.innerHTML = `<span class="ic">${aviso ? '⚠️' : '📦'}</span><div><b></b><small class="muted">${hora(a.subido)} · ${escH(a.usuario)}</small>${nt ? `<br><small style="color:${aviso ? '#c92a2a' : '#8a5a00'};font-weight:${aviso ? 600 : 400}">${escH(nt)}</small>` : ''}</div>
         <a class="lnk" target="_blank" rel="noopener" href="/api/compras/pdf/${a.id}">Ver</a><button class="lnk sel">${CO_ALB && CO_ALB.id === a.id ? 'Elegido ✓' : 'Recibir con este'}</button><button class="lnk del" title="Descartar">×</button>`;
       d.querySelector('b').textContent = a.nombre;
       d.querySelector('.sel').onclick = () => { CO_ALB = CO_ALB && CO_ALB.id === a.id ? null : a; coRec(); if (CO_ALB) alertBox('Ahora elige a la derecha el pedido que corresponde a este albarán'); };
@@ -298,7 +299,10 @@ function coRecRender() {
   l.forEach(r => {
     const d = document.createElement('div'); d.className = 'card co-rcard' + (r.dias > 7 ? ' tarde' : '');
     d.innerHTML = `<div class="c1"><span class="ref"></span><span>${r.dias > 0 ? `<span class="bdg ${r.dias > 7 ? 'b-bad' : 'b-warn'}">${r.dias} días</span>` : `<span class="bdg b-ok">Previsto ${coDate(r.fecha)}</span>`}</span></div>
-      <div class="cli"><b></b></div><div class="c3"><span>${escH(r.pedido || r.origen)}${r.pendiente_de ? ' · resto de ' + escH(r.pendiente_de) : ''}</span><span>${r.lineas.length} artículo${r.lineas.length > 1 ? 's' : ''}</span></div>`;
+      <div class="cli"><b></b></div><div class="c3"><span>${escH(r.pedido || r.origen)}${r.pendiente_de ? ' · resto de ' + escH(r.pendiente_de) : ''}</span><span>${r.lineas.length} artículo${r.lineas.length > 1 ? 's' : ''}</span></div>
+      ${r.doc ? `<div style="margin-top:4px;padding:4px 8px;border-radius:6px;background:#e6f4ea;color:#1e6b34;font-size:.88em;font-weight:600">📄 Albarán ya contrastado · NO subir el albarán: solo comprobar lo que ha llegado y Recibir</div>`
+              : r.pendiente_de ? `<div style="margin-top:4px;padding:4px 8px;border-radius:6px;background:#fff4e0;color:#8a5a00;font-size:.88em;font-weight:600">⏳ Es lo que faltaba de ${escH(r.pendiente_de)}: comprobar y Recibir</div>`
+              : `<div style="margin-top:4px;padding:4px 8px;border-radius:6px;background:#f1f3f5;color:#495057;font-size:.88em">📦 Sin albarán: al llegar, sube la foto del albarán en «Subir PDF»</div>`}`;
     d.querySelector('.ref').textContent = r.ref; d.querySelector('.cli b').textContent = r.proveedor;
     d.insertAdjacentHTML('beforeend', '<button class="lnk del co-rdel" title="No va a llegar: cancelar esta entrada en Odoo">🗑 Eliminar</button>');
     d.querySelector('.co-rdel').onclick = async ev => {
@@ -335,6 +339,7 @@ function coRecibirOpen(r) {
   const db = $('#co-db');
   db.innerHTML = `<h3>${escH(r.ref)} · ${escH(r.proveedor)}</h3><p class="muted">${escH(r.pedido || r.origen)} · ${escH(r.empresa)}${CO_ALB ? ` · albarán: <a target="_blank" rel="noopener" href="/api/compras/pdf/${CO_ALB.id}">${escH(CO_ALB.nombre)}</a>` : ''}</p>
     ${CO_ALB ? `<iframe class="co-pdf" src="/api/compras/pdf/${CO_ALB.id}#view=FitH"></iframe>` : '<p class="hint">Consejo: elige primero el PDF en "Albaranes subidos sin recibir" y quedará adjunto a la recepción en Odoo.</p>'}
+    ${r.doc ? '<p style="background:#e6f4ea;color:#1e6b34;padding:6px 10px;border-radius:6px;font-weight:600">📄 Este pedido ya está contrastado con su albarán (lo de la izquierda). Cuenta lo que ha llegado: cambia solo lo que falte y pulsa Recibir. No hace falta subir otra vez el albarán.</p>' : ''}
     <label class="co-alb-n">Nº de albarán del proveedor <input id="co-an" placeholder="A-695686"></label>
     <div class="co-q"><span class="muted">Viene puesto lo pedido: cambia solo lo que no haya llegado y pulsa Recibir.</span> <button class="lnk" id="co-todo" hidden>Ha llegado todo</button><button class="lnk" id="co-nada">Poner todo a 0</button> <span id="co-avq" class="bdg b-ok" hidden></span></div>
     <table class="co-t"><thead><tr><th>Artículo</th><th>Pedido</th><th>Ha llegado</th><th>Si no ha llegado todo</th></tr></thead><tbody>${r.lineas.map(l => `<tr><td></td><td>${l.pedido}</td>
