@@ -162,16 +162,37 @@ def setup(app, *, odoo, current_user, scope, guard, odoo_url, allowed_companies,
             if emp not in empresas(u):
                 raise HTTPException(403, "No puedes hacer pedidos en esa empresa")
             pid = int(b.get("partner_id") or 0)
-            ls = [l for l in (b.get("lineas") or []) if int(l.get("product_id") or 0) and float(l.get("cantidad") or 0) > 0]
+            GENERICO = 219496   # TRABAJOS IMPRENTA: base de las líneas libres (descripción a mano)
+            ls = []
+            for l in (b.get("lineas") or []):
+                t = l.get("tipo") or ""
+                if t in ("nota", "seccion"):
+                    if (l.get("texto") or "").strip():
+                        ls.append(l)
+                elif t == "libre":
+                    if (l.get("texto") or "").strip() and float(l.get("cantidad") or 0) > 0:
+                        ls.append(l)
+                elif int(l.get("product_id") or 0) and float(l.get("cantidad") or 0) > 0:
+                    ls.append(l)
             if not pid:
                 raise HTTPException(400, "Falta el cliente")
-            if not ls:
+            if not any((l.get("tipo") or "") not in ("nota", "seccion") for l in ls):
                 raise HTTPException(400, "El pedido no tiene artículos")
+            con_texto = [int(l["product_id"]) for l in ls if not l.get("tipo") and (l.get("texto") or "").strip()]
+            nombres = {p["id"]: p["display_name"] for p in odoo.search_read("product.product", [("id", "in", con_texto)], ["display_name"], [emp])} if con_texto else {}
             lineas = []
-            for l in ls:
-                v = {"product_id": int(l["product_id"]), "product_uom_qty": float(l["cantidad"])}
+            for i, l in enumerate(ls):
+                t, txt = l.get("tipo") or "", (l.get("texto") or "").strip()
+                if t in ("nota", "seccion"):
+                    lineas.append([0, 0, {"display_type": "line_note" if t == "nota" else "line_section", "name": txt, "sequence": 10 + i}])
+                    continue
+                v = {"product_id": GENERICO if t == "libre" else int(l["product_id"]), "product_uom_qty": float(l["cantidad"]), "sequence": 10 + i}
                 if l.get("precio") not in (None, ""):
                     v["price_unit"] = float(l["precio"])
+                if t == "libre":
+                    v["name"] = txt
+                elif txt:   # comentario debajo del artículo (sale en el presupuesto, el pedido y la factura)
+                    v["name"] = (nombres.get(int(l["product_id"])) or "") + "\n" + txt
                 lineas.append([0, 0, v])
             vals = {"company_id": emp, "partner_id": pid, "order_line": lineas, "origin": f"Panel ({nombre_usuario(u)})"}
             if (b.get("ref") or "").strip():
@@ -201,9 +222,9 @@ def setup(app, *, odoo, current_user, scope, guard, odoo_url, allowed_companies,
                         except Exception as e:
                             aviso = f"no se pudo enviar la confirmación: {str(e)[:150]}"
             so = odoo.search_read("sale.order", [("id", "=", so_id)], ["name", "amount_untaxed", "amount_total", "state"], [emp])[0]
-            ln = odoo.search_read("sale.order.line", [("order_id", "=", so_id)], ["product_id", "product_uom_qty", "price_unit", "discount", "price_subtotal"], [emp])
+            ln = odoo.search_read("sale.order.line", [("order_id", "=", so_id)], ["product_id", "name", "display_type", "product_uom_qty", "price_unit", "discount", "price_subtotal"], [emp], order="sequence, id")
             return {"aviso": aviso, "avisado": bool(b.get("confirmar") and b.get("avisar") and not aviso), "id": so_id, "nombre": so["name"], "estado": so["state"], "base": so["amount_untaxed"], "total": so["amount_total"], "cid": emp,
-                    "lineas": [{"articulo": l["product_id"][1] if l.get("product_id") else "", "cantidad": l["product_uom_qty"], "precio": l["price_unit"],
-                                "dto": l.get("discount") or 0, "subtotal": l["price_subtotal"]} for l in ln],
+                    "lineas": [{"articulo": l["name"] if l.get("display_type") or not l.get("product_id") else l["name"].replace("\n", " · "), "nota": bool(l.get("display_type")),
+                                "cantidad": l["product_uom_qty"], "precio": l["price_unit"], "dto": l.get("discount") or 0, "subtotal": l["price_subtotal"]} for l in ln],
                     "odoo": f"{odoo_url}/odoo/sales/{so_id}"}
         return guard(run)

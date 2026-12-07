@@ -76,26 +76,60 @@ function pePinta() {
   const kp = PE.cli ? `${PE.cli.id}|${PE.emp || ''}` : '';
   if (kp !== pb.dataset.k) { pb.dataset.k = kp; pb.innerHTML = ''; if (PE.cli) pagoAviso(pb, PE.cli.id, `company=${PE.emp || 'all'}`); }
   const tb = $('#pe-lin'); tb.innerHTML = '';
+  const mover = (i, d) => { const j = i + d; if (j < 0 || j >= PE.lin.length) return; [PE.lin[i], PE.lin[j]] = [PE.lin[j], PE.lin[i]]; peGuarda(); pePinta(); };
+  const botones = i => `<td style="white-space:nowrap"><button class="tb-x pe-up" title="Subir">↑</button><button class="tb-x pe-dw" title="Bajar">↓</button><button class="tb-x pe-del" title="Quitar">✕</button></td>`;
   PE.lin.forEach((l, i) => {
     const tr = document.createElement('tr');
-    tr.innerHTML = `<td><b></b><br><small class="muted"></small></td><td><input type="number" min="0" step="1" value="${l.cantidad}" class="pe-n"></td>
-      <td><input type="number" min="0" step="0.01" value="${l.precio ?? ''}" placeholder="${l.pvp ? (+l.pvp).toFixed(2) : ''}" class="pe-p"></td><td><button class="tb-x" title="Quitar">✕</button></td>`;
-    tr.querySelector('b').textContent = l.nombre; tr.querySelector('small').textContent = [l.ref, l.ref_fab].filter(Boolean).join(' · ');
-    tr.querySelector('.pe-n').onchange = e => { l.cantidad = +e.target.value || 0; peGuarda(); };
-    tr.querySelector('.pe-p').onchange = e => { l.precio = e.target.value === '' ? null : +e.target.value; peGuarda(); };
-    tr.querySelector('.tb-x').onclick = () => { PE.lin.splice(i, 1); peGuarda(); pePinta(); };
+    if (l.tipo === 'nota' || l.tipo === 'seccion') {
+      tr.innerHTML = `<td colspan="3"><input class="pe-tx" style="width:100%;${l.tipo === 'seccion' ? 'font-weight:700;background:#f3f0f7' : 'font-style:italic'}" placeholder="${l.tipo === 'seccion' ? 'Título de la sección (p. ej. «Imprenta»)' : 'Nota: sale como texto en el presupuesto y el pedido'}"></td>${botones(i)}`;
+      tr.querySelector('.pe-tx').value = l.texto || '';
+    } else if (l.tipo === 'libre') {
+      tr.innerHTML = `<td><textarea class="pe-tx" rows="2" style="width:100%" placeholder="Descripción del trabajo (p. ej. 50 carteles A3 «En Nadal al teu poble 2026»)"></textarea><br><small class="muted">línea libre · TRABAJOS IMPRENTA</small></td>
+        <td><input type="number" min="0" step="any" value="${l.cantidad}" class="pe-n"></td><td><input type="number" min="0" step="0.01" value="${l.precio ?? ''}" placeholder="precio" class="pe-p"></td>${botones(i)}`;
+      tr.querySelector('.pe-tx').value = l.texto || '';
+    } else {
+      tr.innerHTML = `<td><b></b><br><small class="muted"></small> <a href="#" class="lnk pe-cm" style="font-size:.85em">${l.texto ? '' : '💬 añadir comentario'}</a>
+          <textarea class="pe-tx" rows="2" style="width:100%;margin-top:4px;${l.texto ? '' : 'display:none'}" placeholder="Comentario debajo de la línea (medidas, colores, modelo, entrega…)"></textarea></td>
+        <td><input type="number" min="0" step="any" value="${l.cantidad}" class="pe-n"></td>
+        <td><input type="number" min="0" step="0.01" value="${l.precio ?? ''}" placeholder="${l.pvp ? (+l.pvp).toFixed(2) : ''}" class="pe-p"></td>${botones(i)}`;
+      tr.querySelector('b').textContent = l.nombre; tr.querySelector('small').textContent = [l.ref, l.ref_fab].filter(Boolean).join(' · ');
+      tr.querySelector('.pe-tx').value = l.texto || '';
+      tr.querySelector('.pe-cm').onclick = e => { e.preventDefault(); e.target.textContent = ''; const t = tr.querySelector('.pe-tx'); t.style.display = ''; t.focus(); };
+    }
+    const tx = tr.querySelector('.pe-tx'); if (tx) tx.oninput = e => { l.texto = e.target.value; peGuarda(); };
+    const n = tr.querySelector('.pe-n'); if (n) n.onchange = e => { l.cantidad = +e.target.value || 0; peGuarda(); };
+    const p = tr.querySelector('.pe-p'); if (p) p.onchange = e => { l.precio = e.target.value === '' ? null : +e.target.value; peGuarda(); };
+    tr.querySelector('.pe-del').onclick = () => { PE.lin.splice(i, 1); peGuarda(); pePinta(); };
+    tr.querySelector('.pe-up').onclick = () => mover(i, -1);
+    tr.querySelector('.pe-dw').onclick = () => mover(i, 1);
     tb.appendChild(tr);
   });
+  let mas = $('#pe-mas');
+  if (!mas) {
+    $('#pe-lin').closest('table').insertAdjacentHTML('afterend', `<div id="pe-mas" style="display:flex;gap:6px;flex-wrap:wrap;margin:8px 0">
+      <button class="btn" data-m="art">＋ Otro artículo</button><button class="btn" data-m="libre">＋ Línea libre (escrita a mano)</button>
+      <button class="btn" data-m="nueva">＋ Artículo nuevo (darlo de alta)</button><button class="btn" data-m="nota">＋ Nota</button><button class="btn" data-m="seccion">＋ Sección</button></div>`);
+    mas = $('#pe-mas');
+    mas.querySelectorAll('[data-m]').forEach(b => b.onclick = () => {
+      const m = b.dataset.m;
+      if (m === 'art') { $('#pe-aq').scrollIntoView({ block: 'center' }); $('#pe-aq').focus(); return; }
+      if (m === 'nueva') { $('#pe-aq').scrollIntoView({ block: 'center' }); peNuevoArt($('#pe-aq').value.trim()); return; }
+      PE.lin.push(m === 'libre' ? { tipo: 'libre', texto: '', cantidad: 1, precio: null } : { tipo: m, texto: '' });
+      peGuarda(); pePinta();
+      const ult = $('#pe-lin').lastElementChild; if (ult) ult.querySelector('.pe-tx').focus();
+    });
+  }
   $('#pe-vacio').hidden = !!PE.lin.length;
+  const nArt = PE.lin.filter(l => l.tipo !== 'nota' && l.tipo !== 'seccion').length;
   const sgb = $('#pe-sg'); if (sgb) { sgb.hidden = !PE.sg; if (PE.sg) { sgb.innerHTML = `📥 Presupuesto para el correo de <b>${escH(PE.sg.cliente || PE.sg.de)}</b>: «${escH(PE.sg.asunto || '')}»${PE.sg.que ? ' — ' + escH(PE.sg.que) : ''} <a href="#" class="lnk" id="pe-sgx">quitar</a>`; $('#pe-sgx').onclick = e => { e.preventDefault(); PE.sg = null; peGuarda(); pePinta(); }; } }
   $('#pe-avi').disabled = !(PE.cli && PE.cli.email);
   $('#pe-avi-e').textContent = PE.cli ? (PE.cli.email ? `(${PE.cli.email})` : '(el cliente no tiene email)') : '';
   const n = document.querySelector('.side nav a[data-v="pedidos"]');
-  if (n) n.textContent = PE.lin.length ? `Nuevo pedido (${PE.lin.length})` : 'Nuevo pedido';
+  if (n) n.textContent = nArt ? `Nuevo pedido (${nArt})` : 'Nuevo pedido';
 }
 
 function peAnade(a) {
-  const ya = PE.lin.find(l => l.product_id === a.id);
+  const ya = PE.lin.find(l => !l.tipo && l.product_id === a.id && !l.texto);
   if (ya) ya.cantidad = (+ya.cantidad || 0) + 1;
   else PE.lin.push({ product_id: a.id, nombre: a.nombre, ref: a.ref, ref_fab: a.ref_fab, pvp: a.pvp, cantidad: 1, precio: null });
   peGuarda(); pePinta();
@@ -165,9 +199,9 @@ async function peCrea(confirmar) {
   try {
     const r = await jpost('/api/pedidos/crear', { empresa: +emp.value, partner_id: PE.cli.id, ref: $('#pe-ref').value, nota: $('#pe-nota').value, confirmar,
       entrega: PE.dir || 0, nota_entrega: $('#pe-nent').value, avisar: confirmar && $('#pe-avi').checked && !!PE.cli.email,
-      lineas: PE.lin.map(l => ({ product_id: l.product_id, cantidad: l.cantidad, precio: l.precio })) });
+      lineas: PE.lin.map(l => ({ tipo: l.tipo || '', product_id: l.product_id || 0, cantidad: l.cantidad, precio: l.precio, texto: l.texto || '' })) });
     $('#pe-res').innerHTML = `<div class="pe-ok"><b>✅ ${r.estado === 'sale' ? 'Pedido' : 'Presupuesto'} ${escH(r.nombre)} creado</b>${r.avisado ? ' · 📧 confirmación enviada al cliente' : ''}${r.aviso ? ' · ⚠️ ' + escH(r.aviso) : ''} · ${escH(PE.cli.nombre)} · ${eur(r.base)} + IVA = <b>${eur(r.total)}</b>
-      <table class="pe-t">${r.lineas.map(l => `<tr><td>${escH(l.articulo)}</td><td>${+l.cantidad}</td><td>${eur(l.precio)}${l.dto ? ` −${l.dto}%` : ''}</td><td>${eur(l.subtotal)}</td></tr>`).join('')}</table>
+      <table class="pe-t">${r.lineas.map(l => l.nota ? `<tr><td colspan="4"><i>${escH(l.articulo)}</i></td></tr>` : `<tr><td>${escH(l.articulo)}</td><td>${+l.cantidad}</td><td>${eur(l.precio)}${l.dto ? ` −${l.dto}%` : ''}</td><td>${eur(l.subtotal)}</td></tr>`).join('')}</table>
       <a class="btn" target="_blank" rel="noopener" href="${r.odoo}">Abrir en Odoo ↗</a> <a class="btn" href="#ventas">Ver en Ventas</a></div>`;
     if (PE.sg) { try { await jpost('/api/seg/marca', { claves: [PE.sg.clave], estado: 'hecho', nota: `${r.estado === 'sale' ? 'Pedido' : 'Presupuesto'} ${r.nombre}` }); } catch (_) { } }
     PE = { cli: null, lin: [], emp: PE.emp }; peGuarda(); $('#pe-ref').value = ''; $('#pe-nota').value = ''; $('#pe-nent').value = ''; $('#pe-hbox').hidden = true; pePinta(); peDirs();
