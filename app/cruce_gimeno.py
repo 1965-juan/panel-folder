@@ -463,6 +463,8 @@ def setup(app, data_dir, odoo, current_user, guard, es_admin, gimeno_ids, modulo
     @app.post("/api/cruce/rech/{numero:path}")
     async def api_rech(request: Request, numero: str):
         """Marca cómo va una rechazada: pendiente / corregida / reenviada, con nota."""
+        if numero.endswith("/escribir"):   # el nº lleva barras (S1/2026/00148): esta ruta se come la de enviar el correo
+            return await api_rech_escribir(request, numero[: -len("/escribir")])
         u = current_user(request)
         if not puede(u):
             raise HTTPException(403, "No tienes permiso para esto")
