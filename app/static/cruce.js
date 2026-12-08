@@ -31,8 +31,12 @@ async function crOpen() {
 
 function crPinta() {
   const el = $('#cr'), r = CR.resultado, E = CR.estado;
-  const abiertas = CR.rechazadas.filter(x => x.gestion !== 'resuelta');
-  const nb = $('#nb-cr'); if (nb) { nb.textContent = abiertas.length + CR.sin_ord.length; nb.hidden = !(abiertas.length + CR.sin_ord.length); }
+  const todas = CR.rechazadas.filter(x => x.gestion !== 'resuelta');
+  const HECHO = ['corregida', 'reenviada'];
+  const pend = todas.filter(x => !HECHO.includes(x.gestion));
+  const VER = window.CR_VER || 'pend';   // las corregidas/reenviadas no se ven salvo que se elijan arriba
+  const abiertas = VER === 'pend' ? pend : VER === 'todas' ? todas : todas.filter(x => x.gestion === VER);
+  const nb = $('#nb-cr'); if (nb) { nb.textContent = pend.length + CR.sin_ord.length; nb.hidden = !(pend.length + CR.sin_ord.length); }
   let h = `<div class="cr-top" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:12px">
     <a class="btn" href="https://miacceso.e-factura.net/jsp/GGIMENO/acceso.jsp?psiLang=1&ServerPropertiesFile=gimeno.properties" target="_blank" rel="noopener">🔗 Conectar con Grupo Gimeno</a>
     <button class="btn" id="cr-act" ${E.corriendo || !CR.configurado ? 'disabled' : ''}>🔄 Actualizar desde el portal</button>
@@ -48,7 +52,10 @@ function crPinta() {
   h += '<div id="cr-cfgbox"></div>';
   // bandeja por subsanar
   h += `<h2 style="margin:6px 0">🚩 Por subsanar <small class="muted">(se quitan solas cuando el portal las da por buenas)</small></h2>`;
-  if (!abiertas.length && !CR.sin_ord.length) h += '<p class="muted">No hay nada rechazado ni borradores sin ORD. 👍</p>';
+  const nCor = todas.filter(x => x.gestion === 'corregida').length, nRe = todas.filter(x => x.gestion === 'reenviada').length;
+  h += `<div class="cr-ver" style="display:flex;gap:6px;flex-wrap:wrap;margin:4px 0 8px">${[['pend', `🚩 Por subsanar (${pend.length})`], ['corregida', `✏️ Corregidas (${nCor})`], ['reenviada', `📨 Reenviadas (${nRe})`], ['todas', `Todas (${todas.length})`]]
+    .map(([k, t]) => `<button class="chip${VER === k ? ' on' : ''}" data-ver="${k}" style="padding:4px 10px;border-radius:14px;border:1px solid #cfc9bd;background:${VER === k ? '#4c1d70;color:#fff' : '#fff'};cursor:pointer">${t}</button>`).join('')}</div>`;
+  if (!abiertas.length && !(VER === 'pend' && CR.sin_ord.length)) h += `<p class="muted">${VER === 'pend' ? 'No hay nada por subsanar. 👍' : 'No hay ninguna en este estado.'}</p>`;
   h += abiertas.map(x => `<div class="cr-r" data-n="${escH(x.numero)}" style="border:1px solid #e4e1da;border-left:5px solid ${CR_GEST[x.gestion][1]};border-radius:8px;padding:10px 12px;margin:6px 0;background:#fff">
       <div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap"><b>${escH(x.numero)} · ${escH(x.cliente)}</b><b>${eur(x.importe)}</b></div>
       ${x.entrega ? `<div style="color:#4c1d70;font-weight:600;font-size:.92em">📍 ${escH(x.entrega)}</div>` : ''}
@@ -67,7 +74,7 @@ function crPinta() {
         <button class="btn" data-a="escribir">✉️ ${x.log && x.log.length ? 'Volver a escribir al cliente' : 'Escribir al cliente'}</button>
         ${x.move_id ? `<a class="btn ghost" target="_blank" rel="noopener" href="${ODOO}/odoo/account.move/${x.move_id}">Abrir en Odoo</a>` : ''}</div>
       <div class="cr-box"></div></div>`).join('');
-  if (CR.sin_ord.length) h += `<div style="border:1px solid #e4e1da;border-left:5px solid #e37400;border-radius:8px;padding:10px 12px;margin:6px 0;background:#fff">
+  if (VER === 'pend' && CR.sin_ord.length) h += `<div style="border:1px solid #e4e1da;border-left:5px solid #e37400;border-radius:8px;padding:10px 12px;margin:6px 0;background:#fff">
       <b>📝 Borradores sin ORD (no se pueden enviar al grupo)</b>
       ${CR.sin_ord.map(b => `<div style="display:flex;justify-content:space-between;gap:8px;margin-top:4px"><span><a target="_blank" rel="noopener" href="${ODOO}/odoo/account.move/${b.move_id}">${escH(b.cliente)}</a>${b.entrega ? ` <small style="color:#4c1d70">📍 ${escH(b.entrega)}</small>` : ''}</span><span>${eur(b.total)}</span></div>`).join('')}</div>`;
   const hechas = CR.rechazadas.filter(x => x.gestion === 'resuelta');
@@ -93,6 +100,7 @@ function crPinta() {
   h += `<h2 style="margin:18px 0 6px">📈 Cruces anteriores</h2><table class="tbl"><thead><tr><th>Fecha</th><th style="text-align:right">Deuda</th><th style="text-align:right">Facturas</th><th style="text-align:right">Parado por gestión</th></tr></thead><tbody>
     ${CR.historial.map(c => `<tr><td>${escH(c.fecha.slice(0, 10).split('-').reverse().join('/'))}</td><td style="text-align:right">${eur(c.total)}</td><td style="text-align:right">${c.n}</td><td style="text-align:right">${eur(c.parado)}</td></tr>`).join('')}</tbody></table>`;
   el.innerHTML = h;
+  el.querySelectorAll('.cr-ver [data-ver]').forEach(b => b.onclick = () => { window.CR_VER = b.dataset.ver; crPinta(); });
   // las respuestas que se ven aquí quedan como vistas (deja de salir el aviso) y, si se viene de un aviso, se va directo a esa factura
   abiertas.filter(x => x.gestion === 'contestada').forEach(x => jpost(`/api/cruce/visto/${encodeURIComponent(x.numero)}`, {}).then(() => typeof crAvisos === 'function' && crAvisos()).catch(() => {}));
   const ir = new URLSearchParams(location.hash.split('?')[1] || '').get('n');
