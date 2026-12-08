@@ -217,7 +217,9 @@ def setup(app, data_dir, odoo, current_user, guard, es_admin, gimeno_ids, modulo
             c.execute("INSERT INTO cruces VALUES ('2026-10-16 00:00', 20231.76, 40, 8436.68, '{}')")
         return c
 
-    con().close()
+    with con() as _c:   # quitar la prueba de envío del 08/12 (no fue al cliente)
+        if _c.execute("DELETE FROM rech_log WHERE numero='S1/2026/00148' AND asunto LIKE 'PRUEBA Factura%'").rowcount:
+            _c.execute("UPDATE rech SET gestion='pendiente' WHERE numero='S1/2026/00148'")
 
     def cfg():
         try:
@@ -663,6 +665,10 @@ def setup(app, data_dir, odoo, current_user, guard, es_admin, gimeno_ids, modulo
 
     def respuesta(numero, de, nombre, asunto, texto, correo_id):
         """La llama Correo cuando entra un email con la etiqueta [Subsanación …]: lo apunta en la rechazada."""
+        dom = (de or "").lower().rsplit("@", 1)[-1].strip("> ")
+        if dom in ("foldercastellon.es", "foldercs.es", "foldercastellon.com", "industriagrafica.es", "regalosfolder.es",
+                   "distripluslevante.es", "fermacastellon.es"):   # copias o pruebas nuestras: no es el cliente contestando
+            return True
         with _lock, con() as db:
             if not db.execute("SELECT 1 FROM rech WHERE numero=?", (numero,)).fetchone():
                 return False
