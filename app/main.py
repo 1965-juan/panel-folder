@@ -15,6 +15,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.middleware.sessions import SessionMiddleware
 
 from .odoo import Odoo, DemoOdoo, OdooError
+from . import odoo as _odoo_mod
 
 BASE = Path(__file__).parent
 DATA = Path(os.environ.get("PANEL_DATA", "/data"))
@@ -153,7 +154,9 @@ def current_user(request: Request):
     u = usuario_real(request)
     vc = request.session.get("ver_como")
     if vc and u == ADMIN and vc in allowed_users():
+        _odoo_mod.USUARIO.set(f"{u} (viendo como {vc})")
         return vc
+    _odoo_mod.USUARIO.set(u)   # se apunta en Odoo quién valida albaranes, recepciones y pedidos desde el panel
     return u
 
 

@@ -5,6 +5,11 @@ import threading
 import time
 from collections import Counter, deque
 import httpx
+import contextvars
+
+# usuario del panel que está haciendo la petición (lo pone un middleware): se apunta en Odoo al validar documentos
+USUARIO = contextvars.ContextVar("panel_usuario", default=None)
+TRAZAR = {"button_validate": "Albarán validado", "action_confirm": "Confirmado", "validate_panel_selection": "Validado (Panel AC)"}
 
 
 class OdooError(Exception):
@@ -82,7 +87,22 @@ class Odoo:
             except Exception:
                 msg = r.text
             raise OdooError(f"{model}.{method}: {r.status_code} {msg[:300]}")
-        return r.json()
+        res = r.json()
+        if method in TRAZAR:
+            self._trazar(model, method, params.get("ids"), company_ids)
+        return res
+
+    def _trazar(self, model, method, ids, company_ids=None):
+        """Deja escrito en el historial del documento en Odoo qué usuario del panel lo ha hecho."""
+        u = USUARIO.get()
+        if not u or not ids or model not in ("stock.picking", "sale.order", "purchase.order"):
+            return
+        ids = ids if isinstance(ids, list) else [ids]
+        try:
+            self.call(model, "message_post", company_ids, ids=[int(i) for i in ids if isinstance(i, int)][:50],
+                      body=f"{TRAZAR[method]} desde el panel por: {u}", message_type="comment", subtype_xmlid="mail.mt_note")
+        except Exception:
+            pass
 
     def call_kw(self, model, method, args=None, kwargs=None, company_ids=None):
         """Llamada con argumentos por posición (para métodos propios de módulos, como los del Panel AC de Nextdoo)."""
@@ -102,6 +122,8 @@ class Odoo:
         if j.get("error"):
             d = j["error"].get("data") or {}
             raise OdooError(f"{model}.{method}: {d.get('message') or j['error'].get('message')}"[:400])
+        if method in TRAZAR and args:
+            self._trazar(model, method, args[0], company_ids)
         return j.get("result")
 
     def uid(self):
