@@ -546,8 +546,8 @@ def setup(app, data_dir, odoo, current_user, guard, es_admin, gimeno_ids, modulo
             eur = f"{x['importe']:,.2f} €".replace(",", "X").replace(".", ",").replace("X", ".")
             texto = (f"Hola,\n\nEl Grupo Gimeno nos ha rechazado en su plataforma la factura {numero}"
                      f"{' (pedido ' + ref + ')' if ref else ''} de {eur}, con este motivo:\n\n«{x['motivo'] or 'sin motivo indicado'}»\n\n"
-                     "Para poder subsanarla y volver a enviarla, necesitaríamos que nos ayudéis con: \n\n\n"
-                     "Os adjuntamos la factura. Muchas gracias.\n\nUn saludo,")
+                     f"Necesitamos saber qué ha pasado con {'esa ORD' if ref else 'ese pedido'} y cómo debemos proceder.\n\n"
+                     "Os adjuntamos la factura rechazada. Muchas gracias.\n\nUn saludo,")
             return {"para": para, "contacto": contacto, "contactos": contactos, "asunto": f"Factura {numero} rechazada por el Grupo Gimeno {etiqueta(numero)}", "texto": texto}
         return guard(run)
 
