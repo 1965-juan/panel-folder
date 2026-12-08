@@ -1,0 +1,68 @@
+// Artículos duplicados: revisar pares de fichas que son el mismo artículo y juntarlos (o decir que no lo son)
+let DU = null, DU_F = 'todos', DU_ST = true, DU_T = null;
+const DU_TIPOS = { barras: '🔴 Mismo código de barras', nombre: '🟠 Mismo nombre', parecido: '🟡 Nombre parecido' };
+async function duOpen() {
+  clearTimeout(DU_T);
+  $('#du-l').innerHTML = '<p class="muted">Cargando…</p>';
+  try { DU = await api('/api/duplicados'); } catch (e) { $('#du-l').innerHTML = `<p class="err">${escH(e.message)}</p>`; return; }
+  if (DU.calculando && !(DU.pares || []).length) {
+    $('#du-top').innerHTML = '';
+    $('#du-l').innerHTML = '<p class="muted">⏳ Buscando duplicados entre todos los artículos (tarda un par de minutos la primera vez)…</p>';
+    DU_T = setTimeout(() => { if (location.hash.startsWith('#duplicados')) duOpen(); }, 8000);
+    return;
+  }
+  duPinta();
+}
+function duPinta() {
+  const P = DU.pares || [];
+  const stk = p => p.fichas.some(f => f.stock);
+  const cnt = k => P.filter(p => (k === 'todos' || p.tipo === k) && (!DU_ST || stk(p))).length;
+  $('#du-top').innerHTML = [['todos', 'Todos'], ['barras', DU_TIPOS.barras], ['nombre', DU_TIPOS.nombre], ['parecido', DU_TIPOS.parecido]]
+    .map(([k, t]) => `<button class="chip${DU_F === k ? ' on' : ''}" data-f="${k}" style="padding:4px 10px;border-radius:14px;border:1px solid #cfc9bd;cursor:pointer;background:${DU_F === k ? '#4c1d70;color:#fff' : '#fff'}">${t} (${cnt(k)})</button>`).join('')
+    + `<label style="margin-left:6px"><input type="checkbox" id="du-st" ${DU_ST ? 'checked' : ''}> solo con stock</label>
+       <input id="du-q" type="search" placeholder="Buscar…" style="width:180px">
+       <span class="muted" style="margin-left:auto;font-size:.85em">${DU.juntados ? `✅ ${DU.juntados} juntados` : ''}${DU.no_son ? ` · ${DU.no_son} no lo eran` : ''}
+       ${DU.calculado ? ` · revisado el ${new Date(DU.calculado * 1000).toLocaleString('es-ES', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}` : ''}</span>
+       <button class="lnk" id="du-rec">${DU.calculando ? '⏳ buscando…' : '🔄 Volver a buscar'}</button>`;
+  $('#du-top').querySelectorAll('[data-f]').forEach(b => b.onclick = () => { DU_F = b.dataset.f; duPinta(); });
+  $('#du-st').onchange = e => { DU_ST = e.target.checked; duPinta(); };
+  $('#du-rec').onclick = async () => { try { await jpost('/api/duplicados/recalcular', {}); alertBox('Buscando de nuevo; tarda un par de minutos.'); DU_T = setTimeout(duOpen, 60000); } catch (e) { alertBox(e.message); } };
+  let t; $('#du-q').oninput = e => { clearTimeout(t); t = setTimeout(() => duLista(e.target.value), 250); };
+  duLista('');
+}
+function duLista(q) {
+  q = (q || '').toLowerCase();
+  const P = (DU.pares || []).filter(p => (DU_F === 'todos' || p.tipo === DU_F) && (!DU_ST || p.fichas.some(f => f.stock))
+    && (!q || p.fichas.some(f => (f.nombre + ' ' + f.ref + ' ' + f.barras.join(' ')).toLowerCase().includes(q))));
+  const eur = n => (+n || 0).toLocaleString('es-ES', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' €';
+  const folder = r => /^\d{7}$|^\d{9}$/.test(r || '');
+  $('#du-l').innerHTML = (P.length ? '' : '<p class="muted">No queda nada con este filtro. 👍</p>') + P.slice(0, 150).map(p => {
+    const [a, b] = p.fichas, dif = a.precio && b.precio && Math.max(a.precio, b.precio) / Math.min(a.precio, b.precio) > 1.5;
+    const ficha = f => `<label class="du-f" style="flex:1;min-width:260px;border:1px solid ${f.id === p.sugerida ? '#1e8e3e' : '#e4e1da'};border-radius:10px;padding:8px 10px;cursor:pointer;background:#fff">
+      <input type="radio" name="du-${p.a}-${p.b}" value="${f.id}" ${f.id === p.sugerida ? 'checked' : ''}> <b>Me quedo con esta</b>
+      <div style="margin-top:4px;font-weight:600">${f.ref ? `[${escH(f.ref)}] ` : '<span style="color:#b00020">sin ref.</span> '}${escH(f.nombre)}${folder(f.ref) ? ' <span style="background:#e6f4ea;color:#1e6b34;border-radius:6px;padding:0 6px;font-size:.8em">ref. Folder</span>' : ''}</div>
+      <div class="muted" style="font-size:.88em">Stock <b style="color:#222">${+f.stock || 0}</b> · Venta <b style="color:#222">${eur(f.precio)}</b> · Coste ${eur(f.coste)}</div>
+      <div class="muted" style="font-size:.8em">${f.barras.length ? '▮▮ ' + f.barras.map(escH).join(' · ') : 'sin código de barras'}
+       · <a class="lnk" target="_blank" rel="noopener" href="${ODOO}/odoo/action-stock.product_template_action_product/${f.id}" onclick="event.stopPropagation()">abrir</a></div></label>`;
+    return `<div class="du-p" data-a="${p.a}" data-b="${p.b}" style="border:1px solid #e4e1da;border-radius:12px;padding:10px 12px;margin:8px 0;background:#faf9fc">
+      <div style="font-size:.85em;margin-bottom:6px"><b>${DU_TIPOS[p.tipo]}</b>${p.tipo === 'parecido' ? ` (${Math.round(p.sim * 100)}%)` : ''}
+       ${dif ? ' · <b style="color:#b00020">⚠️ Precios muy distintos: ¿una es la caja y otra la unidad? Si es así, NO es duplicado.</b>' : ''}</div>
+      <div style="display:flex;gap:10px;flex-wrap:wrap">${ficha(a)}${ficha(b)}</div>
+      <div style="display:flex;gap:8px;margin-top:8px"><button class="btn" data-x="juntar">🔗 Juntar</button><button class="btn ghost" data-x="no">✋ No es duplicado</button></div></div>`;
+  }).join('') + (P.length > 150 ? `<p class="muted">… y ${P.length - 150} más. Ve juntando y salen los siguientes.</p>` : '');
+  $('#du-l').querySelectorAll('.du-p').forEach(card => {
+    const a = +card.dataset.a, b = +card.dataset.b;
+    card.querySelector('[data-x="no"]').onclick = async () => {
+      try { await jpost('/api/duplicados/no_es', { a, b }); DU.pares = DU.pares.filter(p => !(p.a === a && p.b === b)); DU.no_son = (DU.no_son || 0) + 1; card.remove(); } catch (e) { alertBox(e.message); }
+    };
+    card.querySelector('[data-x="juntar"]').onclick = async ev => {
+      const queda = +card.querySelector('input[type=radio]:checked').value, quita = queda === a ? b : a;
+      const p = DU.pares.find(x => x.a === a && x.b === b), fq = p.fichas.find(f => f.id === queda), fx = p.fichas.find(f => f.id === quita);
+      if (!confirm(`Se queda: ${fq.ref ? '[' + fq.ref + '] ' : ''}${fq.nombre}\nSe archiva: ${fx.ref ? '[' + fx.ref + '] ' : ''}${fx.nombre}\n\nSu stock (${+fx.stock || 0}), códigos de barras y proveedores pasan a la que se queda. ¿Seguro?`)) return;
+      ev.target.disabled = true; ev.target.textContent = 'Juntando…';
+      try { const r = await jpost('/api/duplicados/juntar', { queda, quita }); DU.pares = DU.pares.filter(x => !(x.a === a && x.b === b) && !x.fichas.some(f => f.id === quita));
+        DU.juntados = (DU.juntados || 0) + 1; card.remove(); alertBox(`✅ Juntado${r.movido ? ` · ${r.movido} de stock pasado` : ''}`); }
+      catch (e) { alertBox(e.message); ev.target.disabled = false; ev.target.textContent = '🔗 Juntar'; }
+    };
+  });
+}
