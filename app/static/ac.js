@@ -251,8 +251,8 @@ async function acProv(g, l) {
     box.innerHTML = `<p><b>Lo necesitan:</b> ${acNum(e.demand_total)} (pedidos ${acNum(e.demand_orders)} · tiendas ${acNum(e.demand_repos)}) · <b>ya pedido:</b> ${acNum(e.total_on_order)}</p>
       <h4>Pedidos a proveedor en curso</h4>
       ${(e.po_lines || []).length ? `<table><thead><tr><th>Pedido</th><th>Proveedor</th><th>Estado</th><th>Pedido</th><th>Recibido</th><th>Pend.</th><th>Previsto</th></tr></thead><tbody>${e.po_lines.map(p => `<tr>
-        <td><a target="_blank" rel="noopener" href="${ODOO}/odoo/purchase/${p.po_id}">${escH(p.po_name)}</a></td><td>${escH(p.partner_name)}</td><td>${escH(p.state_label)}</td>
-        <td>${acNum(p.qty_ordered)}</td><td>${acNum(p.qty_received)}</td><td><b>${acNum(p.qty_pending)}</b></td><td>${escH(p.date_planned || '')}</td></tr>`).join('')}</tbody></table>` : '<p class="muted">No hay pedidos a proveedor de este artículo.</p>'}
+        <td><a target="_blank" rel="noopener" href="${ODOO}/odoo/purchase/${p.po_id}">${escH(p.po_name)}</a>${p.lineas > 1 ? ` <b style="color:#b00020" title="Este artículo está ${p.lineas} veces en el mismo pedido">⚠️ ${p.lineas} líneas</b>` : ''}</td><td>${escH(p.partner_name)}</td><td>${escH(p.state_label)}</td>
+        <td>${acNum(p.qty_ordered)}</td><td>${acNum(p.qty_received)}</td><td><b>${acNum(p.qty_pending)}</b></td><td>${escH(p.date_planned || '')}</td></tr>`).join('')}</tbody></table>` : '<p class="muted">No hay nada pendiente de llegar de este artículo.</p>'}
       <h4>Pedir a proveedor</h4>
       ${pv.length ? `<div class="pv">${pv.map((p, i) => `<label><input type="radio" name="pv" value="${p.partner_id}" ${i ? '' : 'checked'}> ${escH(p.partner_name)} <b>${acNum(p.price)} ${escH(p.currency_symbol || '€')}</b></label>`).join('')}</div>
         <label class="qp">Cantidad <input id="ac-pq" type="number" min="1" step="any" value="${falta}"></label>

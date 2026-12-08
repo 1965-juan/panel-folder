@@ -934,9 +934,21 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard, es_admin, de
                                            uom_f: (x.get(uom_f) or [False])[0]}] for x in sobran if x.get("product_id")]}
             if po.get("picking_type_id"):
                 vals["picking_type_id"] = po["picking_type_id"][0]
-            pn = odoo.call("purchase.order", "create", cids, vals_list=[vals])
-            pn = pn[0] if isinstance(pn, list) else pn
-            pendiente = odoo.search_read("purchase.order", [("id", "=", pn)], ["name"], company_ids=cids)[0]["name"]
+            # si ya hay un «Pendiente de» en borrador de este pedido (doble clic, o se cuadra dos veces), no se crea otro:
+            # se le añade solo lo que aún no lleva
+            ya_p = odoo.search_read("purchase.order", [("origin", "=", vals["origin"]), ("partner_id", "=", partner_id), ("state", "=", "draft")],
+                                    ["id", "name", "order_line"], company_ids=cids, limit=1)
+            if ya_p:
+                tiene = {l["product_id"][0] for l in odoo.search_read("purchase.order.line", [("order_id", "=", ya_p[0]["id"])], ["product_id"], company_ids=cids)
+                         if l.get("product_id")}
+                nuevas_l = [c for c in vals["order_line"] if c[2]["product_id"] not in tiene]
+                if nuevas_l:
+                    odoo.call("purchase.order", "write", cids, ids=[ya_p[0]["id"]], vals={"order_line": nuevas_l})
+                pendiente = ya_p[0]["name"]
+            else:
+                pn = odoo.call("purchase.order", "create", cids, vals_list=[vals])
+                pn = pn[0] if isinstance(pn, list) else pn
+                pendiente = odoo.search_read("purchase.order", [("id", "=", pn)], ["name"], company_ids=cids)[0]["name"]
         # para el informe: qué cambia respecto al pedido y qué pasa a pendiente
         cambios = []
         for l in lineas:

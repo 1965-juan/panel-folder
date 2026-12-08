@@ -413,6 +413,19 @@ def setup(app, *, odoo, current_user, scope, guard, odoo_url):
             est = odoo.call_kw("sale.order", "get_purchase_status", [product_id], company_ids=cids)
             if isinstance(est, dict) and isinstance(est.get("po_lines"), list):
                 est["po_lines"] = [x for x in est["po_lines"] if x.get("partner_id") not in propias()]  # fuera los de Logipaper a Distriplus
+                # solo lo que falta por llegar (el historial de lo ya recibido lía); dos líneas del mismo pedido van juntas
+                junt = {}
+                for x in est["po_lines"]:
+                    if (x.get("qty_pending") or 0) <= 0.0001 or x.get("state") == "cancel":
+                        continue
+                    k = x.get("po_id")
+                    if k in junt:
+                        for c in ("qty_ordered", "qty_received", "qty_pending"):
+                            junt[k][c] = (junt[k].get(c) or 0) + (x.get(c) or 0)
+                        junt[k]["lineas"] = junt[k].get("lineas", 1) + 1
+                    else:
+                        junt[k] = dict(x)
+                est["po_lines"] = list(junt.values())
             prov = odoo.call_kw("sale.order", "get_supplier_info", [product_id], company_ids=cids)
             # Logipaper sí puede salir como proveedor (se le pide a Tienda Logipaper y va a su columna de Compras)
             if isinstance(prov, list):   # el mismo proveedor dos veces en la ficha (de dos empresas): sale una vez, con su mejor precio
