@@ -130,7 +130,7 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard):
         # FACTURAS de proveedor en PDF -> Compras: se leen y quedan en borrador en Odoo, y salen en el Cuadre por proveedor.
         # (los albaranes se siguen pasando a mano; y nunca lo que enviamos nosotros mismos)
         pasados = 0
-        if clase == "factura_proveedor" and getattr(app.state, "compras_alta", None):   # también las reenviadas por nosotros: Compras descarta las que son nuestras de venta
+        if clase in ("factura_proveedor", "albaran_proveedor") and getattr(app.state, "compras_alta", None):   # también las reenviadas por nosotros: Compras descarta las que son nuestras de venta
             for a in adj:
                 if a.get("doc_id") or not a["nombre"].lower().endswith(".pdf"):
                     continue
@@ -141,7 +141,8 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard):
                 except Exception:
                     pass
             if pasados:
-                nota = f"Factura pasada a Compras: sale en el Cuadre por proveedor ({pasados} PDF)"
+                nota = (f"Factura pasada a Compras: sale en el Cuadre por proveedor ({pasados} PDF)" if clase == "factura_proveedor"
+                        else f"Albarán pasado a Compras: queda pendiente de que almacén cuente la mercancía ({pasados} PDF)")
         with lock, con() as c:
             c.execute("UPDATE mensajes SET clase=?, urgencia=?, resumen=?, que_hacer=?, adjuntos=?, estado=? WHERE id=?",
                       (clase, d.get("urgencia") or "media", (d.get("resumen") or "")[:400], (nota + (f" · Plazo: {d['plazo']}" if d.get("plazo") else ""))[:400],
