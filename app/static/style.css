@@ -571,3 +571,6 @@ body.u-compras #v-ac .stk{pointer-events:none;cursor:default}
 body:not(.yo-ok) .side nav a{visibility:hidden}
 .fac-esp{background:#FFF8E6;border:1px solid #F1D48A;border-radius:10px;padding:8px 12px;margin:0 0 12px}.fac-esp summary{cursor:pointer;font-weight:600}
 .fac-esp-r{padding:5px 0;border-bottom:1px solid #f0e2b8;font-size:13px}.fac-esp-r:last-child{border:0}
+.ac-rev{display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;margin-right:6px;border-radius:50%;border:1.5px solid #b9b3c7;color:#b9b3c7;font-size:12px;font-weight:700;vertical-align:middle;flex:none}
+.u-compras .ac-rev{cursor:pointer}.ac-rev.on{background:#1e8e3e;border-color:#1e8e3e;color:#fff}
+tr.ln.revisada td.art{color:#1e6b34}

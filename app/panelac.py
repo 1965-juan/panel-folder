@@ -82,8 +82,44 @@ def setup(app, *, odoo, current_user, scope, guard, odoo_url):
                     o["lines"] = [l for l in o.get("lines", []) if (l.get("qty_pending") or 0) > 0.0001 or l.get("pending_print_docs")]
                 d[k] = [o for o in d.get(k, []) if o.get("lines")]
             d["odoo_url"] = odoo_url
+            d["revisados"] = revisados()
             return d
         return guard(run)
+
+    # --- «revisado por compras»: compras marca las líneas que ya ha revisado; los demás solo lo ven ---
+    import os, sqlite3, time as _t
+    from pathlib import Path as _P
+    _db = _P(os.environ.get("PANEL_DATA", "/data")) / "ac_revisado.db"
+
+    def _con():
+        c = sqlite3.connect(_db)
+        c.execute("CREATE TABLE IF NOT EXISTS rev (clave TEXT PRIMARY KEY, usuario TEXT, cuando REAL)")
+        return c
+
+    def revisados():
+        try:
+            with _con() as c:
+                c.execute("DELETE FROM rev WHERE cuando < ?", (_t.time() - 120 * 86400,))   # lo muy viejo (líneas ya servidas)
+                return {k: {"quien": u, "cuando": w} for k, u, w in c.execute("SELECT clave, usuario, cuando FROM rev")}
+        except Exception:
+            return {}
+
+    @app.post("/api/ac/revisado")
+    async def ac_revisado(request: Request):
+        """{clave: 'cliente:123' | 'reposicion:456', on: bool}. Solo el usuario «compras»."""
+        u = current_user(request)
+        if u != "compras":
+            raise HTTPException(403, "Solo compras puede marcar las líneas como revisadas")
+        b = await request.json()
+        k = str(b.get("clave") or "")[:60]
+        if not k:
+            raise HTTPException(400, "Falta la línea")
+        with _con() as c:
+            if b.get("on"):
+                c.execute("INSERT OR REPLACE INTO rev VALUES (?,?,?)", (k, u, _t.time()))
+            else:
+                c.execute("DELETE FROM rev WHERE clave=?", (k,))
+        return {"ok": True}
 
     TODAS = [1, 2, 3, 4, 5]
     cache = {}

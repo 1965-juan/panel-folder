@@ -129,6 +129,17 @@ function acLine(g, l, locs, i) {
     <td class="acts"><button class="prv" title="Pedir a proveedor">Prov.</button><button class="del" title="Quitar la línea">🗑</button><button class="val">Validar</button></td>`;
   r.querySelector('.art').textContent = l.product_name; r.querySelector('.art').title = l.product_name;
   r.querySelector('.art').title = l.product_name + (l.product_barcode ? ' · ' + l.product_barcode : '');
+  // revisado por compras: solo compras lo marca; los demás lo ven
+  const rv = (AC.revisados || {})[k], esCompras = window.YO && YO.usuario === 'compras';
+  const rb = document.createElement('span');
+  rb.className = 'ac-rev' + (rv ? ' on' : '');
+  rb.title = rv ? `Revisado por compras el ${new Date(rv.cuando * 1000).toLocaleString('es-ES', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}` : (esCompras ? 'Marcar como revisado' : 'Sin revisar por compras');
+  rb.textContent = rv ? '✔' : (esCompras ? '○' : '');
+  if (esCompras) rb.onclick = async e => { e.stopPropagation(); const on = !rv;
+    try { await jpost('/api/ac/revisado', { clave: k, on }); AC.revisados = AC.revisados || {}; if (on) AC.revisados[k] = { quien: 'compras', cuando: Date.now() / 1000 }; else delete AC.revisados[k]; acRender(); }
+    catch (er) { alertBox(er.message); } };
+  if (rv || esCompras) r.querySelector('.art').prepend(rb);
+  if (rv) r.classList.add('revisada');
   const save = () => {
     const t = {}; r.querySelectorAll('input[data-loc]').forEach(i => { const v = parseFloat(i.value); if (v > 0) t[i.dataset.loc] = v; });
     if (Object.keys(t).length) ACSEL[k] = { tipo: g.tipo, id: l.line_id, t }; else delete ACSEL[k];
