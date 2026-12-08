@@ -28,7 +28,7 @@ function duPinta() {
   $('#du-st').onchange = e => { DU_ST = e.target.checked; duPinta(); };
   $('#du-rec').onclick = async () => { try { await jpost('/api/duplicados/recalcular', {}); alertBox('Buscando de nuevo; tarda un par de minutos.'); DU_T = setTimeout(duOpen, 60000); } catch (e) { alertBox(e.message); } };
   let t; $('#du-q').oninput = e => { clearTimeout(t); t = setTimeout(() => duLista(e.target.value), 250); };
-  duLista('');
+  duLista(''); duCola();
 }
 function duLista(q) {
   q = (q || '').toLowerCase();
@@ -48,12 +48,23 @@ function duLista(q) {
       <div style="font-size:.85em;margin-bottom:6px"><b>${DU_TIPOS[p.tipo]}</b>${p.tipo === 'parecido' ? ` (${Math.round(p.sim * 100)}%)` : ''}
        ${dif ? ' · <b style="color:#b00020">⚠️ Precios muy distintos: ¿una es la caja y otra la unidad? Si es así, NO es duplicado.</b>' : ''}</div>
       <div style="display:flex;gap:10px;flex-wrap:wrap">${ficha(a)}${ficha(b)}</div>
-      <div style="display:flex;gap:8px;margin-top:8px"><button class="btn" data-x="juntar">🔗 Juntar</button><button class="btn ghost" data-x="no">✋ No es duplicado</button></div></div>`;
+      <div style="display:flex;gap:8px;margin-top:8px"><button class="btn" data-x="juntar">🔗 Juntar</button><button class="btn ghost" data-x="no">✋ No es duplicado</button>
+      <button class="btn ghost" data-x="del" style="margin-left:auto;color:#b00020">🗑 Eliminar la otra (esta noche, ${escH(DU.hora_noche || '20:30')})</button></div></div>`;
   }).join('') + (P.length > 150 ? `<p class="muted">… y ${P.length - 150} más. Ve juntando y salen los siguientes.</p>` : '');
   $('#du-l').querySelectorAll('.du-p').forEach(card => {
     const a = +card.dataset.a, b = +card.dataset.b;
     card.querySelector('[data-x="no"]').onclick = async () => {
       try { await jpost('/api/duplicados/no_es', { a, b }); DU.pares = DU.pares.filter(p => !(p.a === a && p.b === b)); DU.no_son = (DU.no_son || 0) + 1; card.remove(); } catch (e) { alertBox(e.message); }
+    };
+    card.querySelector('[data-x="del"]').onclick = async ev => {
+      const queda = +card.querySelector('input[type=radio]:checked').value, quita = queda === a ? b : a;
+      const p = DU.pares.find(x => x.a === a && x.b === b), fq = p.fichas.find(f => f.id === queda), fx = p.fichas.find(f => f.id === quita);
+      const nom = (fx.ref ? '[' + fx.ref + '] ' : '') + fx.nombre;
+      if (!confirm(`Se queda: ${fq.ref ? '[' + fq.ref + '] ' : ''}${fq.nombre}\nSe ELIMINA esta noche a las ${DU.hora_noche || '20:30'}: ${nom}\n\nAntes se pasa su stock (${+fx.stock || 0}), códigos de barras y proveedores a la que se queda. Si Odoo no deja borrarla del todo porque tiene ventas o movimientos, se queda archivada.\n\nEl borrado no se puede deshacer. ¿Seguro?`)) return;
+      try { await jpost('/api/duplicados/eliminar', { queda, quita, nombre: nom });
+        DU.pares = DU.pares.filter(x => !(x.a === a && x.b === b)); (DU.cola = DU.cola || []).unshift({ quita, queda, nombre: nom, estado: 'programado' });
+        card.remove(); duCola(); alertBox(`🗑 Programado: se elimina esta noche a las ${DU.hora_noche || '20:30'}`); }
+      catch (e) { alertBox(e.message); }
     };
     card.querySelector('[data-x="juntar"]').onclick = async ev => {
       const queda = +card.querySelector('input[type=radio]:checked').value, quita = queda === a ? b : a;
@@ -64,5 +75,20 @@ function duLista(q) {
         DU.juntados = (DU.juntados || 0) + 1; card.remove(); alertBox(`✅ Juntado${r.movido ? ` · ${r.movido} de stock pasado` : ''}`); }
       catch (e) { alertBox(e.message); ev.target.disabled = false; ev.target.textContent = '🔗 Juntar'; }
     };
+  });
+}
+
+function duCola() {
+  let B = $('#du-cola');
+  if (!B) { B = document.createElement('div'); B.id = 'du-cola'; $('#du-l').before(B); }
+  const C = DU.cola || [];
+  if (!C.length) { B.innerHTML = ''; return; }
+  const prog = C.filter(x => x.estado === 'programado'), hechos = C.filter(x => x.estado !== 'programado');
+  B.innerHTML = `<div style="border:1px solid #f1c0c0;background:#fff6f6;border-radius:10px;padding:8px 12px;margin:8px 0">
+    ${prog.length ? `<b>🗑 Se eliminan esta noche a las ${escH(DU.hora_noche || '20:30')} (${prog.length})</b><ul style="margin:4px 0">${prog.map(x => `<li>${escH(x.nombre || ('ficha ' + x.quita))} <button class="lnk" data-cq="${x.quita}">no eliminar</button></li>`).join('')}</ul>` : ''}
+    ${hechos.length ? `<details><summary class="muted">Hecho las últimas noches (${hechos.length})</summary><ul style="margin:4px 0">${hechos.map(x => `<li>${x.estado === 'error' ? '⚠️' : '✓'} ${escH(x.nombre || ('ficha ' + x.quita))}: <span class="muted">${escH(x.resultado || '')}</span></li>`).join('')}</ul></details>` : ''}</div>`;
+  B.querySelectorAll('[data-cq]').forEach(b => b.onclick = async () => {
+    try { await jpost('/api/duplicados/eliminar/cancelar', { quita: +b.dataset.cq }); alertBox('Quitado de la lista: vuelve a salir al recargar'); DU.cola = DU.cola.filter(x => x.quita !== +b.dataset.cq); duCola(); }
+    catch (e) { alertBox(e.message); }
   });
 }

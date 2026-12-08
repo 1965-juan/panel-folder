@@ -13,6 +13,7 @@ import unicodedata
 from fastapi import Request, HTTPException
 
 T = [1, 2, 3, 4, 5]
+HORA_NOCHE = "20:30"   # al cierre de las tiendas: así ningún TPV abierto tiene la ficha cargada
 STOP = {"DE", "LA", "EL", "CON", "SIN", "PARA", "Y", "EN", "A", "P", "UD", "UDS", "MM", "CM", "G", "GR", "COLOR", "COLORES",
         "UNID", "UNIDADES", "CAJA", "PACK", "BLISTER", "SURTIDO"}
 SYN = {"BOLIG": "BOLIGRAFO", "BOLI": "BOLIGRAFO", "ROTUL": "ROTULADOR", "CARP": "CARPETA", "ROLLER": "BOLIGRAFO", "NEGR": "NEGRO",
@@ -51,6 +52,8 @@ def setup(app, *, odoo, current_user, guard, data_dir, es_admin, modulos_de, nom
         c = sqlite3.connect(db)
         c.row_factory = sqlite3.Row
         c.execute("CREATE TABLE IF NOT EXISTS dec (clave TEXT PRIMARY KEY, estado TEXT, usuario TEXT, cuando REAL, nota TEXT)")
+        c.execute("""CREATE TABLE IF NOT EXISTS cola (quita INTEGER PRIMARY KEY, queda INTEGER, nombre TEXT, usuario TEXT, cuando REAL,
+                     estado TEXT DEFAULT 'programado', resultado TEXT, hecho REAL)""")
         return c
 
     def puede(u):
@@ -183,9 +186,11 @@ def setup(app, *, odoo, current_user, guard, data_dir, es_admin, modulos_de, nom
             lanzar()
         with con() as c:
             hechos = {r["clave"]: dict(r) for r in c.execute("SELECT * FROM dec")}
+            cola = [dict(r) for r in c.execute("SELECT * FROM cola WHERE estado='programado' OR hecho>? ORDER BY cuando DESC", (time.time() - 3 * 86400,))]
+        prog = {x["quita"] for x in cola if x["estado"] == "programado"}
         pares = []
         for p in (d or {}).get("pares", []):
-            if clave(p["a"], p["b"]) in hechos:
+            if clave(p["a"], p["b"]) in hechos or p["a"] in prog or p["b"] in prog:
                 continue
             p["sugerida"] = sugerida(p["fichas"])
             pares.append(p)
@@ -193,7 +198,7 @@ def setup(app, *, odoo, current_user, guard, data_dir, es_admin, modulos_de, nom
         pares.sort(key=lambda p: (orden[p["tipo"]], -(1 if all(f["stock"] for f in p["fichas"]) else 0), -(1 if any(f["stock"] for f in p["fichas"]) else 0)))
         n_hechos = sum(1 for h in hechos.values() if h["estado"] == "juntado")
         return {"calculado": (d or {}).get("calculado"), "calculando": estado["calculando"], "error": estado["error"], "pares": pares,
-                "juntados": n_hechos, "no_son": sum(1 for h in hechos.values() if h["estado"] == "no_es")}
+                "juntados": n_hechos, "no_son": sum(1 for h in hechos.values() if h["estado"] == "no_es"), "cola": cola, "hora_noche": HORA_NOCHE}
 
     @app.post("/api/duplicados/recalcular")
     def recalcular(request: Request):
@@ -213,6 +218,81 @@ def setup(app, *, odoo, current_user, guard, data_dir, es_admin, modulos_de, nom
             c.execute("INSERT OR REPLACE INTO dec VALUES (?,?,?,?,?)", (clave(b["a"], b["b"]), "no_es", u, time.time(), ""))
         return {"ok": True}
 
+    def juntar_fichas(K, D, u):
+        """La ficha D pasa stock, códigos de barras, precio y proveedores a K y se archiva."""
+        k, d = odoo.call("product.product", "read", T, ids=[K, D], fields=["name", "default_code", "barcode", "list_price", "product_tmpl_id", "active"])
+        if k["id"] != K:
+            k, d = d, k
+        if not d["active"]:
+            raise HTTPException(400, "Esa ficha ya está archivada (recarga la lista)")
+        # nada abierto con la ficha que se archiva
+        if odoo.call("stock.move", "search_count", T, domain=[("product_id", "=", D), ("state", "not in", ["done", "cancel", "draft"])]):
+            raise HTTPException(400, "La ficha que se quita tiene movimientos de stock sin terminar (reposiciones, albaranes…). Termínalos antes.")
+        pol = odoo.search_read("purchase.order.line", [("product_id", "=", D), ("order_id.state", "in", ["draft", "sent", "to approve", "purchase"])],
+                               ["product_qty", "qty_received", "order_id"], T)
+        abiertas = [l["order_id"][1] for l in pol if (l["qty_received"] or 0) < (l["product_qty"] or 0)]
+        if abiertas:
+            raise HTTPException(400, f"La ficha que se quita está en pedidos de compra abiertos ({', '.join(sorted(set(abiertas))[:4])}). Cámbiala o recíbelos antes.")
+        sol = odoo.search_read("sale.order.line", [("product_id", "=", D), ("order_id.state", "in", ["draft", "sent", "sale"])],
+                               ["product_uom_qty", "qty_delivered", "order_id"], T)
+        abiertas = [l["order_id"][1] for l in sol if (l["qty_delivered"] or 0) < (l["product_uom_qty"] or 0)]
+        if abiertas:
+            raise HTTPException(400, f"La ficha que se quita está en pedidos de venta sin servir ({', '.join(sorted(set(abiertas))[:4])}).")
+        # stock, ubicación por ubicación
+        movido = 0
+        for q in odoo.search_read("stock.quant", [("product_id", "=", D), ("location_id.usage", "=", "internal"), ("quantity", "!=", 0)],
+                                  ["location_id", "quantity", "company_id"], T):
+            c = [q["company_id"][0]]
+            kq = odoo.search_read("stock.quant", [("product_id", "=", K), ("location_id", "=", q["location_id"][0])], ["quantity"], c, limit=1)
+            if kq:
+                kid = kq[0]["id"]
+                odoo.call("stock.quant", "write", c, ids=[kid], vals={"inventory_quantity": (kq[0]["quantity"] or 0) + q["quantity"]})
+            else:
+                kid = odoo.call("stock.quant", "create", c, vals_list=[{"product_id": K, "location_id": q["location_id"][0], "inventory_quantity": q["quantity"]}])
+                kid = kid[0] if isinstance(kid, list) else kid
+            odoo.call("stock.quant", "write", c, ids=[q["id"]], vals={"inventory_quantity": 0})
+            odoo.call("stock.quant", "action_apply_inventory", c, ids=[q["id"], kid])
+            movido += q["quantity"]
+        # códigos de barras
+        bd = odoo.search_read("product.barcode", [("product_id", "=", D)], ["name"], T)
+        bk = {x["name"] for x in odoo.search_read("product.barcode", [("product_id", "=", K)], ["name"], T)}
+        if d.get("barcode"):
+            odoo.call("product.product", "write", T, ids=[D], vals={"barcode": False})
+        for x in bd:
+            if x["name"] not in bk:
+                odoo.call("product.barcode", "write", T, ids=[x["id"]], vals={"product_id": K, "product_tmpl_id": k["product_tmpl_id"][0], "sequence": 10})
+        if not k.get("barcode") and d.get("barcode"):
+            try:
+                odoo.call("product.product", "write", T, ids=[K], vals={"barcode": d["barcode"]})
+            except Exception:
+                pass
+        # precio: el de la buena; si está a cero, el de la otra
+        if not (k.get("list_price") or 0) and (d.get("list_price") or 0):
+            odoo.call("product.product", "write", T, ids=[K], vals={"list_price": d["list_price"]})
+        # proveedores que la buena no tiene
+        tiene = {s["partner_id"][0] for s in odoo.search_read("product.supplierinfo", [("product_tmpl_id", "=", k["product_tmpl_id"][0])], ["partner_id"], T)}
+        for s in odoo.search_read("product.supplierinfo", [("product_tmpl_id", "=", d["product_tmpl_id"][0])],
+                                  ["partner_id", "price", "product_code", "company_id", "min_qty"], T):
+            if s["partner_id"][0] in tiene:
+                continue
+            try:
+                odoo.call("product.supplierinfo", "create", T, vals_list=[{"product_tmpl_id": k["product_tmpl_id"][0], "partner_id": s["partner_id"][0],
+                                                                          "price": s["price"], "product_code": s.get("product_code") or False,
+                                                                          "company_id": s["company_id"][0] if s.get("company_id") else False,
+                                                                          "min_qty": s.get("min_qty") or 0}])
+            except Exception:
+                pass
+        quien = nombre_usuario(u)
+        try:
+            odoo.call("product.product", "message_post", T, ids=[D], body=f"Ficha duplicada archivada desde el panel por {quien}. Artículo bueno: "
+                      f"[{k.get('default_code') or ''}] {k['name']}. Su stock ({movido:g}), códigos de barras y proveedores se han pasado allí.")
+        except Exception:
+            pass
+        odoo.call("product.product", "write", T, ids=[D], vals={"active": False})
+        with con() as c:
+            c.execute("INSERT OR REPLACE INTO dec VALUES (?,?,?,?,?)", (clave(K, D), "juntado", u, time.time(), f"queda {K}"))
+        return {"ok": True, "movido": movido}
+
     @app.post("/api/duplicados/juntar")
     async def juntar(request: Request):
         """{queda, quita}: la ficha «quita» pasa todo a «queda» y se archiva."""
@@ -224,77 +304,77 @@ def setup(app, *, odoo, current_user, guard, data_dir, es_admin, modulos_de, nom
         if not K or not D or K == D:
             raise HTTPException(400, "Elige qué ficha se queda")
 
-        def run():
-            k, d = odoo.call("product.product", "read", T, ids=[K, D], fields=["name", "default_code", "barcode", "list_price", "product_tmpl_id", "active"])
-            if k["id"] != K:
-                k, d = d, k
-            if not d["active"]:
-                raise HTTPException(400, "Esa ficha ya está archivada (recarga la lista)")
-            # nada abierto con la ficha que se archiva
-            if odoo.call("stock.move", "search_count", T, domain=[("product_id", "=", D), ("state", "not in", ["done", "cancel", "draft"])]):
-                raise HTTPException(400, "La ficha que se quita tiene movimientos de stock sin terminar (reposiciones, albaranes…). Termínalos antes.")
-            pol = odoo.search_read("purchase.order.line", [("product_id", "=", D), ("order_id.state", "in", ["draft", "sent", "to approve", "purchase"])],
-                                   ["product_qty", "qty_received", "order_id"], T)
-            abiertas = [l["order_id"][1] for l in pol if (l["qty_received"] or 0) < (l["product_qty"] or 0)]
-            if abiertas:
-                raise HTTPException(400, f"La ficha que se quita está en pedidos de compra abiertos ({', '.join(sorted(set(abiertas))[:4])}). Cámbiala o recíbelos antes.")
-            sol = odoo.search_read("sale.order.line", [("product_id", "=", D), ("order_id.state", "in", ["draft", "sent", "sale"])],
-                                   ["product_uom_qty", "qty_delivered", "order_id"], T)
-            abiertas = [l["order_id"][1] for l in sol if (l["qty_delivered"] or 0) < (l["product_uom_qty"] or 0)]
-            if abiertas:
-                raise HTTPException(400, f"La ficha que se quita está en pedidos de venta sin servir ({', '.join(sorted(set(abiertas))[:4])}).")
-            # stock, ubicación por ubicación
-            movido = 0
-            for q in odoo.search_read("stock.quant", [("product_id", "=", D), ("location_id.usage", "=", "internal"), ("quantity", "!=", 0)],
-                                      ["location_id", "quantity", "company_id"], T):
-                c = [q["company_id"][0]]
-                kq = odoo.search_read("stock.quant", [("product_id", "=", K), ("location_id", "=", q["location_id"][0])], ["quantity"], c, limit=1)
-                if kq:
-                    kid = kq[0]["id"]
-                    odoo.call("stock.quant", "write", c, ids=[kid], vals={"inventory_quantity": (kq[0]["quantity"] or 0) + q["quantity"]})
-                else:
-                    kid = odoo.call("stock.quant", "create", c, vals_list=[{"product_id": K, "location_id": q["location_id"][0], "inventory_quantity": q["quantity"]}])
-                    kid = kid[0] if isinstance(kid, list) else kid
-                odoo.call("stock.quant", "write", c, ids=[q["id"]], vals={"inventory_quantity": 0})
-                odoo.call("stock.quant", "action_apply_inventory", c, ids=[q["id"], kid])
-                movido += q["quantity"]
-            # códigos de barras
-            bd = odoo.search_read("product.barcode", [("product_id", "=", D)], ["name"], T)
-            bk = {x["name"] for x in odoo.search_read("product.barcode", [("product_id", "=", K)], ["name"], T)}
-            if d.get("barcode"):
-                odoo.call("product.product", "write", T, ids=[D], vals={"barcode": False})
-            for x in bd:
-                if x["name"] not in bk:
-                    odoo.call("product.barcode", "write", T, ids=[x["id"]], vals={"product_id": K, "product_tmpl_id": k["product_tmpl_id"][0], "sequence": 10})
-            if not k.get("barcode") and d.get("barcode"):
-                try:
-                    odoo.call("product.product", "write", T, ids=[K], vals={"barcode": d["barcode"]})
-                except Exception:
-                    pass
-            # precio: el de la buena; si está a cero, el de la otra
-            if not (k.get("list_price") or 0) and (d.get("list_price") or 0):
-                odoo.call("product.product", "write", T, ids=[K], vals={"list_price": d["list_price"]})
-            # proveedores que la buena no tiene
-            tiene = {s["partner_id"][0] for s in odoo.search_read("product.supplierinfo", [("product_tmpl_id", "=", k["product_tmpl_id"][0])], ["partner_id"], T)}
-            for s in odoo.search_read("product.supplierinfo", [("product_tmpl_id", "=", d["product_tmpl_id"][0])],
-                                      ["partner_id", "price", "product_code", "company_id", "min_qty"], T):
-                if s["partner_id"][0] in tiene:
-                    continue
-                try:
-                    odoo.call("product.supplierinfo", "create", T, vals_list=[{"product_tmpl_id": k["product_tmpl_id"][0], "partner_id": s["partner_id"][0],
-                                                                              "price": s["price"], "product_code": s.get("product_code") or False,
-                                                                              "company_id": s["company_id"][0] if s.get("company_id") else False,
-                                                                              "min_qty": s.get("min_qty") or 0}])
-                except Exception:
-                    pass
-            quien = nombre_usuario(u)
+        return guard(lambda: juntar_fichas(K, D, u))
+
+    # ---------- eliminar por la noche (al cierre de las tiendas) ----------
+    @app.post("/api/duplicados/eliminar")
+    async def eliminar(request: Request):
+        """{queda, quita}: programa para esta noche juntar «quita» en «queda» y borrarla de Odoo (si Odoo no deja borrarla porque tiene historial, se queda archivada)."""
+        u = current_user(request)
+        if not puede(u):
+            raise HTTPException(403, "No tienes permiso para esto")
+        b = await request.json()
+        K, D = int(b.get("queda") or 0), int(b.get("quita") or 0)
+        if not K or not D or K == D:
+            raise HTTPException(400, "Elige qué ficha se queda")
+        with lock, con() as c:
+            c.execute("INSERT OR REPLACE INTO cola (quita, queda, nombre, usuario, cuando, estado) VALUES (?,?,?,?,?, 'programado')",
+                      (D, K, (b.get("nombre") or "")[:200], u, time.time()))
+        return {"ok": True, "hora": HORA_NOCHE}
+
+    @app.post("/api/duplicados/eliminar/cancelar")
+    async def eliminar_cancelar(request: Request):
+        u = current_user(request)
+        if not puede(u):
+            raise HTTPException(403, "No tienes permiso para esto")
+        b = await request.json()
+        with lock, con() as c:
+            c.execute("DELETE FROM cola WHERE quita=? AND estado='programado'", (int(b.get("quita") or 0),))
+        return {"ok": True}
+
+    def procesar_cola():
+        with con() as c:
+            pend = [dict(r) for r in c.execute("SELECT * FROM cola WHERE estado='programado'")]
+        for x in pend:
+            K, D = x["queda"], x["quita"]
             try:
-                odoo.call("product.product", "message_post", T, ids=[D], body=f"Ficha duplicada archivada desde el panel por {quien}. Artículo bueno: "
-                          f"[{k.get('default_code') or ''}] {k['name']}. Su stock ({movido:g}), códigos de barras y proveedores se han pasado allí.")
-            except Exception:
-                pass
-            odoo.call("product.product", "write", T, ids=[D], vals={"active": False})
-            with con() as c:
-                c.execute("INSERT OR REPLACE INTO dec VALUES (?,?,?,?,?)", (clave(K, D), "juntado", u, time.time(), f"queda {K}"))
-            return {"ok": True, "movido": movido}
-        return guard(run)
+                ex = odoo.call("product.product", "search_read", T, domain=[("id", "=", D), ("active", "in", [True, False])], fields=["active", "product_tmpl_id"])
+                if ex and ex[0]["active"]:
+                    juntar_fichas(K, D, x["usuario"])
+                tmpl = ex[0]["product_tmpl_id"][0] if ex else None
+                res = "juntada y archivada"
+                if ex:
+                    try:   # borrar del todo; Odoo no deja si tiene ventas, compras o movimientos
+                        otras = odoo.call("product.product", "search_count", T, domain=[("product_tmpl_id", "=", tmpl), ("id", "!=", D), ("active", "in", [True, False])])
+                        if otras:
+                            odoo.call("product.product", "unlink", T, ids=[D])
+                        else:
+                            odoo.call("product.template", "unlink", T, ids=[tmpl])
+                        res = "juntada y eliminada de Odoo"
+                    except Exception as e:
+                        res = "juntada y archivada (Odoo no deja borrarla porque tiene historial de ventas o movimientos)"
+                else:
+                    res = "ya no existía"
+                est = "hecho"
+            except HTTPException as e:
+                res, est = str(e.detail)[:300], "error"
+            except Exception as e:
+                res, est = str(e)[:300], "error"
+            with lock, con() as c:
+                c.execute("UPDATE cola SET estado=?, resultado=?, hecho=? WHERE quita=?", (est, res, time.time(), D))
+            print("[duplicados] noche", D, "->", K, res, flush=True)
+
+    def bucle_noche():
+        from zoneinfo import ZoneInfo
+        import datetime as _dt
+        ultimo = None
+        while True:
+            time.sleep(60)
+            try:
+                ahora = _dt.datetime.now(ZoneInfo("Europe/Madrid"))
+                if ahora.strftime("%H:%M") >= HORA_NOCHE and ultimo != ahora.date():
+                    ultimo = ahora.date()
+                    procesar_cola()
+            except Exception as e:
+                print("[duplicados] noche", e, flush=True)
+    threading.Thread(target=bucle_noche, daemon=True).start()
