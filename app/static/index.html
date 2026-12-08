@@ -148,6 +148,17 @@
   </section>
 
   <section id="v-ma" hidden>
+    <details class="co-norma" style="background:#f3f0f7;border-radius:10px;padding:8px 12px;margin-bottom:10px"><summary style="cursor:pointer;font-weight:600">📋 Cómo trabajar el correo para que no se escape nada</summary>
+      <ol style="margin:8px 0 4px;padding-left:20px;line-height:1.55">
+        <li><b>Cada mañana y después de comer, aquí (📥 Correo):</b> filtro <b>🛒 Pedido</b> y uno por uno → <b>«🛒 Preparar pedido»</b> (busca los artículos; lo que no encuentra queda «por validar») → revisar → <b>«Crear pedido en borrador»</b> → <b>✓ Hecho</b>. Después el filtro <b>📝 Presupuesto</b>, igual.</li>
+        <li><b>Regla de oro: no se queda nada en «Por hacer».</b> Cada correo acaba en <b>✓ Hecho</b>, <b>⏰ Recordar</b> (vuelve el día que elijas) o <b>descartar</b>.</li>
+        <li>Si ya lo metiste en Odoo por otro lado, el aviso verde <b>«ya están en presupuestos o pedidos»</b> los quita todos de golpe.</li>
+        <li>Las <b>facturas y albaranes de proveedor</b> no hay que tocarlos: pasan solos a Compras (⚖️ Cuadre y almacén).</li>
+        <li><b>Para buscar algo de un cliente:</b> botón <b>✨ Preguntar</b> → «¿qué me ha enviado Facsa este mes?», «busca el correo de Mónica del cartón pluma», «¿qué pedidos tiene abiertos Nealis?».</li>
+        <li><b>Los viernes:</b> <b>⚠️ Correo sin atender</b> (clientes que pidieron algo y no tienen presupuesto ni pedido, o sin contestar) y <b>⚖️ Cuadre por proveedor</b>.</li>
+      </ol>
+      <p class="muted" style="margin:4px 0 0">Lo que se da por hecho aquí desaparece también de «Correo sin atender», y al revés. Un correo archivado solo vuelve si el cliente escribe otra vez.</p>
+    </details>
     <div class="ma">
       <div class="ma-l"><div class="wa-tabs ma-tabs"><button data-e="pendientes" class="on">Por hacer</button><button data-e="recordar">⏰ Recordatorios</button><button data-e="hechos">Hechos</button><button data-e="otros" title="Lo que no es pedido, presupuesto ni factura: llamadas IA, cierres, avisos…">Otros</button></div>
         <input id="ma-q" type="search" placeholder="Buscar remitente, asunto…"><div id="ma-cts" class="muted"></div><div id="ma-list"></div></div>
