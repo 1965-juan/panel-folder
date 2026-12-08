@@ -453,6 +453,16 @@ def setup(app, *, odoo, current_user, scope, guard, odoo_url, tienda_de, data_di
             return {"ok": True, "diferencias": dif, "ajuste": hechos}
         return guard(run)
 
+    def marcar_recibida(nombres, t, u):
+        """Traspasos directos de tienda a tienda: la tienda destino ya lo ha recibido en mano; no se le pide confirmar otra vez."""
+        if t not in TIENDAS or not nombres:
+            return
+        for p in odoo.search_read("stock.picking", [("name", "in", list(nombres))], ["name"], company_ids=TODAS):
+            with lock, con_rec() as c:
+                c.execute("INSERT OR REPLACE INTO repo_recibidas (picking_id, tienda, picking, usuario, cuando, diferencias, ajuste) VALUES (?,?,?,?,?,?,?)",
+                          (p["id"], t, p["name"], u, time.time(), "", "traspaso directo de tienda"))
+    app.state.tienda_marcar_recibida = marcar_recibida
+
     @app.get("/api/tienda/recepciones/diferencias")
     def recepciones_dif(request: Request, dias: int = 30):
         """Para almacén/administración: reposiciones que la tienda ha confirmado con diferencias."""

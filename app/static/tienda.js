@@ -25,7 +25,7 @@ async function tiOpen() {
       <td class="ti-cb"><button class="ac-go" data-c="${o.id}">💶 Cobrar</button></td></tr>`).join('')}</tbody></table>`
     : '<p class="empty">No hay nada servido pendiente de cobrar</p>';
   $('#ti-cob').querySelectorAll('[data-c]').forEach(b => b.onclick = () => { const o = cob.find(x => x.id === +b.dataset.c); tiPaso(o, { so_id: o.id }); });
-  if (!TI.solo_cobro) { tiRepo(); tiLlega(); } else $('#ti-llega').hidden = true;
+  if (!TI.solo_cobro) { tiRepo(); tiLlega(); tiTraspasos(); } else { $('#ti-llega').hidden = true; $('#ti-tras').hidden = true; }
   $('#ti-info').textContent = TI.solo_cobro ? `${cob.length} pendientes de cobrar` : `${rep.length} reposiciones · ${TI.encargos.length} encargos pendientes`;
 }
 // lo que almacén ha enviado: la tienda confirma lo que ha llegado de verdad (si falta algo, en Odoo vuelve al almacén)

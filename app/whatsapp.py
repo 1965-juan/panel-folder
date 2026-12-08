@@ -674,6 +674,32 @@ def setup(app, *, data_dir: Path, odoo, current_user, es_admin, demo):
 
     app.state.tg_aviso = tg_aviso
 
+    def wa_aviso(tel, texto, plantilla=None):
+        """Aviso interno por WhatsApp (tiendas / almacén). Si esa persona ha escrito al bot en las últimas 23 h va como texto;
+        si no, WhatsApp obliga a usar una plantilla aprobada (ajuste «aviso_interno_plantilla», con una variable {{1}} = el texto).
+        Devuelve True si se ha podido enviar. En segundo plano no: lo llama quien ya va en segundo plano."""
+        d = re.sub(r"\D", "", tel or "")
+        if len(d) == 9:
+            d = "34" + d
+        if len(d) < 11 or not conectado():
+            return False
+        try:
+            with con() as c:
+                r = c.execute("SELECT ultimo_entrante FROM contactos WHERE wa_id=?", (d,)).fetchone()
+            reciente = bool(r and r[0] and time.time() - r[0] < 23 * 3600)
+            if reciente:
+                enviar_texto(d, texto[:3900], "panel")
+                return True
+            pl = plantilla or ajuste("aviso_interno_plantilla", "")
+            if pl:
+                enviar_plantilla(d, pl, "es", [re.sub(r"\s+", " ", texto)[:900]], None)
+                return True
+        except Exception as e:
+            print("[wa aviso]", e, flush=True)
+        return False
+
+    app.state.wa_aviso = wa_aviso
+
     @app.get("/api/wa/telegram")
     def wa_tg(request: Request):
         solo_admin(request)

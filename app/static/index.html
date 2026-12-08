@@ -21,12 +21,13 @@
     <a href="/presupuestos" data-m="presupuestos">Presupuestos</a>
     <a href="#ac" data-v="ac" data-m="ac">Panel AC</a>
     <a href="#tablero" data-v="tablero" data-m="tablero">Compras</a>
+    <a href="#traspasos" data-v="traspasos" data-m="ac">Traspasos tiendas <span class="nb" id="nb-tr" hidden></span></a>
     <a href="#compras" data-v="compras" data-m="compras">Albaranes/Facturas <span class="nb" id="nb-co" hidden></span></a>
     <a href="#facturacion" data-v="facturacion" data-m="facturacion">Facturación</a>
     <a href="#vencimientos" data-v="vencimientos" data-m="vencimientos">Vencimientos</a>
     <a href="#cruce" data-v="cruce" data-m="facturacion">Cruce de facturas <span class="nb" id="nb-cr" hidden></span></a>
     <a href="#cuadre" data-v="cuadre" data-m="facturacion">Cuadre imprenta</a>
-    <a href="#tienda" data-v="tienda" data-m="tienda">Mi tienda</a>
+    <a href="#tienda" data-v="tienda" data-m="tienda">Mi tienda <span class="nb" id="nb-ti" hidden></span></a>
     <a href="#etiquetas" data-v="etiquetas" data-m="etiquetas">Etiquetas</a>
     <a href="#correo" data-v="correo" data-m="correo">Correo <span class="nb" id="nb-ma" hidden></span></a>
     <a class="off" title="Próximamente">Avisos</a>
@@ -174,6 +175,7 @@
       <button class="btn" id="ti-rec">↻ Recargar</button>
       <span class="muted" id="ti-info"></span>
     </div>
+    <div id="ti-tras" class="ti-llega" hidden style="border:2px solid #4c1d70"></div>
     <div id="ti-llega" class="ti-llega" hidden></div>
     <div class="ti-repo">
       <h3>🛒 Reposición en preparación</h3>
@@ -220,6 +222,10 @@
     </div>
   </section>
 
+  <section id="v-tr" hidden>
+    <p class="muted" style="margin:0 0 10px">Material que el almacén pide a las tiendas desde el Panel AC. La tienda lo prepara; al llegar, el usuario almacén lo da por recibido y el stock pasa de la tienda al almacén. Lo que lleva más de un día parado sale en rojo.</p>
+    <div id="tr-l"></div>
+  </section>
   <section id="v-du" hidden>
     <p class="muted" style="margin:0 0 8px">Fichas que parecen el mismo artículo. Elige con cuál te quedas y pulsa <b>Juntar</b>: la otra le pasa su stock, sus códigos de barras y sus proveedores, y se archiva. Si no son el mismo, <b>No es duplicado</b> y no vuelve a salir. Manda siempre la ficha con referencia de Folder (va marcada).</p>
     <div id="du-top" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px"></div>
@@ -426,6 +432,7 @@
 <script src="/static/etiquetas.js"></script>
 <script src="/static/tablero.js"></script>
 <script src="/static/duplicados.js"></script>
+<script src="/static/traspasos.js"></script>
 <script src="/static/tienda.js"></script>
 <script src="/static/pedidos.js"></script>
 </body>

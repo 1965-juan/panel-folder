@@ -3305,6 +3305,12 @@ from . import duplicados as _dup  # noqa: E402
 _dup.setup(app, odoo=odoo, current_user=current_user, guard=guard, data_dir=DATA, es_admin=es_admin, modulos_de=modulos_de,
            nombre_usuario=nombre_usuario)
 
+# ---------- peticiones de material a las tiendas (traspasos tienda → almacén / directo) ----------
+from . import traspasos as _tras  # noqa: E402
+
+_tras.setup(app, odoo=odoo, current_user=current_user, guard=guard, data_dir=DATA, es_admin=es_admin, tienda_de=tienda_de,
+            nombre_usuario=nombre_usuario)
+
 
 # ---------- nuevo pedido de cliente y buscador de artículos (almacén y compras) ----------
 from . import pedidos as _ped  # noqa: E402

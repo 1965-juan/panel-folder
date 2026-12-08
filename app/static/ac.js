@@ -121,7 +121,7 @@ function acLine(g, l, locs, i) {
     <td class="art"></td>
     <td class="n qe" title="Pulsa para cambiar la cantidad"><b>${acNum(l.qty_ordered)}</b> <span class="ed">✎</span></td>
     <td class="n">${acNum(l.qty_delivered)}</td><td class="n pend">${acNum(l.qty_pending)}</td>
-    <td class="est" title="Ver pedidos a proveedor y pedir"><span class="bdg ${bc}">${bt}</span>${l.qty_on_order ? `<small class="oo">${acNum(l.qty_on_order)} pedidas</small>` : ''}${l.qty_on_order_grupo && !l.qty_on_order && acCat(l) !== 'stock' ? `<small class="oo" title="Logipaper lo tiene en su pedido a Distriplus, pero no está pedido a ningún proveedor">⚠️ sin pedir a proveedor</small>` : ''}</td>
+    <td class="est" title="Ver pedidos a proveedor y pedir"><span class="bdg ${bc}">${bt}</span>${((AC.pet || {})[k] || []).map(p => `<small class="oo" style="color:#4c1d70" title="${p.destino === 'directo' ? 'Directo' : 'Pasa por almacén'}">📦 ${acNum(p.qty)} ${p.estado === 'preparado' ? 'preparado en' : 'pedido a'} ${escH(p.tienda === 'T3' ? 'TL' : p.tienda)}</small>`).join('')}${l.qty_on_order ? `<small class="oo">${acNum(l.qty_on_order)} pedidas</small>` : ''}${l.qty_on_order_grupo && !l.qty_on_order && acCat(l) !== 'stock' ? `<small class="oo" title="Logipaper lo tiene en su pedido a Distriplus, pero no está pedido a ningún proveedor">⚠️ sin pedir a proveedor</small>` : ''}</td>
     ${locs.map(x => { const s = l.stock_by_loc[String(x.id)] || 0, max = Math.max(0, Math.min(s, l.qty_pending));
       return `<td class="loc ${x.read_only ? 'ro' : ''}${x.is_central ? ' cen' : ''}">
       <span data-fill="${x.id}" class="stk ${s > 0 ? (x.read_only ? 'vp' : 'si can') : 'no'}" title="Stock en ${escH(x.name)}${s > 0 && !x.read_only ? ' · pulsa para coger' : ''}">${acNum(s)}</span>
@@ -178,9 +178,44 @@ function acLine(g, l, locs, i) {
   r.querySelector('.val').onclick = () => { if (!ACSEL[k]) acAuto(g, l); if (!ACSEL[k]) return alertBox('No hay stock que coger para esta línea'); acValidar([k]); };
   return r;
 }
+// lo que se coge de una tienda (T1, T2, Logipaper) no mueve stock al momento: es una petición a la tienda, que lo prepara
+function acElegirDestino(n) {
+  return new Promise(res => {
+    const d = document.createElement('div');
+    d.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.35);z-index:9999;display:flex;align-items:center;justify-content:center';
+    d.innerHTML = `<div style="background:#fff;border-radius:14px;padding:18px 20px;max-width:440px;font-size:15px">
+      <b>📦 ${n} línea(s) se cogen de tiendas</b><p style="margin:8px 0 12px">Se le pide a la tienda que lo prepare. ¿Cómo llega?</p>
+      <div style="display:grid;gap:8px"><button class="btn" data-d="almacen">🏬 Pasa por el almacén (lo normal)</button>
+      <button class="btn ghost" data-d="directo">🚚 Directo: el repartidor lo lleva de la tienda al cliente o a la otra tienda</button>
+      <button class="lnk" data-d="">Cancelar</button></div></div>`;
+    d.querySelectorAll('[data-d]').forEach(b => b.onclick = () => { d.remove(); res(b.dataset.d || null); });
+    document.body.appendChild(d);
+  });
+}
 async function acValidar(keys) {
-  const vp = acLocs().find(x => x.vp), cen = acLocs().find(x => x.is_central);
-  const body = { lineas: [], reposicion: [], vp: vp ? vp.id : 0, central: cen ? cen.id : 0 };
+  const cen = acLocs().find(x => x.is_central);
+  // 1) lo de las tiendas -> peticiones
+  const items = [];
+  keys.forEach(k => { const s = ACSEL[k]; if (!s) return;
+    const coll = s.tipo === 'cliente' ? AC.orders : AC.reposicion;
+    let lin = null, ord = null;
+    coll.forEach(o => o.lines.forEach(l => { if ((s.tipo === 'cliente' ? l.line_id : l.move_id) === s.id) { lin = l; ord = o; } }));
+    Object.entries(s.t).forEach(([loc, q]) => { if (cen && +loc === cen.id || !(q > 0) || !lin) return;
+      items.push({ k, loc: +loc, qty: q, tipo: s.tipo, id: s.id, product_id: lin.product_id, producto: lin.product_name, ref: lin.product_code || '',
+        para: s.tipo === 'cliente' ? `${ord.order_name || ''} · ${ord.partner_name || 'Cliente'}` : `${ord.picking_name || ''} · ${ord.store_name || 'Tienda'}`,
+        para_tienda: s.tipo === 'cliente' ? '' : acTienda(ord.store_name) }); });
+  });
+  if (items.length) {
+    const dest = await acElegirDestino(items.length);
+    if (!dest) return;
+    try { await jpost('/api/traspasos/pedir', { items, directo: dest === 'directo' }); }
+    catch (e) { alertBox(e.message); return; }
+    items.forEach(it => { const s = ACSEL[it.k]; if (s) delete s.t[String(it.loc)]; });
+    keys.forEach(k => { const s = ACSEL[k]; if (s && !Object.values(s.t).some(v => v > 0)) delete ACSEL[k]; });
+    keys = keys.filter(k => ACSEL[k]);
+    if (!keys.length) { alertBox(`📦 Pedido a las tiendas (${items.length} línea/s). Les llega el aviso y lo veréis en «Traspasos tiendas».`); acLoad(); return; }
+  }
+  const body = { lineas: [], reposicion: [], vp: 0, central: cen ? cen.id : 0 };
   keys.forEach(k => { const s = ACSEL[k]; if (s) (s.tipo === 'cliente' ? body.lineas : body.reposicion).push({ id: s.id, transfers: s.t }); });
   if (!body.lineas.length && !body.reposicion.length) return;
   // lo que se va a servir, agrupado por destino (tienda o cliente), para la hoja de reparto
@@ -232,6 +267,7 @@ let acCargando = false;
 async function acLoad() {
   if (acCargando) return; acCargando = true; $('#ac-list').classList.add('cargando');
   try { const d = await api(`/api/ac/datos?company=${company}`); AC = d;
+    try { AC.pet = await api('/api/traspasos/abiertas'); } catch (e) { AC.pet = {}; }
     // VP (almacén de Logipaper) se puede usar como una tienda más: lo que se coja de ahí se hace venta de Logipaper a Distriplus
     (AC.locations || []).forEach(x => { if (x.read_only && /VP/i.test(x.code + ' ' + x.name)) { x.read_only = false; x.vp = true; x.name = x.name + ' · se hace venta Logipaper → Distriplus'; } });
     acRender(); } catch (e) { showErr(e.message); }

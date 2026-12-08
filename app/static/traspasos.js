@@ -1,0 +1,116 @@
+/* ---------- Traspasos de tiendas: lo que el almacén pide a las tiendas y cómo llega ---------- */
+const TR_N = { T1: 'Tienda 1', T2: 'Tienda 2', T3: 'Tienda Logipaper' };
+const trH = h => h >= 24 ? `<b style="color:#b00020">⏰ hace ${Math.floor(h / 24)} día(s)</b>` : `<span class="muted">hace ${h < 1 ? 'menos de 1 h' : Math.round(h) + ' h'}</span>`;
+const trQ = n => (+n || 0).toLocaleString('es-ES', { maximumFractionDigits: 2 });
+const trPara = r => r.destino === 'directo' ? `🚚 directo a <b>${escH(r.para)}</b>` : `🏬 para el almacén · ${escH(r.para)}`;
+
+async function trOpen() {
+  const B = $('#tr-l');
+  B.innerHTML = '<p class="muted">Cargando…</p>';
+  let D; try { D = await api('/api/traspasos/almacen'); } catch (e) { B.innerHTML = `<p class="err">${escH(e.message)}</p>`; return; }
+  const alm = D.es_almacen;
+  const tabla = (rs, opts) => `<table class="co-t"><thead><tr>${opts.ck ? '<th></th>' : ''}<th>Tienda</th><th>Artículo</th><th class="num">Cant.</th><th>Para</th><th>Cuándo</th>${opts.acc ? '<th></th>' : ''}</tr></thead><tbody>
+    ${rs.map(r => `<tr data-id="${r.id}">${opts.ck ? `<td><input type="checkbox" class="tr-ck" ${alm ? '' : 'disabled'}></td>` : ''}
+      <td><b>${escH(TR_N[r.tienda] || r.tienda)}</b></td><td>${r.ref ? `[${escH(r.ref)}] ` : ''}${escH(r.producto)}${r.aviso ? `<br><small style="color:#b00020">⚠️ ${escH(r.aviso)}</small>` : ''}</td>
+      <td class="num"><b>${trQ(r.estado === 'preparado' ? r.qty_prep : r.qty)}</b>${r.estado === 'preparado' && r.qty_prep < r.qty ? `<small class="muted"> de ${trQ(r.qty)}</small>` : ''}</td>
+      <td>${trPara(r)}</td><td>${trH(r.horas)}</td>${opts.acc ? `<td>${opts.acc(r)}</td>` : ''}</tr>`).join('')}</tbody></table>`;
+  const listos = D.listos.filter(r => !(r.destino === 'directo' && r.para_tipo !== 'cliente'));
+  const aTienda = D.listos.filter(r => r.destino === 'directo' && r.para_tipo !== 'cliente');
+  let h = '';
+  // avisos
+  if (D.avisos.length) h += `<div class="tr-b" style="border:2px solid #b00020;border-radius:12px;padding:10px 12px;margin-bottom:12px;background:#fff5f5">
+    <h3 style="margin:0 0 6px">⚠️ Las tiendas no tienen todo lo pedido (${D.avisos.length})</h3>
+    <p class="muted" style="margin:0 0 6px">Su stock en el sistema no cuadra. Comprobadlo y corregidlo aquí: pon cuántas tienen de verdad y pulsa <b>Corregir stock</b>. Si no hace falta, <b>Cerrar aviso</b>. Lo que no han preparado sigue pendiente en el Panel AC.</p>
+    ${tabla(D.avisos, { acc: r => alm ? `<input type="number" min="0" step="any" class="tr-real" placeholder="stock real" style="width:80px"> <button class="btn" data-av="${r.id}" data-x="fix">Corregir stock</button> <button class="lnk" data-av="${r.id}" data-x="cerrar">Cerrar aviso</button>` : '<span class="muted">lo corrige almacén</span>' })}</div>`;
+  // listos para recoger
+  h += `<div class="tr-b" style="border:1px solid #e4e1da;border-radius:12px;padding:10px 12px;margin-bottom:12px;background:#fff">
+    <h3 style="margin:0 0 6px">✅ Preparado en las tiendas: recoger y dar por recibido (${listos.length})</h3>
+    <p class="muted" style="margin:0 0 6px">Cuando llegue al almacén, marcad lo que ha llegado y pulsad <b>📥 Recibido en almacén</b>: sale del stock de la tienda y entra en el almacén (lo de Logipaper, con su venta a Distriplus). Lo <b>directo a cliente</b>, marcadlo cuando el repartidor lo haya entregado: <b>📥 Recibido / entregado</b>.${alm ? '' : ' <b>Solo lo puede marcar el usuario almacén.</b>'}</p>
+    ${listos.length ? tabla(listos, { ck: true }) + (alm ? `<p style="margin:8px 0 0"><button class="btn" id="tr-rec">📥 Recibido en almacén / entregado</button> <button class="lnk" id="tr-todos">marcar todo</button></p>` : '') : '<p class="empty">Nada preparado ahora mismo</p>'}</div>`;
+  // pendientes de preparar
+  h += `<div class="tr-b" style="border:1px solid #e4e1da;border-radius:12px;padding:10px 12px;margin-bottom:12px;background:#fff">
+    <h3 style="margin:0 0 6px">⏳ Pedido a las tiendas, pendiente de que lo preparen (${D.pendientes.length})</h3>
+    ${D.pendientes.length ? tabla(D.pendientes, { acc: r => `<button class="lnk" data-an="${r.id}">anular</button>` }) : '<p class="empty">No hay nada pendiente</p>'}</div>`;
+  if (aTienda.length) h += `<div class="tr-b" style="border:1px solid #e4e1da;border-radius:12px;padding:10px 12px;margin-bottom:12px;background:#fff">
+    <h3 style="margin:0 0 6px">🚚 Directo de tienda a tienda: lo da por recibido la tienda que lo recibe (${aTienda.length})</h3>${tabla(aTienda, {})}</div>`;
+  if (D.hechos.length) h += `<details style="margin-bottom:12px"><summary class="muted">📋 Hecho en los últimos 3 días (${D.hechos.length})</summary>${tabla(D.hechos.slice().reverse(), { acc: r => `<small class="muted">${escH(r.estado)} · ${escH(r.picking || '')}</small>` })}</details>`;
+  if (D.telefonos) h += `<details><summary class="muted">⚙️ Avisos por WhatsApp (solo administrador)</summary><div style="display:grid;gap:6px;max-width:460px;margin-top:8px">
+    ${['T1', 'T2', 'T3', 'AC'].map(k => `<label>${k === 'AC' ? 'Almacén' : TR_N[k]} <input class="tr-tel" data-k="${k}" value="${escH(D.telefonos[k] || '')}" placeholder="móvil (6xxxxxxxx)"></label>`).join('')}
+    <label>Plantilla aprobada de WhatsApp para avisos internos <input id="tr-pl" value="${escH(D.plantilla || '')}" placeholder="nombre de la plantilla (con una variable {{1}})"></label>
+    <small class="muted">WhatsApp solo deja escribir libremente a quien ha escrito al bot en las últimas 24 h; para el resto hace falta una plantilla aprobada con una variable que será el texto del aviso.</small>
+    <button class="btn" id="tr-gcfg">Guardar</button></div></details>`;
+  B.innerHTML = h;
+  // acciones
+  const rec = $('#tr-rec');
+  if (rec) rec.onclick = async () => {
+    const ids = [...B.querySelectorAll('.tr-ck:checked')].map(c => +c.closest('tr').dataset.id);
+    if (!ids.length) return alertBox('Marca lo que ha llegado');
+    if (!confirm(`¿Dar por recibido/entregado ${ids.length} línea(s)? Se mueve el stock de la tienda al almacén.`)) return;
+    rec.disabled = true; rec.textContent = 'Moviendo stock…';
+    try { const r = await jpost('/api/traspasos/recibir', { ids }); alertBox('✅ Hecho' + (r.documentos.length ? ': ' + r.documentos.join(', ') : '')); trOpen(); trContador(); }
+    catch (e) { alertBox(e.message); rec.disabled = false; rec.textContent = '📥 Recibido en almacén / entregado'; }
+  };
+  const td = $('#tr-todos'); if (td) td.onclick = () => B.querySelectorAll('.tr-ck').forEach(c => c.checked = true);
+  B.querySelectorAll('[data-an]').forEach(a => a.onclick = async () => { if (!confirm('¿Anular esta petición a la tienda?')) return;
+    try { await jpost('/api/traspasos/anular', { id: +a.dataset.an }); trOpen(); } catch (e) { alertBox(e.message); } });
+  B.querySelectorAll('[data-av]').forEach(a => a.onclick = async () => {
+    const real = a.dataset.x === 'fix' ? a.closest('tr').querySelector('.tr-real').value : null;
+    if (a.dataset.x === 'fix' && real === '') return alertBox('Pon cuántas hay de verdad en la tienda');
+    try { const r = await jpost('/api/traspasos/aviso', { id: +a.dataset.av, stock_real: real }); alertBox('✅ ' + r.nota); trOpen(); trContador(); } catch (e) { alertBox(e.message); }
+  });
+  const g = $('#tr-gcfg'); if (g) g.onclick = async () => {
+    const telefonos = {}; B.querySelectorAll('.tr-tel').forEach(i => telefonos[i.dataset.k] = i.value.trim());
+    try { await jpost('/api/traspasos/config', { telefonos, plantilla: $('#tr-pl').value }); alertBox('Guardado'); } catch (e) { alertBox(e.message); }
+  };
+}
+
+// ---------- en «Mi tienda» ----------
+async function tiTraspasos() {
+  const B = $('#ti-tras'); if (!B) return;
+  let D; try { D = await api(`/api/traspasos/tienda?t=${TI ? TI.tienda : ''}`); } catch (e) { B.hidden = true; return; }
+  const P = D.preparar || [], L = D.llega || [];
+  B.hidden = !P.length && !L.length;
+  if (B.hidden) { B.innerHTML = ''; return; }
+  let h = '';
+  if (P.length) h += `<h3>📦 Te piden preparar (${P.length})</h3>
+    <p class="muted ti-ay">El almacén necesita esto de vuestra tienda. Cogedlo, comprobad la cantidad (si tenéis menos, cambiad el número; si no tenéis, poned 0) y pulsad <b>Listo para recoger</b>. Dejadlo apartado con la hoja para el repartidor. <b>No lo vendáis.</b></p>
+    <table class="co-t ti-t"><thead><tr><th>Artículo</th><th class="num">Piden</th><th class="num">Preparado</th><th>Para</th><th></th></tr></thead><tbody>
+    ${P.map(r => `<tr data-id="${r.id}"><td>${r.ref ? `<b>[${escH(r.ref)}]</b> ` : ''}${escH(r.producto)}</td><td class="num"><b>${trQ(r.qty)}</b></td>
+      <td class="num"><input type="number" min="0" max="${r.qty}" step="any" class="tp-q" value="${r.qty}" style="width:70px"></td><td>${trPara(r)}</td><td>${trH(r.horas)}</td></tr>`).join('')}</tbody></table>
+    <p><button class="ac-go" id="tp-ok">✅ Listo para recoger</button> <button class="lnk" id="tp-hoja">🖨 Hoja para el repartidor</button></p>`;
+  if (L.length) h += `<h3>🚚 Os llega directo de otra tienda (${L.length})</h3>
+    <p class="muted ti-ay">Cuando el repartidor os lo dé, comprobadlo y pulsad <b>Recibido</b>: entra en vuestro stock.</p>
+    <table class="co-t ti-t"><tbody>${L.map(r => `<tr data-id="${r.id}"><td><input type="checkbox" class="tl-ck" checked></td><td>${r.ref ? `<b>[${escH(r.ref)}]</b> ` : ''}${escH(r.producto)}</td>
+      <td class="num"><b>${trQ(r.qty_prep)}</b></td><td>de ${escH(TR_N[r.tienda] || r.tienda)}</td></tr>`).join('')}</tbody></table>
+    <p><button class="ac-go" id="tl-ok">📥 Recibido</button></p>`;
+  B.innerHTML = h;
+  const ok = $('#tp-ok'); if (ok) ok.onclick = async () => {
+    const lineas = [...B.querySelectorAll('tr[data-id] .tp-q')].map(i => ({ id: +i.closest('tr').dataset.id, qty: i.value === '' ? 0 : +i.value }));
+    const ceros = lineas.filter(l => !l.qty).length;
+    if (!confirm(`¿Está todo preparado y apartado?${ceros ? `\n\n${ceros} línea(s) a 0: se avisa al almacén de que no las tenéis.` : ''}`)) return;
+    ok.disabled = true;
+    try { const r = await jpost('/api/traspasos/preparado', { t: TI ? TI.tienda : '', lineas }); alertBox(`✅ Avisado al almacén${r.avisos ? ` · ${r.avisos} aviso(s) de que falta algo` : ''}`); tiTraspasos(); trContador(); }
+    catch (e) { alertBox(e.message); ok.disabled = false; }
+  };
+  const hj = $('#tp-hoja'); if (hj) hj.onclick = () => {
+    const w = window.open('', '_blank');
+    w.document.write(`<html><head><title>Para el repartidor</title><style>body{font:14px Arial;margin:20px}td,th{border-bottom:1px solid #ccc;padding:6px;text-align:left}table{border-collapse:collapse;width:100%}h2{margin:0 0 4px}</style></head><body>
+      <h2>📦 ${escH(TR_N[D.tienda] || D.tienda)} → recoger</h2><p>${new Date().toLocaleString('es-ES')}</p><table><tr><th>Ref.</th><th>Artículo</th><th>Cant.</th><th>Para</th></tr>
+      ${P.map(r => `<tr><td>${escH(r.ref || '')}</td><td>${escH(r.producto)}</td><td><b>${trQ(B.querySelector(`tr[data-id="${r.id}"] .tp-q`).value)}</b></td><td>${r.destino === 'directo' ? 'DIRECTO a ' + escH(r.para) : 'ALMACÉN'}</td></tr>`).join('')}</table>
+      <script>print()<\/script></body></html>`); w.document.close();
+  };
+  const tl = $('#tl-ok'); if (tl) tl.onclick = async () => {
+    const ids = [...B.querySelectorAll('.tl-ck:checked')].map(c => +c.closest('tr').dataset.id);
+    if (!ids.length) return;
+    tl.disabled = true;
+    try { await jpost('/api/traspasos/recibido_tienda', { t: TI ? TI.tienda : '', ids }); alertBox('✅ Recibido: ya está en vuestro stock'); tiTraspasos(); trContador(); }
+    catch (e) { alertBox(e.message); tl.disabled = false; }
+  };
+}
+
+// aviso rojo en el menú (Mi tienda / Traspasos tiendas)
+async function trContador() {
+  try { const r = await api('/api/traspasos/contador');
+    ['nb-tr', 'nb-ti'].forEach(id => { const b = $('#' + id); if (b) { b.textContent = r.n; b.hidden = !r.n; } }); } catch (e) { }
+}
+setTimeout(trContador, 3000); setInterval(trContador, 120000);
