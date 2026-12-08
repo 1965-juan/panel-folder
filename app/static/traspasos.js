@@ -34,11 +34,15 @@ async function trOpen() {
   if (aTienda.length) h += `<div class="tr-b" style="border:1px solid #e4e1da;border-radius:12px;padding:10px 12px;margin-bottom:12px;background:#fff">
     <h3 style="margin:0 0 6px">🚚 Directo de tienda a tienda: lo da por recibido la tienda que lo recibe (${aTienda.length})</h3>${tabla(aTienda, {})}</div>`;
   if (D.hechos.length) h += `<details style="margin-bottom:12px"><summary class="muted">📋 Hecho en los últimos 3 días (${D.hechos.length})</summary>${tabla(D.hechos.slice().reverse(), { acc: r => `<small class="muted">${escH(r.estado)} · ${escH(r.picking || '')}</small>` })}</details>`;
-  if (D.telefonos) h += `<details><summary class="muted">⚙️ Avisos por WhatsApp (solo administrador)</summary><div style="display:grid;gap:6px;max-width:460px;margin-top:8px">
-    ${['T1', 'T2', 'T3', 'AC'].map(k => `<label>${k === 'AC' ? 'Almacén' : TR_N[k]} <input class="tr-tel" data-k="${k}" value="${escH(D.telefonos[k] || '')}" placeholder="móvil (6xxxxxxxx)"></label>`).join('')}
-    <label>Plantilla aprobada de WhatsApp para avisos internos <input id="tr-pl" value="${escH(D.plantilla || '')}" placeholder="nombre de la plantilla (con una variable {{1}})"></label>
-    <small class="muted">WhatsApp solo deja escribir libremente a quien ha escrito al bot en las últimas 24 h; para el resto hace falta una plantilla aprobada con una variable que será el texto del aviso.</small>
-    <button class="btn" id="tr-gcfg">Guardar</button></div></details>`;
+  if (D.telefonos) h += `<details id="tr-cfg"><summary class="muted">⚙️ Avisos a las tiendas por Telegram (solo administrador)</summary><div style="display:grid;gap:8px;max-width:560px;margin-top:8px">
+    <small class="muted">1) Cada tienda y el almacén abren en su móvil el bot de Telegram del panel y le escriben «hola». 2) Pulsa <b>Buscar chats</b> y elige el de cada uno. 3) <b>Guardar</b> y <b>Probar</b>. Telegram es gratis y no tiene límites. Si alguno no tiene Telegram, se le puede poner su móvil para WhatsApp.</small>
+    <button class="btn ghost" id="tr-tgb" style="justify-self:start">🔎 Buscar chats que han escrito al bot</button>
+    ${['T1', 'T2', 'T3', 'AC'].map(k => `<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap"><b style="width:130px">${k === 'AC' ? 'Almacén' : TR_N[k]}</b>
+      <select class="tr-tg" data-k="${k}" style="min-width:200px"><option value="">— sin Telegram —</option>${D.telegram[k] ? `<option value="${escH(D.telegram[k])}" selected>chat ${escH(D.telegram[k])}</option>` : ''}</select>
+      <input class="tr-tel" data-k="${k}" value="${escH(D.telefonos[k] || '')}" placeholder="o móvil WhatsApp" style="width:130px">
+      <button class="lnk" data-pr="${k}">probar</button></div>`).join('')}
+    <label>Plantilla de WhatsApp (solo si se usa WhatsApp) <input id="tr-pl" value="${escH(D.plantilla || '')}" placeholder="nombre de la plantilla aprobada"></label>
+    <button class="btn" id="tr-gcfg" style="justify-self:start">Guardar</button></div></details>`;
   B.innerHTML = h;
   // acciones
   const rec = $('#tr-rec');
@@ -59,9 +63,22 @@ async function trOpen() {
     try { const r = await jpost('/api/traspasos/aviso', { id: +a.dataset.av, stock_real: real }); alertBox('✅ ' + r.nota); trOpen(); trContador(); } catch (e) { alertBox(e.message); }
   });
   const g = $('#tr-gcfg'); if (g) g.onclick = async () => {
-    const telefonos = {}; B.querySelectorAll('.tr-tel').forEach(i => telefonos[i.dataset.k] = i.value.trim());
-    try { await jpost('/api/traspasos/config', { telefonos, plantilla: $('#tr-pl').value }); alertBox('Guardado'); } catch (e) { alertBox(e.message); }
+    const telefonos = {}, telegram = {};
+    B.querySelectorAll('.tr-tel').forEach(i => telefonos[i.dataset.k] = i.value.trim());
+    B.querySelectorAll('.tr-tg').forEach(i => telegram[i.dataset.k] = i.value);
+    try { await jpost('/api/traspasos/config', { telefonos, telegram, plantilla: $('#tr-pl').value }); alertBox('Guardado'); } catch (e) { alertBox(e.message); }
   };
+  const tgb = $('#tr-tgb'); if (tgb) tgb.onclick = async () => {
+    try { const ch = await api('/api/wa/telegram/buscar');
+      if (!ch.length) return alertBox('Nadie ha escrito todavía al bot. Que cada tienda le escriba «hola» desde Telegram y vuelve a buscar.');
+      B.querySelectorAll('.tr-tg').forEach(sel => { const v = sel.value;
+        sel.innerHTML = '<option value="">— sin Telegram —</option>' + ch.map(c => `<option value="${c.id}">${escH(c.nombre)}</option>`).join('');
+        if (v && !ch.some(c => String(c.id) === v)) sel.insertAdjacentHTML('beforeend', `<option value="${escH(v)}">chat ${escH(v)}</option>`);
+        sel.value = v; });
+      alertBox(`${ch.length} chat(s) encontrados: elige el de cada tienda y pulsa Guardar.`);
+    } catch (e) { alertBox(e.message); }
+  };
+  B.querySelectorAll('[data-pr]').forEach(a => a.onclick = async () => { try { await jpost('/api/traspasos/prueba', { destino: a.dataset.pr }); alertBox('Enviado (guarda antes si has cambiado algo)'); } catch (e) { alertBox(e.message); } });
 }
 
 // ---------- en «Mi tienda» ----------

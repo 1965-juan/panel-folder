@@ -55,13 +55,18 @@ def setup(app, *, odoo, current_user, guard, data_dir, es_admin, tienda_de, nomb
 
     # ---------- avisos por WhatsApp ----------
     def avisar(destino, texto):
-        """destino: T1/T2/T3/AC. En segundo plano; si no hay teléfono o falla, no para nada (el aviso del panel sigue)."""
-        tels = json.loads(cfg("telefonos", "{}") or "{}")
-        tel = (tels.get(destino) or "").strip()
-        fn = getattr(app.state, "wa_aviso", None)
-        if not tel or not fn:
-            return
-        threading.Thread(target=lambda: fn(tel, texto, cfg("plantilla", "") or None), daemon=True).start()
+        """destino: T1/T2/T3/AC. Por Telegram (gratis, sin plantillas) al chat de esa tienda; si no tiene, por WhatsApp.
+        En segundo plano; si falla, no para nada (el aviso del panel sigue)."""
+        tg = (json.loads(cfg("telegram", "{}") or "{}").get(destino) or "").strip()
+        tel = (json.loads(cfg("telefonos", "{}") or "{}").get(destino) or "").strip()
+        ftg, fwa = getattr(app.state, "tg_enviar", None), getattr(app.state, "wa_aviso", None)
+
+        def run():
+            if tg and ftg and ftg(tg, texto):
+                return
+            if tel and fwa:
+                fwa(tel, texto, cfg("plantilla", "") or None)
+        threading.Thread(target=run, daemon=True).start()
 
     # ---------- mover el stock en Odoo ----------
     def validar_picking(pid, emp):
@@ -242,7 +247,8 @@ def setup(app, *, odoo, current_user, guard, data_dir, es_admin, tienda_de, nomb
         for r in pend + listos + avisos + hechos:
             r["horas"] = horas(r, "preparado" if r["estado"] == "preparado" else "creado")
         return {"pendientes": pend, "listos": listos, "avisos": avisos, "hechos": hechos[-60:], "es_almacen": es_almacen(u),
-                "telefonos": json.loads(cfg("telefonos", "{}") or "{}") if es_admin(u) else None, "plantilla": cfg("plantilla", "") if es_admin(u) else None}
+                "telefonos": json.loads(cfg("telefonos", "{}") or "{}") if es_admin(u) else None, "plantilla": cfg("plantilla", "") if es_admin(u) else None,
+                "telegram": json.loads(cfg("telegram", "{}") or "{}") if es_admin(u) else None}
 
     @app.get("/api/traspasos/abiertas")
     def abiertas(request: Request):
@@ -339,8 +345,21 @@ def setup(app, *, odoo, current_user, guard, data_dir, es_admin, tienda_de, nomb
         with lock, con() as c:
             if "telefonos" in b:
                 c.execute("INSERT OR REPLACE INTO cfg VALUES ('telefonos', ?)", (json.dumps({k: (v or "").strip() for k, v in (b["telefonos"] or {}).items()}),))
+            if "telegram" in b:
+                c.execute("INSERT OR REPLACE INTO cfg VALUES ('telegram', ?)", (json.dumps({k: str(v or "").strip() for k, v in (b["telegram"] or {}).items()}),))
             if "plantilla" in b:
                 c.execute("INSERT OR REPLACE INTO cfg VALUES ('plantilla', ?)", ((b["plantilla"] or "").strip(),))
+        return {"ok": True}
+
+    @app.post("/api/traspasos/prueba")
+    async def prueba(request: Request):
+        """{destino}: manda un aviso de prueba a esa tienda (solo administrador)."""
+        u = current_user(request)
+        if not es_admin(u):
+            raise HTTPException(403, "Solo el administrador")
+        b = await request.json()
+        d = b.get("destino") or "AC"
+        avisar(d, f"✅ Prueba del panel: así le llegarán a {NOMBRE.get(d, d)} los avisos de material pedido por el almacén.")
         return {"ok": True}
 
     @app.get("/api/traspasos/contador")

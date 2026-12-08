@@ -674,6 +674,20 @@ def setup(app, *, data_dir: Path, odoo, current_user, es_admin, demo):
 
     app.state.tg_aviso = tg_aviso
 
+    def tg_enviar(chat_id, texto):
+        """Aviso a un chat concreto de Telegram (tienda / almacén). Devuelve True si Telegram lo acepta."""
+        tok = tg_token()
+        if not tok or not chat_id:
+            return False
+        try:
+            r = http.post(f"https://api.telegram.org/bot{tok}/sendMessage", json={"chat_id": chat_id, "text": texto[:3900], "disable_web_page_preview": True}, timeout=20)
+            return bool(r.json().get("ok"))
+        except Exception as e:
+            print("[telegram]", e, flush=True)
+            return False
+
+    app.state.tg_enviar = tg_enviar
+
     def wa_aviso(tel, texto, plantilla=None):
         """Aviso interno por WhatsApp (tiendas / almacén). Si esa persona ha escrito al bot en las últimas 23 h va como texto;
         si no, WhatsApp obliga a usar una plantilla aprobada (ajuste «aviso_interno_plantilla», con una variable {{1}} = el texto).
