@@ -43,7 +43,7 @@ function duLista(q) {
       <div style="margin-top:4px;font-weight:600">${f.ref ? `[${escH(f.ref)}] ` : '<span style="color:#b00020">sin ref.</span> '}${escH(f.nombre)}${folder(f.ref) ? ' <span style="background:#e6f4ea;color:#1e6b34;border-radius:6px;padding:0 6px;font-size:.8em">ref. Folder</span>' : ''}</div>
       <div class="muted" style="font-size:.88em">Stock <b style="color:#222">${+f.stock || 0}</b> · Venta <b style="color:#222">${eur(f.precio)}</b> · Coste ${eur(f.coste)}</div>
       <div class="muted" style="font-size:.8em">${f.barras.length ? '▮▮ ' + f.barras.map(escH).join(' · ') : 'sin código de barras'}
-       · <a class="lnk" target="_blank" rel="noopener" href="${ODOO}/odoo/action-stock.product_template_action_product/${f.id}" onclick="event.stopPropagation()">abrir</a></div></label>`;
+       · <a class="lnk" target="_blank" rel="noopener" href="${ODOO}/odoo/product.product/${f.id}" onclick="event.stopPropagation()">abrir</a></div></label>`;
     return `<div class="du-p" data-a="${p.a}" data-b="${p.b}" style="border:1px solid #e4e1da;border-radius:12px;padding:10px 12px;margin:8px 0;background:#faf9fc">
       <div style="font-size:.85em;margin-bottom:6px"><b>${DU_TIPOS[p.tipo]}</b>${p.tipo === 'parecido' ? ` (${Math.round(p.sim * 100)}%)` : ''}
        ${dif ? ' · <b style="color:#b00020">⚠️ Precios muy distintos: ¿una es la caja y otra la unidad? Si es así, NO es duplicado.</b>' : ''}</div>
