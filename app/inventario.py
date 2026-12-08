@@ -953,7 +953,9 @@ def setup(app, *, odoo, current_user, guard, es_admin, data_dir, nombre_usuario)
 
     @app.post("/api/inv/poner_ean")
     async def poner_ean(request: Request):
-        current_user(request)
+        u = current_user(request)
+        if not (es_admin(u) or u in ("almacen", "compras")):   # las tiendas no tocan las fichas de artículos
+            raise HTTPException(403, "Las tiendas no pueden cambiar artículos. Avisad a almacén o a administración.")
         b = await request.json()
         pid = int(b.get("product_id") or 0)
         ean = re.sub(r"\s", "", str(b.get("ean") or ""))
