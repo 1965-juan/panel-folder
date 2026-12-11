@@ -184,9 +184,9 @@ function acElegirDestino(n) {
     const d = document.createElement('div');
     d.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.35);z-index:9999;display:flex;align-items:center;justify-content:center';
     d.innerHTML = `<div style="background:#fff;border-radius:14px;padding:18px 20px;max-width:440px;font-size:15px">
-      <b>📦 ${n} línea(s) se cogen de tiendas</b><p style="margin:8px 0 12px">Se le pide a la tienda que lo prepare. ¿Cómo llega?</p>
-      <div style="display:grid;gap:8px"><button class="btn" data-d="almacen">🏬 Pasa por el almacén (lo normal)</button>
-      <button class="btn ghost" data-d="directo">🚚 Directo: el repartidor lo lleva de la tienda al cliente o a la otra tienda</button>
+      <b>📦 ${n} línea(s) se cogen de tiendas</b><p style="margin:8px 0 12px">Sale <b>ya</b> del stock de la tienda y entra en el almacén; a la tienda le llega el aviso para que lo prepare. ¿Cómo llega?</p>
+      <div style="display:grid;gap:8px"><button class="btn" data-d="almacen">🏬 Pasa por el almacén (lo normal): queda en el stock del almacén para servirlo</button>
+      <button class="btn ghost" data-d="directo">🚚 Directo: el repartidor lo lleva de la tienda al cliente o a la otra tienda (se sirve ya)</button>
       <button class="lnk" data-d="">Cancelar</button></div></div>`;
     d.querySelectorAll('[data-d]').forEach(b => b.onclick = () => { d.remove(); res(b.dataset.d || null); });
     document.body.appendChild(d);
@@ -208,12 +208,13 @@ async function acValidar(keys) {
   if (items.length) {
     const dest = await acElegirDestino(items.length);
     if (!dest) return;
-    try { await jpost('/api/traspasos/pedir', { items, directo: dest === 'directo' }); }
+    let rp;
+    try { rp = await jpost('/api/traspasos/pedir', { items, directo: dest === 'directo' }); }
     catch (e) { alertBox(e.message); return; }
     items.forEach(it => { const s = ACSEL[it.k]; if (s) delete s.t[String(it.loc)]; });
     keys.forEach(k => { const s = ACSEL[k]; if (s && !Object.values(s.t).some(v => v > 0)) delete ACSEL[k]; });
     keys = keys.filter(k => ACSEL[k]);
-    if (!keys.length) { alertBox(`📦 Pedido a las tiendas (${items.length} línea/s). Les llega el aviso y lo veréis en «Traspasos tiendas».`); acLoad(); return; }
+    if (!keys.length) { alertBox(`📦 Hecho: ${items.length} línea(s) ya han salido del stock de la tienda${dest === 'directo' ? ' y se han servido a su destino' : ' y están en el stock del almacén'}${(rp.documentos || []).length ? ' (' + rp.documentos.join(', ') + ')' : ''}. A la tienda le llega el aviso para prepararlo.`); acLoad(); return; }
   }
   const body = { lineas: [], reposicion: [], vp: 0, central: cen ? cen.id : 0 };
   keys.forEach(k => { const s = ACSEL[k]; if (s) (s.tipo === 'cliente' ? body.lineas : body.reposicion).push({ id: s.id, transfers: s.t }); });
@@ -275,7 +276,17 @@ async function acLoad() {
   try {
     const D = await api('/api/tienda/recepciones/diferencias?dias=7'), bx = $('#ac-difrec');
     bx.hidden = !D.length;
-    bx.innerHTML = D.length ? `<b>⚠️ Las tiendas han recibido distinto de lo enviado</b> (últimos 7 días):` + D.map(r => `<div style="margin-top:4px"><b>${escH(r.picking)}</b> · ${escH(r.tienda)} · ${new Date(r.cuando * 1000).toLocaleDateString('es-ES')}<br><small>${escH(r.diferencias).replace(/\n/g, '<br>')}${r.ajuste ? ` · ajuste ${escH(r.ajuste)}` : ''}</small></div>`).join('') : '';
+    const pend = D.filter(r => !r.revisado);
+    bx.innerHTML = D.length ? `<b>⚠️ Las tiendas han recibido distinto de lo enviado</b> ${pend.length ? `(${pend.length} por revisar)` : '(últimos 7 días)'}. El stock no se ha tocado: si la tienda tiene razón, pulsa <b>Ajustar stock</b>; si no, <b>Cerrar sin tocar</b>.` +
+      D.map(r => `<div style="margin-top:6px"><b>${escH(r.picking)}</b> · ${escH(r.tienda)} · ${new Date(r.cuando * 1000).toLocaleDateString('es-ES')}<br><small>${escH(r.diferencias).replace(/\n/g, '<br>')}</small>
+        ${r.revisado ? `<br><small class="muted">✓ revisado: ${escH(r.ajuste || '')}</small>` : `<br><button class="btn" data-dr="${r.picking_id}" data-aj="1">Ajustar stock</button> <button class="lnk" data-dr="${r.picking_id}" data-aj="">Cerrar sin tocar</button>`}</div>`).join('') : '';
+    bx.querySelectorAll('[data-dr]').forEach(b => b.onclick = async () => {
+      const aj = !!b.dataset.aj;
+      if (aj && !confirm('¿Ajustar el stock? Lo que no llegó vuelve al almacén y lo que llegó de más sale del almacén.')) return;
+      b.disabled = true;
+      try { const r = await jpost('/api/tienda/recepciones/ajustar', { picking_id: +b.dataset.dr, ajustar: aj }); alertBox(aj ? '✅ Ajustado' + (r.ajuste.length ? ': ' + r.ajuste.join(', ') : '') : 'Cerrado sin tocar el stock'); acLoad(); }
+      catch (e) { alertBox(e.message); b.disabled = false; }
+    });
   } catch (e) { }
   acCargando = false; $('#ac-list').classList.remove('cargando');
 }

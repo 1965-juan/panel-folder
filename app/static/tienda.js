@@ -29,7 +29,7 @@ async function tiOpen() {
   if (!TI.solo_cobro) { tiRepo(); tiLlega(); tiTraspasos(); } else { $('#ti-llega').hidden = true; $('#ti-tras').hidden = true; }
   $('#ti-info').textContent = TI.solo_cobro ? `${cob.length} pendientes de cobrar` : `${rep.length} reposiciones · ${TI.encargos.length} encargos pendientes`;
 }
-// lo que almacén ha enviado: la tienda confirma lo que ha llegado de verdad (si falta algo, en Odoo vuelve al almacén)
+// lo que almacén ha enviado (ya está en el stock de la tienda): la tienda comprueba lo que ha llegado; las diferencias se avisan al almacén
 async function tiLlega() {
   const B = $('#ti-llega');
   let R; try { R = await api(`/api/tienda/recepciones?t=${TI ? TI.tienda : ''}`); } catch (e) { B.hidden = false; B.innerHTML = `<p class="err">${escH(e.message)}</p>`; return; }
@@ -37,7 +37,7 @@ async function tiLlega() {
   B.hidden = !P.length;
   if (!P.length) { B.innerHTML = ''; return; }
   B.innerHTML = `<h3>📦 Os ha llegado de almacén: confirmad cuando lo tengáis</h3>
-    <p class="muted ti-ay">Contad lo que ha llegado. Si está todo, pulsad <b>✅ Ha llegado todo</b>. Si falta o sobra algo, cambiad el número de esa línea y pulsad <b>Confirmar</b>.</p>` +
+    <p class="muted ti-ay">Ya está en vuestro stock (lo ha enviado el almacén). Comprobad que es para vuestra tienda y contad lo que ha llegado. Si está todo, pulsad <b>✅ Ha llegado todo</b>. Si falta o sobra algo, cambiad el número de esa línea y pulsad <b>Confirmar</b>: se avisa al almacén para que lo revise.</p>` +
     P.map(p => `<div class="ti-card" data-p="${p.id}" style="border:2px solid #f39200">
       <div class="ti-h"><b>${escH(p.ref)}</b><span class="muted">enviado ${coDate(p.fecha.slice(0, 10))}</span></div>
       <table class="co-t ti-t"><thead><tr><th>Artículo</th><th class="num">Enviado</th><th class="num">Ha llegado</th></tr></thead><tbody>
@@ -61,7 +61,7 @@ async function tiLlega() {
     const enviar = async conCant => {
       const recibido = {};
       if (conCant) ins.forEach(i => recibido[i.dataset.m] = i.value === '' ? 0 : +i.value);
-      if (conCant && !confirm('¿Confirmar con estas cantidades? Lo que falta se devuelve en el sistema al almacén y se le avisa.')) return;
+      if (conCant && !confirm('¿Confirmar con estas cantidades? Se avisa al almacén de la diferencia para que la revise.')) return;
       ok.disabled = dif.disabled = true; msg.textContent = 'Guardando…';
       try {
         const r = await jpost('/api/tienda/recepcion', { t: TI.tienda, picking_id: pid, recibido: conCant ? recibido : null });

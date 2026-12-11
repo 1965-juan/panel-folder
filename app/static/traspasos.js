@@ -20,16 +20,16 @@ async function trOpen() {
   // avisos
   if (D.avisos.length) h += `<div class="tr-b" style="border:2px solid #b00020;border-radius:12px;padding:10px 12px;margin-bottom:12px;background:#fff5f5">
     <h3 style="margin:0 0 6px">⚠️ Las tiendas no tienen todo lo pedido (${D.avisos.length})</h3>
-    <p class="muted" style="margin:0 0 6px">Su stock en el sistema no cuadra. Comprobadlo y corregidlo aquí: pon cuántas tienen de verdad y pulsa <b>Corregir stock</b>. Si no hace falta, <b>Cerrar aviso</b>. Lo que no han preparado sigue pendiente en el Panel AC.</p>
-    ${tabla(D.avisos, { acc: r => alm ? `<input type="number" min="0" step="any" class="tr-real" placeholder="stock real" style="width:80px"> <button class="btn" data-av="${r.id}" data-x="fix">Corregir stock</button> <button class="lnk" data-av="${r.id}" data-x="cerrar">Cerrar aviso</button>` : '<span class="muted">lo corrige almacén</span>' })}</div>`;
+    <p class="muted" style="margin:0 0 6px">El stock ya se movió al pedirlo, pero la tienda no tenía todo. <b>Quitar del almacén</b> descuenta del almacén lo que no ha llegado. Si además quieres dejar bien la tienda, pon cuántas tienen de verdad y pulsa <b>Corregir tienda</b>. Si no hace falta nada, <b>Cerrar aviso</b>. Lo directo ya se sirvió: corrígelo en su pedido.</p>
+    ${tabla(D.avisos, { acc: r => alm ? `${r.destino === 'almacen' && r.qty > (r.qty_prep || 0) ? `<button class="btn" data-av="${r.id}" data-x="ac">Quitar del almacén ${trQ(r.qty - (r.qty_prep || 0))}</button> ` : ''}<input type="number" min="0" step="any" class="tr-real" placeholder="stock real tienda" style="width:110px"> <button class="btn ghost" data-av="${r.id}" data-x="fix">Corregir tienda</button> <button class="lnk" data-av="${r.id}" data-x="cerrar">Cerrar aviso</button>` : '<span class="muted">lo corrige almacén</span>' })}</div>`;
   // listos para recoger
   h += `<div class="tr-b" style="border:1px solid #e4e1da;border-radius:12px;padding:10px 12px;margin-bottom:12px;background:#fff">
-    <h3 style="margin:0 0 6px">✅ Preparado en las tiendas: recoger y dar por recibido (${listos.length})</h3>
-    <p class="muted" style="margin:0 0 6px">Cuando llegue al almacén, marcad lo que ha llegado y pulsad <b>📥 Recibido en almacén</b>: sale del stock de la tienda y entra en el almacén (lo de Logipaper, con su venta a Distriplus). Lo <b>directo a cliente</b>, marcadlo cuando el repartidor lo haya entregado: <b>📥 Recibido / entregado</b>.${alm ? '' : ' <b>Solo lo puede marcar el usuario almacén.</b>'}</p>
+    <h3 style="margin:0 0 6px">✅ Preparado en las tiendas: recoger y comprobar (${listos.length})</h3>
+    <p class="muted" style="margin:0 0 6px">El stock ya se movió al pedirlo. Cuando llegue al almacén (o el repartidor lo entregue si es directo a cliente), marcadlo y pulsad <b>📥 Recibido / entregado</b>: es solo la comprobación de que ha llegado.${alm ? '' : ' <b>Solo lo puede marcar el usuario almacén.</b>'}</p>
     ${listos.length ? tabla(listos, { ck: true }) + (alm ? `<p style="margin:8px 0 0"><button class="btn" id="tr-rec">📥 Recibido en almacén / entregado</button> <button class="lnk" id="tr-todos">marcar todo</button></p>` : '') : '<p class="empty">Nada preparado ahora mismo</p>'}</div>`;
   // pendientes de preparar
   h += `<div class="tr-b" style="border:1px solid #e4e1da;border-radius:12px;padding:10px 12px;margin-bottom:12px;background:#fff">
-    <h3 style="margin:0 0 6px">⏳ Pedido a las tiendas, pendiente de que lo preparen (${D.pendientes.length})</h3>
+    <h3 style="margin:0 0 6px">⏳ Pedido a las tiendas (stock ya movido), pendiente de que lo preparen (${D.pendientes.length})</h3>
     ${D.pendientes.length ? tabla(D.pendientes, { acc: r => `<button class="lnk" data-an="${r.id}">anular</button>` }) : '<p class="empty">No hay nada pendiente</p>'}</div>`;
   if (aTienda.length) h += `<div class="tr-b" style="border:1px solid #e4e1da;border-radius:12px;padding:10px 12px;margin-bottom:12px;background:#fff">
     <h3 style="margin:0 0 6px">🚚 Directo de tienda a tienda: lo da por recibido la tienda que lo recibe (${aTienda.length})</h3>${tabla(aTienda, {})}</div>`;
@@ -49,18 +49,19 @@ async function trOpen() {
   if (rec) rec.onclick = async () => {
     const ids = [...B.querySelectorAll('.tr-ck:checked')].map(c => +c.closest('tr').dataset.id);
     if (!ids.length) return alertBox('Marca lo que ha llegado');
-    if (!confirm(`¿Dar por recibido/entregado ${ids.length} línea(s)? Se mueve el stock de la tienda al almacén.`)) return;
-    rec.disabled = true; rec.textContent = 'Moviendo stock…';
-    try { const r = await jpost('/api/traspasos/recibir', { ids }); alertBox('✅ Hecho' + (r.documentos.length ? ': ' + r.documentos.join(', ') : '')); trOpen(); trContador(); }
+    if (!confirm(`¿Dar por recibido/entregado ${ids.length} línea(s)? (El stock ya se movió al pedirlo: esto es solo la comprobación.)`)) return;
+    rec.disabled = true; rec.textContent = 'Guardando…';
+    try { await jpost('/api/traspasos/recibir', { ids }); alertBox('✅ Comprobado'); trOpen(); trContador(); }
     catch (e) { alertBox(e.message); rec.disabled = false; rec.textContent = '📥 Recibido en almacén / entregado'; }
   };
   const td = $('#tr-todos'); if (td) td.onclick = () => B.querySelectorAll('.tr-ck').forEach(c => c.checked = true);
-  B.querySelectorAll('[data-an]').forEach(a => a.onclick = async () => { if (!confirm('¿Anular esta petición a la tienda?')) return;
-    try { await jpost('/api/traspasos/anular', { id: +a.dataset.an }); trOpen(); } catch (e) { alertBox(e.message); } });
+  B.querySelectorAll('[data-an]').forEach(a => a.onclick = async () => { if (!confirm('¿Anular esta petición? El material vuelve al stock de la tienda y se le avisa.')) return;
+    try { const r = await jpost('/api/traspasos/anular', { id: +a.dataset.an }); alertBox('↩️ Anulado: vuelve a la tienda con ' + r.documento); trOpen(); } catch (e) { alertBox(e.message); } });
   B.querySelectorAll('[data-av]').forEach(a => a.onclick = async () => {
     const real = a.dataset.x === 'fix' ? a.closest('tr').querySelector('.tr-real').value : null;
     if (a.dataset.x === 'fix' && real === '') return alertBox('Pon cuántas hay de verdad en la tienda');
-    try { const r = await jpost('/api/traspasos/aviso', { id: +a.dataset.av, stock_real: real }); alertBox('✅ ' + r.nota); trOpen(); trContador(); } catch (e) { alertBox(e.message); }
+    if (a.dataset.x === 'ac' && !confirm('¿Quitar del stock del almacén lo que la tienda no tenía?')) return;
+    try { const r = await jpost('/api/traspasos/aviso', { id: +a.dataset.av, stock_real: real, quitar_ac: a.dataset.x === 'ac' }); alertBox('✅ ' + r.nota); trOpen(); trContador(); } catch (e) { alertBox(e.message); }
   });
   const g = $('#tr-gcfg'); if (g) g.onclick = async () => {
     const telefonos = {}, telegram = {};
@@ -90,13 +91,13 @@ async function tiTraspasos() {
   if (B.hidden) { B.innerHTML = ''; return; }
   let h = '';
   if (P.length) h += `<h3>📦 Te piden preparar (${P.length})</h3>
-    <p class="muted ti-ay">El almacén necesita esto de vuestra tienda. Cogedlo, comprobad la cantidad (si tenéis menos, cambiad el número; si no tenéis, poned 0) y pulsad <b>Listo para recoger</b>. Dejadlo apartado con la hoja para el repartidor. <b>No lo vendáis.</b></p>
+    <p class="muted ti-ay">El almacén se lleva esto de vuestra tienda (ya está descontado de vuestro stock). Cogedlo, comprobad la cantidad (si tenéis menos, cambiad el número; si no tenéis, poned 0) y pulsad <b>Listo para recoger</b>: se avisa al almacén. Dejadlo apartado con la hoja para el repartidor. <b>No lo vendáis.</b></p>
     <table class="co-t ti-t"><thead><tr><th>Artículo</th><th class="num">Piden</th><th class="num">Preparado</th><th>Para</th><th></th></tr></thead><tbody>
     ${P.map(r => `<tr data-id="${r.id}"><td>${r.ref ? `<b>[${escH(r.ref)}]</b> ` : ''}${escH(r.producto)}</td><td class="num"><b>${trQ(r.qty)}</b></td>
       <td class="num"><input type="number" min="0" max="${r.qty}" step="any" class="tp-q" value="${r.qty}" style="width:70px"></td><td>${trPara(r)}</td><td>${trH(r.horas)}</td></tr>`).join('')}</tbody></table>
     <p><button class="ac-go" id="tp-ok">✅ Listo para recoger</button> <button class="lnk" id="tp-hoja">🖨 Hoja para el repartidor</button></p>`;
   if (L.length) h += `<h3>🚚 Os llega directo de otra tienda (${L.length})</h3>
-    <p class="muted ti-ay">Cuando el repartidor os lo dé, comprobadlo y pulsad <b>Recibido</b>: entra en vuestro stock.</p>
+    <p class="muted ti-ay">Ya está en vuestro stock. Cuando el repartidor os lo dé, comprobad que es para vosotros y que está todo, y pulsad <b>Recibido</b>.</p>
     <table class="co-t ti-t"><tbody>${L.map(r => `<tr data-id="${r.id}"><td><input type="checkbox" class="tl-ck" checked></td><td>${r.ref ? `<b>[${escH(r.ref)}]</b> ` : ''}${escH(r.producto)}</td>
       <td class="num"><b>${trQ(r.qty_prep)}</b></td><td>de ${escH(TR_N[r.tienda] || r.tienda)}</td></tr>`).join('')}</tbody></table>
     <p><button class="ac-go" id="tl-ok">📥 Recibido</button></p>`;
@@ -120,7 +121,7 @@ async function tiTraspasos() {
     const ids = [...B.querySelectorAll('.tl-ck:checked')].map(c => +c.closest('tr').dataset.id);
     if (!ids.length) return;
     tl.disabled = true;
-    try { await jpost('/api/traspasos/recibido_tienda', { t: TI ? TI.tienda : '', ids }); alertBox('✅ Recibido: ya está en vuestro stock'); tiTraspasos(); trContador(); }
+    try { await jpost('/api/traspasos/recibido_tienda', { t: TI ? TI.tienda : '', ids }); alertBox('✅ Comprobado, gracias'); tiTraspasos(); trContador(); }
     catch (e) { alertBox(e.message); tl.disabled = false; }
   };
 }

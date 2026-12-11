@@ -1,14 +1,13 @@
 """Peticiones de material a las tiendas (traspasos tienda → almacén / directo).
 
-1. Almacén o compras marcan en el Panel AC que algo se coge de una tienda (T1, T2 o Logipaper). No se mueve stock todavía:
-   se crea una PETICIÓN a esa tienda y se le avisa por WhatsApp.
-2. La tienda lo prepara en «Mi tienda» → «Listo para recoger» (o «No lo tengo» / «Solo tengo X» → aviso a almacén).
-3. Al llegar al almacén, el usuario almacén pulsa «Recibido»: sale del stock de la tienda y entra en el almacén
-   (de Logipaper, con la venta Logipaper → Distriplus). Desde ahí se sirve como siempre.
-   Directo: el repartidor lo lleva de la tienda al cliente (almacén marca «Entregado») o a otra tienda (la tienda que lo recibe
-   marca «Recibido»). En los dos casos queda el rastro como si hubiera pasado por almacén.
-4. Lo que no tienen: aviso a almacén, que corrige el stock de la tienda desde el aviso.
-Las peticiones paradas más de un día salen en rojo y se recuerdan por WhatsApp.
+Desde el 11/12/2026 el stock lo mueve SIEMPRE el almacén en el momento de pedir (como antes con el Panel AC de Odoo):
+1. Almacén o compras marcan en el Panel AC que algo se coge de una tienda (T1, T2 o Logipaper): en ese momento sale del
+   stock de la tienda y entra en el almacén (de Logipaper, con la venta Logipaper → Distriplus). Si es directo, se sirve
+   además a su destino (cliente o reposición de otra tienda). A la tienda le llega el aviso (Telegram + panel).
+2. La tienda lo prepara en «Mi tienda» → «Listo para recoger»: es solo una comprobación, no mueve stock.
+   Si no lo tiene o tiene menos → aviso a almacén, que corrige el stock desde el aviso.
+3. Almacén marca «Recibido / entregado» y la tienda destino de un directo marca «Recibido»: también solo comprobación.
+Las peticiones paradas más de un día salen en rojo y se recuerdan por Telegram.
 """
 import json
 import sqlite3
@@ -128,26 +127,53 @@ def setup(app, *, odoo, current_user, guard, data_dir, es_admin, tienda_de, nomb
         b = await request.json()
         directo = bool(b.get("directo"))
         grupo = time.strftime("%Y%m%d%H%M%S")
-        nuevas = {}
-        with lock, con() as c:
-            for it in b.get("items") or []:
-                t = LOC_TIENDA.get(int(it.get("loc") or 0))
-                q = float(it.get("qty") or 0)
-                if not t or q <= 0:
-                    continue
-                pt = (it.get("para_tienda") or "").upper().replace("TL", "T3")
-                if directo and pt == t:
-                    pt = ""
-                c.execute("""INSERT INTO pet (grupo, tienda, product_id, producto, ref, qty, qty_prep, destino, para, para_tipo, para_ref, para_tienda,
-                             estado, creado, creado_por) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
-                          (grupo, t, int(it["product_id"]), it.get("producto") or "", it.get("ref") or "", q, None, "directo" if directo else "almacen",
-                           it.get("para") or "", it.get("tipo") or "", int(it.get("id") or 0), pt, "pendiente", time.time(), u))
-                nuevas.setdefault(t, []).append(f"• {q:g} × {it.get('producto') or ''}")
-        for t, ls in nuevas.items():
-            avisar(t, f"📦 {NOMBRE[t]}: el almacén os pide que preparéis {len(ls)} artículo(s):\n" + "\n".join(ls[:25]) +
-                   ("\n(el repartidor lo lleva directo a su destino)" if directo else "\n(lo recoge el repartidor para el almacén)") +
-                   "\nMiradlo en el panel → Mi tienda → «Te piden preparar» y pulsad «Listo para recoger».")
-        return {"ok": True, "peticiones": sum(len(v) for v in nuevas.values())}
+        filas_n = []
+        for it in b.get("items") or []:
+            t = LOC_TIENDA.get(int(it.get("loc") or 0))
+            q = float(it.get("qty") or 0)
+            if not t or q <= 0:
+                continue
+            pt = (it.get("para_tienda") or "").upper().replace("TL", "T3")
+            if directo and pt == t:
+                pt = ""
+            filas_n.append({"tienda": t, "product_id": int(it["product_id"]), "producto": it.get("producto") or "", "ref": it.get("ref") or "", "qty": q,
+                            "para": it.get("para") or "", "para_tipo": it.get("tipo") or "", "para_ref": int(it.get("id") or 0), "para_tienda": pt})
+        if not filas_n:
+            raise HTTPException(400, "No hay nada que pedir a las tiendas")
+
+        def run():
+            # el almacén mueve el stock YA: de la tienda al almacén (y si es directo, del almacén a su destino)
+            por_t = {}
+            for r in filas_n:
+                por_t.setdefault(r["tienda"], []).append(r)
+            docs = []
+            for t, grupo_t in por_t.items():
+                d = a_almacen(t, [(r["product_id"], r["qty"]) for r in grupo_t],
+                              f"Panel: {'traspaso directo desde' if directo else 'material pedido a'} {NOMBRE[t]}")
+                for r in grupo_t:
+                    r["docs"] = [d]
+                    if directo:
+                        r["docs"] += servir_desde_almacen(r, r["qty"])
+                        if r["para_tipo"] == "reposicion" and r["para_tienda"] and getattr(app.state, "tienda_marcar_recibida", None):
+                            try:   # la tienda destino lo confirma en «Os llega directo»: que no se le pida otra vez en «Os ha llegado de almacén»
+                                app.state.tienda_marcar_recibida([x for x in r["docs"][1:] if x], r["para_tienda"], u)
+                            except Exception:
+                                pass
+                    docs += r["docs"]
+            nuevas = {}
+            with lock, con() as c:
+                for r in filas_n:
+                    c.execute("""INSERT INTO pet (grupo, tienda, product_id, producto, ref, qty, qty_prep, destino, para, para_tipo, para_ref, para_tienda,
+                                 estado, creado, creado_por, picking) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                              (grupo, r["tienda"], r["product_id"], r["producto"], r["ref"], r["qty"], None, "directo" if directo else "almacen",
+                               r["para"], r["para_tipo"], r["para_ref"], r["para_tienda"], "pendiente", time.time(), u, ", ".join(x for x in r["docs"] if x)))
+                    nuevas.setdefault(r["tienda"], []).append(f"• {r['qty']:g} × {r['producto']}")
+            for t, ls in nuevas.items():
+                avisar(t, f"📦 {NOMBRE[t]}: el almacén se lleva de vuestra tienda {len(ls)} artículo(s):\n" + "\n".join(ls[:25]) +
+                       ("\n(el repartidor lo lleva directo a su destino)" if directo else "\n(lo recoge el repartidor para el almacén)") +
+                       "\nYa está descontado de vuestro stock. Preparadlo y confirmadlo en el panel → Mi tienda → «Te piden preparar» → «Listo para recoger».")
+            return {"ok": True, "peticiones": len(filas_n), "documentos": [x for x in docs if x]}
+        return guard(run)
 
     # ---------- tienda ----------
     def tienda_de_u(u, t):
@@ -200,7 +226,7 @@ def setup(app, *, odoo, current_user, guard, data_dir, es_admin, tienda_de, nomb
         if ok:
             avisar("AC", f"✅ {NOMBRE[t]} tiene preparado {ok} artículo(s) para recoger.")
         if avisos:
-            avisar("AC", f"⚠️ {NOMBRE[t]} no tiene todo lo pedido:\n" + "\n".join(avisos) + "\nRevisad el stock desde el aviso del panel.")
+            avisar("AC", f"⚠️ {NOMBRE[t]} no tiene todo lo pedido (el stock ya se movió al pedirlo):\n" + "\n".join(avisos) + "\nCorregidlo desde el aviso del panel → Traspasos tiendas.")
         return {"ok": True, "preparados": ok, "avisos": len(avisos)}
 
     @app.post("/api/traspasos/recibido_tienda")
@@ -213,26 +239,14 @@ def setup(app, *, odoo, current_user, guard, data_dir, es_admin, tienda_de, nomb
         rs = [r for r in filas("estado='preparado' AND destino='directo' AND para_tienda=?", (t,)) if r["id"] in ids]
         if not rs:
             raise HTTPException(400, "No hay nada pendiente de recibir con esos datos (recarga)")
-        return guard(lambda: cerrar_directo(rs, u, "recibido"))
+        return cerrar_check(rs, u, "recibido")
 
-    def cerrar_directo(rs, u, estado):
-        hechos = []
-        por_t = {}
-        for r in rs:
-            por_t.setdefault(r["tienda"], []).append(r)
-        for t, grupo in por_t.items():
-            doc = a_almacen(t, [(r["product_id"], r["qty_prep"]) for r in grupo], f"Panel: traspaso directo desde {NOMBRE[t]}")
-            for r in grupo:
-                docs = [doc] + servir_desde_almacen(r, r["qty_prep"])
-                with lock, con() as c:
-                    c.execute("UPDATE pet SET estado=?, cerrado=?, cerrado_por=?, picking=? WHERE id=?", (estado, time.time(), u, ", ".join(d for d in docs if d), r["id"]))
-                hechos += docs
-                if r["para_tipo"] == "reposicion" and getattr(app.state, "tienda_marcar_recibida", None):
-                    try:   # la tienda destino ya lo tiene: que no se lo vuelva a pedir confirmar en «Os ha llegado de almacén»
-                        app.state.tienda_marcar_recibida([d for d in docs[1:] if d], r["para_tienda"], u)
-                    except Exception:
-                        pass
-        return {"ok": True, "documentos": [d for d in hechos if d]}
+    def cerrar_check(rs, u, estado):
+        """Solo comprobación: el stock ya lo movió el almacén al pedirlo."""
+        with lock, con() as c:
+            for r in rs:
+                c.execute("UPDATE pet SET estado=?, cerrado=?, cerrado_por=? WHERE id=?", (estado, time.time(), u, r["id"]))
+        return {"ok": True, "documentos": []}
 
     # ---------- almacén ----------
     @app.get("/api/traspasos/almacen")
@@ -272,25 +286,13 @@ def setup(app, *, odoo, current_user, guard, data_dir, es_admin, tienda_de, nomb
         if not rs:
             raise HTTPException(400, "No hay nada preparado con esos datos (recarga)")
 
-        def run():
-            al = [r for r in rs if r["destino"] == "almacen"]
-            di = [r for r in rs if r["destino"] == "directo" and r["para_tipo"] == "cliente"]
-            if any(r["destino"] == "directo" and r["para_tipo"] != "cliente" for r in rs):
-                raise HTTPException(400, "Lo directo a otra tienda lo da por recibido esa tienda")
-            docs = []
-            por_t = {}
-            for r in al:
-                por_t.setdefault(r["tienda"], []).append(r)
-            for t, grupo in por_t.items():
-                d = a_almacen(t, [(r["product_id"], r["qty_prep"]) for r in grupo], f"Panel: material pedido a {NOMBRE[t]}")
-                with lock, con() as c:
-                    for r in grupo:
-                        c.execute("UPDATE pet SET estado='recibido', cerrado=?, cerrado_por=?, picking=? WHERE id=?", (time.time(), u, d, r["id"]))
-                docs.append(d)
-            if di:
-                docs += cerrar_directo(di, u, "entregado")["documentos"]
-            return {"ok": True, "documentos": [d for d in docs if d]}
-        return guard(run)
+        if any(r["destino"] == "directo" and r["para_tipo"] != "cliente" for r in rs):
+            raise HTTPException(400, "Lo directo a otra tienda lo da por recibido esa tienda")
+        with lock, con() as c:
+            for r in rs:
+                c.execute("UPDATE pet SET estado=?, cerrado=?, cerrado_por=? WHERE id=?",
+                          ("entregado" if r["destino"] == "directo" else "recibido", time.time(), u, r["id"]))
+        return {"ok": True, "documentos": []}
 
     @app.post("/api/traspasos/aviso")
     async def aviso(request: Request):
@@ -303,20 +305,30 @@ def setup(app, *, odoo, current_user, guard, data_dir, es_admin, tienda_de, nomb
         if not r:
             raise HTTPException(404, "No existe")
 
+        def ajustar(loc, emp, nuevo_fn):
+            q = odoo.search_read("stock.quant", [("product_id", "=", r["product_id"]), ("location_id", "=", loc)], ["quantity"], company_ids=[emp], limit=1)
+            antes = q[0]["quantity"] if q else 0
+            real = max(0.0, nuevo_fn(antes))
+            if q:
+                qid = q[0]["id"]
+                odoo.call("stock.quant", "write", [emp], ids=[qid], vals={"inventory_quantity": real})
+            else:
+                qid = odoo.call("stock.quant", "create", [emp], vals_list=[{"product_id": r["product_id"], "location_id": loc, "inventory_quantity": real}])
+                qid = qid[0] if isinstance(qid, list) else qid
+            odoo.call("stock.quant", "action_apply_inventory", [emp], ids=[qid])
+            return antes, real
+
         def run():
-            nota = "aviso cerrado sin tocar el stock"
+            notas = []
+            falta = max(0.0, (r["qty"] or 0) - (r["qty_prep"] or 0))
+            if b.get("quitar_ac") and falta > 0 and r["destino"] == "almacen":
+                antes, real = ajustar(AC_LOC, DIS, lambda a: a - falta)
+                notas.append(f"almacén: quitadas {falta:g} que no llegaron ({antes:g} → {real:g})")
             if b.get("stock_real") not in (None, ""):
-                real = max(0.0, float(b["stock_real"]))
                 loc, emp = TIENDA_LOC[r["tienda"]]
-                q = odoo.search_read("stock.quant", [("product_id", "=", r["product_id"]), ("location_id", "=", loc)], ["quantity"], company_ids=[emp], limit=1)
-                if q:
-                    qid = q[0]["id"]
-                    odoo.call("stock.quant", "write", [emp], ids=[qid], vals={"inventory_quantity": real})
-                else:
-                    qid = odoo.call("stock.quant", "create", [emp], vals_list=[{"product_id": r["product_id"], "location_id": loc, "inventory_quantity": real}])
-                    qid = qid[0] if isinstance(qid, list) else qid
-                odoo.call("stock.quant", "action_apply_inventory", [emp], ids=[qid])
-                nota = f"stock de {NOMBRE[r['tienda']]} corregido a {real:g} (antes {q[0]['quantity'] if q else 0:g}) por {nombre_usuario(u)}"
+                antes, real = ajustar(loc, emp, lambda a: float(b["stock_real"]))
+                notas.append(f"stock de {NOMBRE[r['tienda']]} corregido a {real:g} (antes {antes:g})")
+            nota = ("; ".join(notas) + f" por {nombre_usuario(u)}") if notas else "aviso cerrado sin tocar el stock"
             with lock, con() as c:
                 c.execute("UPDATE pet SET aviso_cerrado=?, nota=COALESCE(nota,'') || ? WHERE id=?", (time.time(), nota, r["id"]))
             return {"ok": True, "nota": nota}
@@ -329,11 +341,31 @@ def setup(app, *, odoo, current_user, guard, data_dir, es_admin, tienda_de, nomb
         if not (es_admin(u) or u in ("almacen", "compras")):
             raise HTTPException(403, "No tienes permiso para esto")
         b = await request.json()
-        with lock, con() as c:
-            n = c.execute("UPDATE pet SET estado='anulado', cerrado=?, cerrado_por=? WHERE id=? AND estado='pendiente'", (time.time(), u, int(b["id"]))).rowcount
-        if not n:
+        r = (filas("id=? AND estado='pendiente'", (int(b["id"]),)) or [None])[0]
+        if not r:
             raise HTTPException(400, "Ya no se puede anular (ya está preparada o cerrada)")
-        return {"ok": True}
+        if r["destino"] == "directo":
+            raise HTTPException(400, "Lo directo ya se ha servido a su destino: no se puede anular desde aquí. Corrígelo en el pedido o la reposición.")
+        loc, emp = TIENDA_LOC[r["tienda"]]
+        if emp != DIS:
+            raise HTTPException(400, "Lo de Logipaper ya se ha vendido a Distriplus al pedirlo: para anularlo hay que hacer la devolución en Odoo (avisa a administración).")
+
+        def run():
+            vals = {"picking_type_id": TRASLADO_AC, "location_id": AC_LOC, "location_dest_id": loc, "company_id": DIS, "move_type": "direct",
+                    "origin": f"Panel: anulado lo pedido a {NOMBRE[r['tienda']]}",
+                    "move_ids": [[0, 0, {"product_id": r["product_id"], "product_uom_qty": r["qty"], "location_id": AC_LOC, "location_dest_id": loc,
+                                         "name": "Anulación petición a tienda", "company_id": DIS}]]}
+            pid = odoo.call("stock.picking", "create", [DIS], vals_list=[vals])
+            pid = pid[0] if isinstance(pid, list) else pid
+            odoo.call("stock.picking", "action_confirm", [DIS], ids=[pid])
+            validar_picking(pid, DIS)
+            nombre = odoo.search_read("stock.picking", [("id", "=", pid)], ["name"], company_ids=[DIS])[0]["name"]
+            with lock, con() as c:
+                c.execute("UPDATE pet SET estado='anulado', cerrado=?, cerrado_por=?, nota=COALESCE(nota,'') || ? WHERE id=?",
+                          (time.time(), u, f"anulado: vuelve a la tienda con {nombre}", r["id"]))
+            avisar(r["tienda"], f"↩️ {NOMBRE[r['tienda']]}: el almacén ya no necesita {r['qty']:g} × {r['producto']}. Vuelve a vuestro stock; no lo preparéis.")
+            return {"ok": True, "documento": nombre}
+        return guard(run)
 
     @app.post("/api/traspasos/config")
     async def config(request: Request):
@@ -374,6 +406,8 @@ def setup(app, *, odoo, current_user, guard, data_dir, es_admin, tienda_de, nomb
             return {"n": len(filas("estado='preparado' AND NOT (destino='directo' AND para_tipo!='cliente')")) +
                     len(filas("aviso IS NOT NULL AND aviso != '' AND aviso_cerrado IS NULL"))}
         return {"n": 0}
+
+    app.state.tr_avisar = avisar
 
     # ---------- recordatorios: que nada se quede parado ----------
     def bucle():

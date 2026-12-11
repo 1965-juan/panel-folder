@@ -2,6 +2,7 @@
 y los encargos de clientes hechos en la tienda, hasta que el almacén los sirve. Y el acceso a su TPV.
 """
 import datetime as dt
+import json
 import re
 import sqlite3
 import threading
@@ -377,6 +378,11 @@ def setup(app, *, odoo, current_user, scope, guard, odoo_url, tienda_de, data_di
         c = con()
         c.execute("""CREATE TABLE IF NOT EXISTS repo_recibidas (picking_id INTEGER PRIMARY KEY, tienda TEXT, picking TEXT, usuario TEXT, cuando REAL,
                      diferencias TEXT, ajuste TEXT)""")
+        for col in ("lineas TEXT", "revisado REAL", "revisado_por TEXT"):
+            try:
+                c.execute(f"ALTER TABLE repo_recibidas ADD COLUMN {col}")
+            except Exception:
+                pass
         return c
 
     def por_recibir(t):
@@ -425,32 +431,67 @@ def setup(app, *, odoo, current_user, scope, guard, odoo_url, tienda_de, data_di
                 if d:
                     dif.append(f"{l['articulo']}: enviado {l['enviado']:g}, llegado {q:g}")
                     (mas if d > 0 else menos).append((l, abs(d)))
-            hechos = []
-            for lista, desde, hacia, txt in ((menos, T["destino"], AC_STOCK, "no llegado, vuelve a almacén"), (mas, AC_STOCK, T["destino"], "llegado de más")):
-                if not lista:
-                    continue
-                vals = {"picking_type_id": TRASLADO_AC, "location_id": desde, "location_dest_id": hacia, "company_id": T["empresa"], "move_type": "direct",
-                        "origin": f"Panel: ajuste recepción {p['ref']} ({txt})",
-                        "move_ids": [[0, 0, {"product_id": l["product_id"], "product_uom_qty": q, "location_id": desde, "location_dest_id": hacia,
-                                             "name": f"Ajuste recepción {p['ref']}", "company_id": T["empresa"]}] for l, q in lista]}
-                nid = odoo.call("stock.picking", "create", [T["empresa"]], vals_list=[vals])
-                nid = nid[0] if isinstance(nid, list) else nid
-                odoo.call("stock.picking", "action_confirm", [T["empresa"]], ids=[nid])
-                for m in odoo.search_read("stock.move", [("picking_id", "=", nid)], ["product_uom_qty"], company_ids=[T["empresa"]]):
-                    odoo.call("stock.move", "write", [T["empresa"]], ids=[m["id"]], vals={"quantity": m["product_uom_qty"], "picked": True})
-                odoo.call("stock.picking", "button_validate", [T["empresa"]], ids=[nid], context={"skip_backorder": True, "skip_sms": True})
-                hechos.append(odoo.search_read("stock.picking", [("id", "=", nid)], ["name"], company_ids=[T["empresa"]])[0]["name"])
+            # el stock ya lo movió el almacén al validar: aquí solo se apunta lo que no cuadra y se avisa al almacén, que decide
             quien = str(u).upper()
             nota = (f"Recepción confirmada en {T['nombre']} desde el panel por {quien}: " +
-                    ("ha llegado todo correcto." if not dif else "con diferencias:<br>" + "<br>".join(dif) + (f"<br>Ajuste: {', '.join(hechos)}" if hechos else "")))
+                    ("ha llegado todo correcto." if not dif else "con diferencias (sin mover stock, lo revisa almacén):<br>" + "<br>".join(dif)))
             try:
                 odoo.call("stock.picking", "message_post", [T["empresa"]], ids=[pid], body=nota, message_type="comment", subtype_xmlid="mail.mt_note")
             except Exception:
                 pass
+            lineas = [{"product_id": l["product_id"], "articulo": l["articulo"], "d": q * (1 if l in [x for x, _ in mas] else -1)}
+                      for l, q in menos + mas]
             with lock, con_rec() as c:
-                c.execute("INSERT OR REPLACE INTO repo_recibidas (picking_id, tienda, picking, usuario, cuando, diferencias, ajuste) VALUES (?,?,?,?,?,?,?)",
-                          (pid, t, p["ref"], u, time.time(), "\n".join(dif), ", ".join(hechos)))
-            return {"ok": True, "diferencias": dif, "ajuste": hechos}
+                c.execute("INSERT OR REPLACE INTO repo_recibidas (picking_id, tienda, picking, usuario, cuando, diferencias, ajuste, lineas) VALUES (?,?,?,?,?,?,?,?)",
+                          (pid, t, p["ref"], u, time.time(), "\n".join(dif), "", json.dumps(lineas)))
+            if dif and getattr(app.state, "tr_avisar", None):
+                try:
+                    app.state.tr_avisar("AC", f"⚠️ {T['nombre']} ha recibido {p['ref']} con diferencias:\n" + "\n".join("• " + x for x in dif) +
+                                        "\nEl stock no se ha tocado: revisadlo en el Panel AC y ajustadlo si hace falta.")
+                except Exception:
+                    pass
+            return {"ok": True, "diferencias": dif, "ajuste": []}
+        return guard(run)
+
+    @app.post("/api/tienda/recepciones/ajustar")
+    async def recepcion_ajustar(request: Request):
+        """{picking_id, ajustar: bool}: almacén revisa una recepción con diferencias. ajustar=True mueve la diferencia
+        (lo que no llegó vuelve al almacén; lo que llegó de más sale del almacén). False = cerrar sin tocar el stock."""
+        u = current_user(request)
+        if tienda_de(u):
+            raise HTTPException(403, "Lo revisa el almacén")
+        b = await request.json()
+        with con_rec() as c:
+            r = c.execute("SELECT * FROM repo_recibidas WHERE picking_id=?", (int(b["picking_id"]),)).fetchone()
+        if not r or not r["diferencias"]:
+            raise HTTPException(404, "No hay diferencias en esa recepción")
+        if r["revisado"]:
+            raise HTTPException(400, "Ya está revisada")
+        T = TIENDAS[r["tienda"]]
+
+        def run():
+            hechos = []
+            if b.get("ajustar"):
+                ls = json.loads(r["lineas"] or "[]")
+                for signo, desde, hacia, txt in ((-1, T["destino"], AC_STOCK, "no llegado, vuelve a almacén"), (1, AC_STOCK, T["destino"], "llegado de más")):
+                    lista = [(l, abs(l["d"])) for l in ls if (l["d"] < 0) == (signo < 0) and l["d"]]
+                    if not lista:
+                        continue
+                    vals = {"picking_type_id": TRASLADO_AC, "location_id": desde, "location_dest_id": hacia, "company_id": T["empresa"], "move_type": "direct",
+                            "origin": f"Panel: ajuste recepción {r['picking']} ({txt})",
+                            "move_ids": [[0, 0, {"product_id": l["product_id"], "product_uom_qty": q, "location_id": desde, "location_dest_id": hacia,
+                                                 "name": f"Ajuste recepción {r['picking']}", "company_id": T["empresa"]}] for l, q in lista]}
+                    nid = odoo.call("stock.picking", "create", [T["empresa"]], vals_list=[vals])
+                    nid = nid[0] if isinstance(nid, list) else nid
+                    odoo.call("stock.picking", "action_confirm", [T["empresa"]], ids=[nid])
+                    for m in odoo.search_read("stock.move", [("picking_id", "=", nid)], ["product_uom_qty"], company_ids=[T["empresa"]]):
+                        odoo.call("stock.move", "write", [T["empresa"]], ids=[m["id"]], vals={"quantity": m["product_uom_qty"], "picked": True})
+                    odoo.call("stock.picking", "button_validate", [T["empresa"]], ids=[nid], context={"skip_backorder": True, "skip_sms": True})
+                    hechos.append(odoo.search_read("stock.picking", [("id", "=", nid)], ["name"], company_ids=[T["empresa"]])[0]["name"])
+            with lock, con_rec() as c:
+                c.execute("UPDATE repo_recibidas SET revisado=?, revisado_por=?, ajuste=? WHERE picking_id=?",
+                          (time.time(), u, ", ".join(hechos) or "revisado sin tocar el stock", r["picking_id"]))
+            return {"ok": True, "ajuste": hechos}
         return guard(run)
 
     def marcar_recibida(nombres, t, u):
@@ -468,7 +509,7 @@ def setup(app, *, odoo, current_user, scope, guard, odoo_url, tienda_de, data_di
         """Para almacén/administración: reposiciones que la tienda ha confirmado con diferencias."""
         current_user(request)
         with con_rec() as c:
-            rs = [dict(r) for r in c.execute("SELECT * FROM repo_recibidas WHERE diferencias != '' AND cuando >= ? ORDER BY cuando DESC",
+            rs = [dict(r) for r in c.execute("SELECT * FROM repo_recibidas WHERE diferencias != '' AND (revisado IS NULL OR cuando >= ?) ORDER BY revisado IS NOT NULL, cuando DESC",
                                              (time.time() - dias * 86400,)).fetchall()]
         return rs
 
