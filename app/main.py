@@ -3295,6 +3295,9 @@ from . import tienda as _tienda  # noqa: E402
 _tienda.setup(app, odoo=odoo, current_user=current_user, scope=scope, guard=guard, odoo_url=ODOO_URL, tienda_de=tienda_de, data_dir=DATA)
 from . import albaranes_tienda as _albt  # noqa: E402
 _albt.setup(app, odoo=odoo, current_user=current_user, guard=guard, data_dir=DATA, es_admin=es_admin, tienda_de=tienda_de)
+from . import clientes as _cli  # noqa: E402
+_cli.setup(app, odoo=odoo, current_user=current_user, guard=guard, es_admin=es_admin, modulos_de=modulos_de, tienda_de=tienda_de,
+           nombre_usuario=nombre_usuario, odoo_url=ODOO_URL)
 
 # ---------- tablero de compras (tipo Trello) ----------
 from . import tablero as _tab  # noqa: E402

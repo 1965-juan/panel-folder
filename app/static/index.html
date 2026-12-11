@@ -11,6 +11,7 @@
   <div class="brand"><span class="brand-sq"></span><span>Panel <b>Folder</b></span></div>
   <nav>
     <a class="on" href="#ventas" data-v="ventas" data-m="ventas">Ventas</a>
+    <a href="#clientes" data-v="clientes" data-m="clientes">Clientes · todo lo comprado</a>
     <a href="#dashboard" data-v="dashboard" data-m="dashboard" hidden>📊 Dashboard</a>
     <a href="#seguimiento" data-v="seguimiento" data-m="seguimiento" hidden>Correo sin atender <span class="nb" id="nb-sg" hidden></span></a>
     <a href="#web" data-v="web" data-m="web">Web <span class="nb" id="nb-web" hidden></span></a>
@@ -227,6 +228,12 @@
     <p class="muted" style="margin:0 0 10px">Material que el almacén pide a las tiendas desde el Panel AC. La tienda lo prepara; al llegar, el usuario almacén lo da por recibido y el stock pasa de la tienda al almacén. Lo que lleva más de un día parado sale en rojo.</p>
     <div id="tr-l"></div>
   </section>
+  <section id="v-cl" hidden>
+    <div class="tb-barra"><input id="cl-q" type="search" placeholder="Buscar cliente por nombre, NIF o email…" autocomplete="off">
+      <label class="muted">desde <input id="cl-desde" type="date" value="2025-11-01" onchange="CL.id && clCargar(CL.id)"></label></div>
+    <div id="cl-r"></div>
+    <div id="cl-l"></div>
+  </section>
   <section id="v-du" hidden>
     <p class="muted" style="margin:0 0 8px">Fichas que parecen el mismo artículo. Elige con cuál te quedas y pulsa <b>Juntar</b>: la otra le pasa su stock, sus códigos de barras y sus proveedores, y se archiva. Si no son el mismo, <b>No es duplicado</b> y no vuelve a salir. Manda siempre la ficha con referencia de Folder (va marcada).</p>
     <div id="du-top" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px"></div>
@@ -435,6 +442,7 @@
 <script src="/static/duplicados.js"></script>
 <script src="/static/traspasos.js"></script>
 <script src="/static/albt.js"></script>
+<script src="/static/clientes.js"></script>
 <script src="/static/tienda.js"></script>
 <script src="/static/pedidos.js"></script>
 </body>

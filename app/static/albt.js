@@ -9,7 +9,7 @@ async function albOpen() {
   const hechos = R.albaranes.filter(a => a.estado !== 'pendiente' && a.estado !== 'anulado').slice(0, 10);
   const fila = a => `<tr><td><b>${escH(a.numero)}</b><br><small class="muted">${escH(a.ticket)}</small></td><td>${escH(a.cliente)}</td><td>${escH((a.fecha || '').slice(0, 16).replace('T', ' '))}</td>
     <td class="num">${eur(a.importe)}</td><td>${a.pagado ? '✅ pagado' : '🕒 a su cuenta'}</td><td>${a.estado === 'facturado' ? '🧾 ' + escH(a.factura || '') : ''}</td>
-    <td><a class="lnk" href="/api/albt/imprimir/${a.id}" target="_blank" rel="noopener">🖨 imprimir</a>${a.estado === 'pendiente' ? ` <button class="lnk del" data-an="${a.id}">quitar</button>` : ''}</td></tr>`;
+    <td><a class="lnk" href="/api/albt/imprimir/${a.id}" target="_blank" rel="noopener">🖨 imprimir</a> <button class="lnk" data-mail="${a.pos_order_id}" data-n="${escH(a.numero)}">✉️ enviar</button>${a.estado === 'pendiente' ? ` <button class="lnk del" data-an="${a.id}">quitar</button>` : ''}</td></tr>`;
   B.innerHTML = `<h3>🧾 Albaranes de clientes con cuenta</h3>
     <p class="muted ti-ay"><b>Antes de cobrar:</b> pregunta «¿ticket o albarán?». Si es albarán, en el TPV elige el <b>cliente</b> y cobra normal (efectivo o tarjeta), o con <b>«Albarán»</b> si se lo lleva a su cuenta (solo clientes con crédito). No marques «Factura». Aparece aquí solo.<br>
     <b>Si el ticket ya está hecho</b> y luego te piden albarán: pulsa el botón y búscalo.</p>
@@ -20,6 +20,11 @@ async function albOpen() {
     ${hechos.length ? `<details><summary class="muted">Ya facturados (últimos)</summary><table class="co-t ti-t"><tbody>${hechos.map(fila).join('')}</tbody></table></details>` : ''}
     ${R.admin ? '<p><button class="lnk" id="alb-todas">📋 Administración: todos los pendientes de facturar (todas las tiendas)</button></p><div id="alb-adm"></div>' : ''}`;
   $('#alb-nuevo').onclick = albPaso;
+  B.querySelectorAll('[data-mail]').forEach(b => b.onclick = async () => {
+    const para = prompt(`Enviar el albarán ${b.dataset.n} al cliente por email (sale desde info@foldercastellon.es con el PDF).\n\nEmail del cliente:`, '');
+    if (!para) return;
+    try { const r = await jpost('/api/albaran/enviar', { pos_order_id: +b.dataset.mail, email: para }); alertBox(`✅ Enviado a ${r.para}`); } catch (e) { alertBox(e.message); }
+  });
   B.querySelectorAll('[data-an]').forEach(b => b.onclick = async () => {
     if (!confirm('¿Quitar este albarán? El ticket se queda como ticket normal.')) return;
     try { await jpost('/api/albt/anular', { id: +b.dataset.an, t }); albOpen(); } catch (e) { alertBox(e.message); }
