@@ -1,3 +1,4 @@
+import re
 """Nuevo pedido (presupuesto o pedido de cliente hecho desde el panel, como en Odoo) y buscador de Artículos
 (stock por tienda, precios y proveedores). Pensado para almacén y compras."""
 import datetime as dt
@@ -325,14 +326,19 @@ Ejemplo:
                 if b.get("avisar"):   # confirmación al cliente: el mismo aviso «pedido en preparación» que desde Ventas, saliendo de info@
                     tpl = odoo.search_read("mail.template", [("model", "=", "sale.order"), ("name", "=", "Folder - Aviso pedido en preparación")], ["id"], [emp], limit=1)
                     em = odoo.search_read("res.partner", [("id", "=", pid)], ["email"], empresas(u))
+                    otro = ",".join(e for e in re.findall(r"[\w.+\-]+@[\w\-]+\.[\w.\-]+", b.get("email") or ""))
+                    if otro:   # viene de un correo: a quien lo escribió, no al email genérico de la ficha
+                        em = [{"email": otro}]
                     if not tpl:
                         aviso = "no encuentro la plantilla del aviso en Odoo"
                     elif not em or not em[0].get("email"):
                         aviso = "el cliente no tiene email: no se ha enviado la confirmación"
                     else:
                         try:
-                            odoo.call("mail.template", "send_mail", [emp], ids=[tpl[0]["id"]], res_id=so_id, force_send=True,
-                                      email_values={"email_from": "Folder Castellón <info@foldercastellon.es>", "reply_to": "info@foldercastellon.es"})
+                            ev = {"email_from": "Folder Castellón <info@foldercastellon.es>", "reply_to": "info@foldercastellon.es"}
+                            if otro:
+                                ev.update({"email_to": otro, "recipient_ids": [], "email_cc": ""})
+                            odoo.call("mail.template", "send_mail", [emp], ids=[tpl[0]["id"]], res_id=so_id, force_send=True, email_values=ev)
                         except Exception as e:
                             aviso = f"no se pudo enviar la confirmación: {str(e)[:150]}"
             so = odoo.search_read("sale.order", [("id", "=", so_id)], ["name", "amount_untaxed", "amount_total", "state"], [emp])[0]

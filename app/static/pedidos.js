@@ -132,8 +132,12 @@ function pePinta() {
   $('#pe-vacio').hidden = !!PE.lin.length;
   const nArt = PE.lin.filter(l => l.tipo !== 'nota' && l.tipo !== 'seccion').length;
   const sgb = $('#pe-sg'); if (sgb) { sgb.hidden = !PE.sg; if (PE.sg) { sgb.innerHTML = `📥 Presupuesto para el correo de <b>${escH(PE.sg.cliente || PE.sg.de)}</b>: «${escH(PE.sg.asunto || '')}»${PE.sg.que ? ' — ' + escH(PE.sg.que) : ''} <a href="#" class="lnk" id="pe-sgx">quitar</a>`; $('#pe-sgx').onclick = e => { e.preventDefault(); PE.sg = null; peGuarda(); pePinta(); }; } }
-  $('#pe-avi').disabled = !(PE.cli && PE.cli.email);
-  $('#pe-avi-e').textContent = PE.cli ? (PE.cli.email ? `(${PE.cli.email})` : '(el cliente no tiene email)') : '';
+  const env = $('#pe-env'); env.hidden = !PE.sg;
+  if (PE.sg && !$('#pe-env-to').value) $('#pe-env-to').value = PE.sg.de || '';
+  const mailCli = PE.sg ? ($('#pe-env-to').value || PE.sg.de) : (PE.cli && PE.cli.email);
+  $('#pe-avi').disabled = !(PE.cli && mailCli);
+  $('#pe-avi-e').textContent = PE.cli ? (mailCli ? `(${mailCli})` : '(el cliente no tiene email)') : '';
+  $('#pe-pre').textContent = PE.sg && $('#pe-env-ck').checked ? '💾 Guardar presupuesto y enviárselo' : '💾 Guardar como presupuesto';
   const n = document.querySelector('.side nav a[data-v="pedidos"]');
   if (n) n.textContent = nArt ? `Nuevo pedido (${nArt})` : 'Nuevo pedido';
 }
@@ -231,22 +235,34 @@ async function peCrea(confirmar) {
   const pv = PE.lin.filter(l => l.validar).length;
   if (pv && !confirm(`Quedan ${pv} línea(s) ⚠️ por validar. Si sigues, irán como línea de texto con su descripción (sin artículo). ${confirmar ? '¿Confirmar el pedido igualmente?' : '¿Guardar el presupuesto igualmente?'}`)) return;
   const emp = $('#pe-emp'), nomEmp = emp.options[emp.selectedIndex]?.text || '';
-  const avi = confirmar && $('#pe-avi').checked && PE.cli.email;
-  if (!confirm(`¿${confirmar ? 'Crear el PEDIDO' + (avi ? ' y enviar la confirmación a ' + PE.cli.email : '') : 'Guardar el PRESUPUESTO'} de ${PE.cli.nombre} (${PE.lin.length} artículos) en ${nomEmp}?`)) return;
+  const para = PE.sg ? $('#pe-env-to').value.split(/[,;\s]+/).map(x => x.trim()).filter(x => x.includes('@')) : [];
+  const mail = para.length ? para.join(', ') : PE.cli.email;
+  const avi = confirmar && $('#pe-avi').checked && mail;
+  const envPre = !confirmar && PE.sg && $('#pe-env-ck').checked;
+  if (envPre && !para.length) return alertBox('Pon el email al que enviar el presupuesto');
+  if (!confirm(`¿${confirmar ? 'Crear el PEDIDO' + (avi ? ' y enviar la confirmación a ' + mail : '') : 'Guardar el PRESUPUESTO' + (envPre ? ' y enviárselo a ' + mail : '')} de ${PE.cli.nombre} (${PE.lin.length} artículos) en ${nomEmp}?`)) return;
   const bs = [$('#pe-pre'), $('#pe-ped')]; bs.forEach(b => b.disabled = true);
   try {
     const r = await jpost('/api/pedidos/crear', { empresa: +emp.value, partner_id: PE.cli.id, ref: $('#pe-ref').value, nota: $('#pe-nota').value, confirmar,
-      entrega: PE.dir || 0, nota_entrega: $('#pe-nent').value, avisar: confirmar && $('#pe-avi').checked && !!PE.cli.email,
+      entrega: PE.dir || 0, nota_entrega: $('#pe-nent').value, avisar: !!avi, email: para.join(','),
       lineas: PE.lin.map(l => ({ tipo: l.tipo || '', product_id: l.product_id || 0, cantidad: l.cantidad, precio: l.precio, dto: l.dto || 0, texto: l.texto || '' })) });
     $('#pe-res').innerHTML = `<div class="pe-ok"><b>✅ ${r.estado === 'sale' ? 'Pedido' : 'Presupuesto'} ${escH(r.nombre)} creado</b>${r.avisado ? ' · 📧 confirmación enviada al cliente' : ''}${r.aviso ? ' · ⚠️ ' + escH(r.aviso) : ''} · ${escH(PE.cli.nombre)} · ${eur(r.base)} + IVA = <b>${eur(r.total)}</b>
       <table class="pe-t">${r.lineas.map(l => l.nota ? `<tr><td colspan="4"><i>${escH(l.articulo)}</i></td></tr>` : `<tr><td>${escH(l.articulo)}</td><td>${+l.cantidad}</td><td>${eur(l.precio)}${l.dto ? ` −${l.dto}%` : ''}</td><td>${eur(l.subtotal)}</td></tr>`).join('')}</table>
       <a class="btn" target="_blank" rel="noopener" href="${r.odoo}">Abrir en Odoo ↗</a> <a class="btn" href="#ventas">Ver en Ventas</a></div>`;
+    if (envPre) {   // el presupuesto en PDF al que escribió el correo
+      try { await jpost(`/api/ventas/${r.id}/email?company=${r.cid}`, { tipo: 'presupuesto', para, nota: $('#pe-env-nota').value });
+        $('#pe-res').querySelector('.pe-ok b').insertAdjacentHTML('afterend', ` · 📧 enviado a ${escH(para.join(', '))}`); }
+      catch (e) { alertBox('El presupuesto está creado, pero no se pudo enviar: ' + e.message + '\nEnvíalo desde Ventas.'); }
+    }
+    $('#pe-env-to').value = ''; $('#pe-env-nota').value = '';
     if (PE.sg) { try { await jpost('/api/seg/marca', { claves: [PE.sg.clave], estado: 'hecho', nota: `${r.estado === 'sale' ? 'Pedido' : 'Presupuesto'} ${r.nombre}` }); } catch (_) { } }
     PE = { cli: null, lin: [], emp: PE.emp }; peGuarda(); $('#pe-ref').value = ''; $('#pe-nota').value = ''; $('#pe-nent').value = ''; $('#pe-hbox').hidden = true; pePinta(); peDirs();
   } catch (e) { alertBox(e.message); }
   bs.forEach(b => b.disabled = false);
 }
 $('#pe-pre').onclick = () => peCrea(false);
+$('#pe-env-ck').onchange = () => pePinta();
+$('#pe-env-to').oninput = () => { const t = $('#pe-avi-e'); if (t && PE.cli) t.textContent = `(${$('#pe-env-to').value})`; };
 $('#pe-ped').onclick = () => peCrea(true);
 
 /* ---------- Artículos ---------- */

@@ -220,6 +220,11 @@
         <p id="pe-vacio" class="muted">Añade artículos con el buscador (o desde la pestaña Artículos).</p>
         <div id="pe-hbox" class="pe-hbox" hidden></div>
         <label class="pe-av"><input type="checkbox" id="pe-avi" checked> Al crear el pedido, enviar la confirmación al cliente por email <small class="muted" id="pe-avi-e"></small></label>
+        <div id="pe-env" class="pe-av" hidden style="border:1px solid #d9cde8;border-radius:10px;padding:8px 10px;background:#faf7fd">
+          <label><input type="checkbox" id="pe-env-ck" checked> <b>📧 Enviar el presupuesto en PDF</b> a quien escribió el correo:</label>
+          <input id="pe-env-to" style="width:100%;box-sizing:border-box;margin:4px 0" placeholder="email del cliente (varios separados por coma)">
+          <textarea id="pe-env-nota" rows="2" style="width:100%;box-sizing:border-box;font:inherit" placeholder="Comentario opcional que sale encima del texto de siempre (plazo de entrega, una pregunta…)"></textarea>
+          <small class="muted">Sale desde info@foldercastellon.es. Si creas el pedido directamente, la confirmación también va a este email.</small></div>
         <div class="pe-bot"><button class="btn" id="pe-pre">💾 Guardar como presupuesto</button><button class="ac-go" id="pe-ped">✔ Crear pedido</button><button class="btn" id="pe-borra">Vaciar</button></div>
         <div id="pe-res"></div>
       </div>
