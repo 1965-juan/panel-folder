@@ -323,11 +323,13 @@ def setup(app, *, odoo, data_dir, current_user=None, es_admin=None):
         url = odoo.call(modelo, "get_portal_url", T, ids=[rid], report_type="pdf", download=True)
         if isinstance(url, list):
             url = url[0]
-        pdf = cli.get(odoo.url + url)
-        if pdf.status_code != 200 or not pdf.content.startswith(b"%PDF"):
+        from .odoo import pdf_de
+        r = cli.get(odoo.url + url)
+        contenido = pdf_de(r.content) if r.status_code == 200 else None
+        if not contenido:
             raise HTTPException(502, "No se pudo sacar el PDF ahora mismo")
         nombre = re.sub(r"[^\w\-]", "_", r[0]["name"]) + ".pdf"
-        return Response(pdf.content, media_type="application/pdf", headers={"Content-Disposition": f'inline; filename="{nombre}"'})
+        return Response(contenido, media_type="application/pdf", headers={"Content-Disposition": f'inline; filename="{nombre}"'})
 
     @app.get("/vip/api/habituales")
     def vip_habituales(request: Request):

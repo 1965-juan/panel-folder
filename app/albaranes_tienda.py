@@ -567,10 +567,11 @@ th,td{{border-bottom:1px solid #ccc;padding:5px;text-align:left}} .n{{text-align
             cid = r["empresa"] if r else 1
             url = odoo.call("account.move", "get_portal_url", [cid], ids=[mid], report_type="pdf", download=True)
             url = url[0] if isinstance(url, list) else url
-            pdf = httpx.get(odoo.url + url, timeout=60, follow_redirects=True)
-            if not pdf.content.startswith(b"%PDF"):
+            from .odoo import pdf_de
+            pdf = pdf_de(httpx.get(odoo.url + url, timeout=60, follow_redirects=True).content)
+            if not pdf:
                 raise HTTPException(502, "No se pudo sacar el PDF")
-            return Response(pdf.content, media_type="application/pdf", headers={"Content-Disposition": f'inline; filename="factura_{mid}.pdf"'})
+            return Response(pdf, media_type="application/pdf", headers={"Content-Disposition": f'inline; filename="factura_{mid}.pdf"'})
         return guard(run)
 
     def bucle():

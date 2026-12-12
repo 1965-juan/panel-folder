@@ -369,3 +369,17 @@ class DemoOdoo:
             return [{"id": 1, "date": d(-2) + " 09:12:00", "author_id": [2, "Dep. Ventas"], "body": "<p>Presupuesto creado</p>",
                      "subtype_id": [1, "Nota"], "tracking_value_ids": []}]
         return []
+
+
+def pdf_de(contenido):
+    """Odoo da la factura como PDF o como ZIP (PDF + XML de factura electrónica): devuelve el PDF."""
+    if contenido.startswith(b"%PDF"):
+        return contenido
+    if contenido[:2] == b"PK":
+        import io
+        import zipfile
+        with zipfile.ZipFile(io.BytesIO(contenido)) as z:
+            for n in z.namelist():
+                if n.lower().endswith(".pdf"):
+                    return z.read(n)
+    return None

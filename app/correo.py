@@ -710,9 +710,11 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard):
         if isinstance(url, list):
             url = url[0]
         r = web.get(odoo.url + url)
-        if r.status_code != 200 or not r.content.startswith(b"%PDF"):
+        from .odoo import pdf_de
+        pdf = pdf_de(r.content) if r.status_code == 200 else None
+        if not pdf:
             raise RuntimeError("no se pudo sacar el PDF")
-        return r.content
+        return pdf
 
     def enviar_copia(fs, para, msgid=None, quien="automático"):
         """Manda las facturas en PDF (desde info@) y lo deja anotado en cada factura."""
