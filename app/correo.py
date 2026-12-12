@@ -134,8 +134,13 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard):
         # (los albaranes se siguen pasando a mano; y nunca lo que enviamos nosotros mismos)
         pasados = 0
         if clase in ("factura_proveedor", "albaran_proveedor") and getattr(app.state, "compras_alta", None):   # también las reenviadas por nosotros: Compras descarta las que son nuestras de venta
-            for a in adj:
-                if a.get("doc_id") or not a["nombre"].lower().endswith(".pdf"):
+            pdfs = [a for a in adj if a["nombre"].lower().endswith(".pdf")]
+            # lo que no es el documento: packing list / orden de carga (Atramentum manda factura + CSV + packing list)
+            pdfs = [a for a in pdfs if not re.search(r"packing|orden.?de.?carga|hoja.?de.?carga|picking", a["nombre"], re.I)]
+            if clase == "factura_proveedor" and any(re.search(r"factura|invoice", a["nombre"], re.I) for a in pdfs):
+                pdfs = [a for a in pdfs if re.search(r"factura|invoice", a["nombre"], re.I)]   # si hay una que se llama «factura», solo esa
+            for a in pdfs:
+                if a.get("doc_id"):
                     continue
                 try:
                     a["doc_id"] = app.state.compras_alta(a["nombre"], (carpeta / a["fichero"]).read_bytes(),
