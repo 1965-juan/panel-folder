@@ -265,6 +265,35 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard, es_admin, de
         odoo.call("account.move", "write", [m[0]["company_id"][0]], ids=[mid], vals={"invoice_payment_term_id": False, "invoice_date_due": v})
         return v
 
+    # ---- paso previo: las facturas nuevas entran en el diario «Pendiente OK Juan» y pasan a «Compras» (Mayte) cuando Juan las valida ----
+    POK = "POKJ"
+    _diarios = {}
+
+    def diario(cid, pendiente):
+        k = (cid, bool(pendiente))
+        if k not in _diarios:
+            js = odoo.search_read("account.journal", [("type", "=", "purchase"), ("company_id", "=", cid)], ["code"], company_ids=[cid], order="sequence, id")
+            norm = [j["id"] for j in js if j["code"] != POK]
+            pend = [j["id"] for j in js if j["code"] == POK]
+            _diarios[(cid, False)] = norm[0] if norm else None
+            _diarios[(cid, True)] = pend[0] if pend else _diarios[(cid, False)]
+        return _diarios[k]
+
+    def ok_juan(mid, si=True):
+        """si=True: la factura (borrador) pasa al diario normal de compras → la ve Mayte. si=False: vuelve a «Pendiente OK Juan»."""
+        try:
+            m = odoo.search_read("account.move", [("id", "=", int(mid)), ("state", "=", "draft")], ["company_id", "journal_id"], company_ids=TODAS)
+            if not m:
+                return
+            cid = m[0]["company_id"][0]
+            dest = diario(cid, not si)
+            if dest and m[0]["journal_id"][0] != dest:
+                odoo.call("account.move", "write", [cid], ids=[int(mid)], vals={"journal_id": dest})
+        except Exception as e:
+            print("[compras] ok_juan", mid, e, flush=True)
+
+    app.state.compras_ok_juan = ok_juan
+
     def crear_factura_odoo(did, lec):
         """Crea la factura de proveedor en borrador en la empresa a la que va dirigido el PDF, con sus líneas, y adjunta el PDF."""
         with con() as c:
@@ -321,8 +350,7 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard, es_admin, de
             lineas.append([0, 0, {"name": "Portes", "quantity": 1, "price_unit": abs(_num(lec["portes"])), "tax_ids": [[6, 0, imp(21.0)]]}])
         if not lineas and _num(lec.get("base")):
             lineas.append([0, 0, {"name": "Según factura adjunta", "quantity": 1, "price_unit": abs(_num(lec["base"])), "tax_ids": [[6, 0, imp(21.0)]]}])
-        jr = odoo.search_read("account.journal", [("type", "=", "purchase"), ("company_id", "=", cid)], ["id"], company_ids=[cid], limit=1)
-        vals = {"move_type": "in_refund" if abono else "in_invoice", "journal_id": jr[0]["id"], "invoice_line_ids": lineas}
+        vals = {"move_type": "in_refund" if abono else "in_invoice", "journal_id": diario(cid, True), "invoice_line_ids": lineas}
         if prov:
             vals["partner_id"] = prov["id"]
         if lec.get("numero"):
@@ -539,10 +567,9 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard, es_admin, de
 
         def run():
             emp = r["empresa"] or cid
-            jr = odoo.search_read("account.journal", [("type", "=", "purchase"), ("company_id", "=", emp)], ["id"], company_ids=[emp], limit=1)
             att = odoo.call("ir.attachment", "create", [emp], vals_list=[{"name": r["nombre"], "datas": base64.b64encode(datos).decode(), "mimetype": "application/pdf"}])
             att = att[0] if isinstance(att, list) else att
-            act = odoo.call("account.journal", "create_document_from_attachment", [emp], ids=[jr[0]["id"]], attachment_ids=[att],
+            act = odoo.call("account.journal", "create_document_from_attachment", [emp], ids=[diario(emp, True)], attachment_ids=[att],
                                 context={"default_move_type": "in_invoice", "allowed_company_ids": [emp]})
             oid = (act or {}).get("res_id")
             with lock, con() as c:
@@ -1806,7 +1833,12 @@ th{{background:#f6f1fb}}tr.mal td{{background:#fdecea}}ul{{margin:4px 0;padding-
             return []
 
         def run():
-            mv = odoo.search_read("account.move", [("move_type", "in", ["in_invoice", "in_refund"]), ("state", "=", "draft")],
+            dom = [("move_type", "in", ["in_invoice", "in_refund"]), ("state", "=", "draft")]
+            if u_ == "contabilidad":   # Mayte solo ve lo que ya tiene el OK de Juan
+                pend = [diario(c_, True) for c_ in (1, 2, 4, 5) if diario(c_, True) != diario(c_, False)]
+                if pend:
+                    dom.append(("journal_id", "not in", pend))
+            mv = odoo.search_read("account.move", dom,
                                   ["partner_id", "ref", "invoice_date", "invoice_date_due", "amount_untaxed", "amount_total", "company_id",
                                    "invoice_origin", "extract_state", "create_date", "move_type", "invoice_line_ids"],
                                   company_ids=cids, order="create_date desc", limit=150)
@@ -1909,6 +1941,7 @@ th{{background:#f6f1fb}}tr.mal td{{background:#fdecea}}ul{{margin:4px 0;padding-
                 rec = {p["id"]: p["qty_received"] for p in odoo.search_read("purchase.order.line", [("id", "in", pls)], ["qty_received"], company_ids=cids)}
                 if any(l["quantity"] > rec.get((l.get("purchase_line_id") or [0])[0], 0) + 1e-6 for l in ln if l.get("purchase_line_id")):
                     raise HTTPException(400, "Almacén todavía no ha recibido todo el material de esta factura. Si ha llegado, que lo reciban en Recepciones o márcalo como recibido")
+            ok_juan(mid)
             odoo.call("account.move", "action_post", [m[0]["company_id"][0]], ids=[mid])
             with lock, con() as c:
                 c.execute("UPDATE docs SET estado='contabilizada' WHERE odoo_model='account.move' AND odoo_id=?", (mid,))
@@ -1928,6 +1961,7 @@ th{{background:#f6f1fb}}tr.mal td{{background:#fdecea}}ul{{margin:4px 0;padding-
                 c.execute("INSERT OR REPLACE INTO factura_marcas VALUES (?,?,?,?,?)", (mid, tipo, u, time.time(), b.get("nota") or ""))
             else:
                 c.execute("DELETE FROM factura_marcas WHERE move_id=?", (mid,))
+        ok_juan(mid, bool(tipo))
         return {"ok": True}
 
     @app.get("/api/compras/facturas/{mid}/pedidos")
@@ -2103,8 +2137,7 @@ th{{background:#f6f1fb}}tr.mal td{{background:#fdecea}}ul{{margin:4px 0;padding-
         m = m[0]
         if m["company_id"][0] == emp:
             return mid
-        jr = odoo.search_read("account.journal", [("type", "=", "purchase"), ("company_id", "=", emp)], ["id"], company_ids=[emp], limit=1)
-        vals = {"move_type": m["move_type"], "journal_id": jr[0]["id"], "partner_id": m["partner_id"][0], "company_id": emp}
+        vals = {"move_type": m["move_type"], "journal_id": diario(emp, True), "partner_id": m["partner_id"][0], "company_id": emp}
         if m.get("ref"):
             vals["ref"] = m["ref"]
         if m.get("invoice_date"):
@@ -2459,8 +2492,7 @@ th{{background:#f6f1fb}}tr.mal td{{background:#fdecea}}ul{{margin:4px 0;padding-
                 emp = int(b.get("empresa") or 1)
                 if emp not in (1, 4, 5):
                     raise HTTPException(400, "Elige la empresa")
-                jr = odoo.search_read("account.journal", [("type", "=", "purchase"), ("company_id", "=", emp)], ["id"], company_ids=[emp], limit=1)
-                vals = {"move_type": "in_invoice", "journal_id": jr[0]["id"], "partner_id": pid}
+                vals = {"move_type": "in_invoice", "journal_id": diario(emp, True), "partner_id": pid}
                 if numero:
                     vals["ref"] = numero
                 if fecha:
@@ -2550,8 +2582,15 @@ th{{background:#f6f1fb}}tr.mal td{{background:#fdecea}}ul{{margin:4px 0;padding-
             imp = pendiente_pos([p["id"] for p in ps])
             ps = [p for p in ps if imp.get(p["id"], 0) > 0.004]
             fac = odoo.search_read("account.move", [("move_type", "in", ["in_invoice", "in_refund"]), ("state", "=", "draft")],
-                                   ["partner_id", "ref", "invoice_date", "invoice_date_due", "amount_untaxed", "amount_total", "company_id", "invoice_origin", "move_type", "create_date"],
+                                   ["partner_id", "ref", "invoice_date", "invoice_date_due", "amount_untaxed", "amount_total", "company_id", "invoice_origin", "move_type", "create_date", "journal_id"],
                                    company_ids=TODAS, limit=500)
+            pokj = set()
+            for c_ in (1, 2, 4, 5):
+                try:
+                    if diario(c_, True) != diario(c_, False):
+                        pokj.add(diario(c_, True))
+                except Exception:
+                    pass
             con_pedido = {l["move_id"][0] for l in odoo.search_read("account.move.line", [("move_id", "in", [f["id"] for f in fac]), ("purchase_line_id", "!=", False)],
                                                                      ["move_id"], company_ids=TODAS)} if fac else set()
             atts = {a["res_id"]: a["id"] for a in odoo.search_read("ir.attachment", [("res_model", "=", "account.move"), ("res_id", "in", [f["id"] for f in fac]),
@@ -2575,7 +2614,7 @@ th{{background:#f6f1fb}}tr.mal td{{background:#fdecea}}ul{{margin:4px 0;padding-
                 prov(p["partner_id"][0])["albaranes"].append({"id": p["id"], "pedido": p["name"], "albaran": p.get("partner_ref") or "", "fecha": (p["date_order"] or "")[:10],
                                                               "base": round(imp[p["id"]], 2), "empresa_id": p["company_id"][0], "empresa": EMP_NOMBRE.get(p["company_id"][0], ""),
                                                               "recibido": p.get("receipt_status"), "dias": dias})
-            gastos, sin_prov = [], []
+            gastos, sin_prov, por_ok = [], [], []
             for f in fac:
                 mk = marcas.get(f["id"]) or {}
                 base, fuente = base_de_factura(f["id"], f["amount_untaxed"])
@@ -2584,7 +2623,9 @@ th{{background:#f6f1fb}}tr.mal td{{background:#fdecea}}ul{{margin:4px 0;padding-
                      "base": round(sg * base, 2), "base_fuente": fuente, "base_odoo": round(sg * f["amount_untaxed"], 2), "total": round(sg * f["amount_total"], 2),
                      "empresa_id": f["company_id"][0], "empresa": EMP_NOMBRE.get(f["company_id"][0], ""), "pdf": atts.get(f["id"]), "abono": sg < 0,
                      "cuadrada": f["id"] in con_pedido or mk.get("tipo") in ("pedido", "recibido", "sin_cruzar", "validada"), "marca": mk.get("tipo") or "",
-                     "pedidos": f.get("invoice_origin") or "", "proveedor": (f.get("partner_id") or [0, ""])[1]}
+                     "pedidos": f.get("invoice_origin") or "", "proveedor": (f.get("partner_id") or [0, ""])[1],
+                     "pendiente_ok": (f.get("journal_id") or [0])[0] in pokj}
+                por_ok.append(x) if x["pendiente_ok"] else None
                 otras = [m for m in dup.get(((f.get("ref") or "").strip().lower(), (f.get("partner_id") or [0])[0]), []) if m["id"] != f["id"]]
                 if otras:
                     x["duplicada"] = ", ".join((m["name"] if m["name"] and m["name"] != "/" else "otro borrador") + (" contabilizada" if m["state"] == "posted" else "") for m in otras)
@@ -2658,6 +2699,7 @@ th{{background:#f6f1fb}}tr.mal td{{background:#fdecea}}ul{{margin:4px 0;padding-
             orden = {"naranja": 0, "azul": 1, "rojo": 2, "gris": 3, "verde": 4}
             out.sort(key=lambda p: (p["entre_empresas"], orden[p["semaforo"]], -p["base_facturas"], -p["base_albaranes"]))
             return {"proveedores": out, "gastos": sorted(gastos, key=lambda f: f["fecha"] or ""), "sin_proveedor": sin_prov, "tolerancia": tolerancia(),
+                    "por_ok": sorted(por_ok, key=lambda f: (not f["cuadrada"], f["proveedor"], f["fecha"] or "")),
                     "resumen": {"albaranes": sum(len(p["albaranes"]) for p in out if not p["entre_empresas"]),
                                 "base_albaranes": round(sum(p["base_albaranes"] for p in out if not p["entre_empresas"]), 2),
                                 "facturas": sum(1 for p in out for f in p["facturas"] if not f["cuadrada"]) + len(sin_prov), "gastos": len(gastos),
@@ -2799,6 +2841,7 @@ th{{background:#f6f1fb}}tr.mal td{{background:#fdecea}}ul{{margin:4px 0;padding-
             with lock, con() as c:
                 c.execute("INSERT OR REPLACE INTO factura_marcas VALUES (?,?,?,?,?)", (nuevo, "validada", u, time.time(),
                           json.dumps({"pedido_ids": po_ids, "ajuste": ajuste, "base_factura": base_fac, "base_albaranes": base_alb})))
+            ok_juan(nuevo)
             try:
                 odoo.call("account.move", "message_post", [emp], ids=[nuevo], body=f"Cuadrada en el panel por {u} con {res.get('pedido')}: base factura {base_fac:.2f} €, "
                           f"albaranes {base_alb:.2f} €" + (f", ajuste {ajuste:+.2f} €" if ajuste else "") + (f". Vence {b.get('vence')}" if b.get("vence") else "") + ". Queda en borrador para contabilidad.")
@@ -2819,6 +2862,7 @@ th{{background:#f6f1fb}}tr.mal td{{background:#fdecea}}ul{{margin:4px 0;padding-
             poner_vence(mid, b.get("vence"))
             with lock, con() as c:
                 c.execute("INSERT OR REPLACE INTO factura_marcas VALUES (?,?,?,?,?)", (mid, "gasto", u, time.time(), "validada como gasto en el tablero"))
+            ok_juan(mid)
             return {"ok": True}
         return guard(run)
 
@@ -2890,6 +2934,7 @@ th{{background:#f6f1fb}}tr.mal td{{background:#fdecea}}ul{{margin:4px 0;padding-
                 c.execute("INSERT OR REPLACE INTO factura_marcas VALUES (?,?,?,?,?)", (mid, "sin_cruzar", u, time.time(), json.dumps({"motivo": b.get("motivo") or "", "pedido_ids": pos})))
                 for i in pos:
                     c.execute("INSERT OR REPLACE INTO po_ocultos VALUES (?,?,?)", (i, u, time.time()))
+            ok_juan(mid)
             try:
                 m = odoo.search_read("account.move", [("id", "=", mid)], ["company_id"], company_ids=TODAS)[0]
                 odoo.call("account.move", "message_post", [m["company_id"][0]], ids=[mid], body=f"Validada en el panel por {u} sin cruzar con albaranes" + (f": {b.get('motivo')}" if b.get("motivo") else "") + ". Queda en borrador para contabilidad.")

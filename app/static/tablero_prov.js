@@ -17,7 +17,7 @@ function tpPinta() {
   const lista = TP.proveedores.filter(p => TP_IC ? p.entre_empresas : !p.entre_empresas);
   if (!TP_SEL && lista.length) TP_SEL = lista[0].id;
   const sel = TP.proveedores.find(p => p.id === TP_SEL);
-  box.innerHTML = `
+  box.innerHTML = `${tpPorOk()}
   <div style="display:flex;gap:10px;flex-wrap:wrap;margin:6px 0 12px">
     ${[['Albaranes sin factura', `${R.albaranes} · ${tpEur(R.base_albaranes)}`], ['Facturas por cuadrar', R.facturas], ['Gastos por validar', R.gastos]]
       .map(([t, v]) => `<div style="background:#f3f0f7;border-radius:10px;padding:8px 14px;min-width:150px"><div class="muted" style="font-size:.85em">${t}</div><div style="font-size:1.25em;font-weight:600">${v}</div></div>`).join('')}
@@ -59,6 +59,50 @@ function tpPinta() {
   $('#tp-tol').onchange = async e => { try { await jpost('/api/compras/tablero/tolerancia', { euros: e.target.value }); TP.tolerancia = +e.target.value; tpCalc(); } catch (er) { alertBox(er.message); } };
   if (sel) { tpEventos(sel); tpEventosContab(); }
   tpEventosGastos();
+  tpEventosOk(box);
+}
+
+// ---------- paso previo: lo que espera tu OK antes de pasar a Mayte ----------
+function tpPorOk() {
+  const L = TP.por_ok || [];
+  if (!L.length) return `<div style="background:#ebfbee;border:1px solid #b2f2bb;border-radius:12px;padding:10px 14px;margin-bottom:10px">✅ <b>Nada esperando tu OK.</b> Todo lo que ha entrado ya está en los borradores de Mayte.</div>`;
+  const gid = new Set((TP.gastos || []).map(f => f.id)), prov = {};
+  TP.proveedores.forEach(p => p.facturas.forEach(f => prov[f.id] = p.id));
+  const alb = L.filter(f => !gid.has(f.id)), gas = L.filter(f => gid.has(f.id));
+  const fila = (f, botones) => `<div class="tp-ok" data-f="${f.id}" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;background:#fff;border:1px solid #e4e1da;border-left:5px solid ${f.cuadrada ? '#2b8a3e' : '#e8590c'};border-radius:8px;padding:7px 10px">
+      <div style="flex:1;min-width:220px"><b>${escH(f.proveedor || 'Sin proveedor')}</b> <span class="muted">${escH(f.numero)} · ${coDate(f.fecha)} · ${escH(f.empresa)}</span>
+        <div style="font-size:.85em">${tpEur(f.total)} ${f.cuadrada ? '<span style="color:#2b8a3e;font-weight:600">· cuadra con sus albaranes ✓</span>' : ''}${f.duplicada ? ` <span style="color:#c92a2a">· ¿duplicada? (${escH(f.duplicada)})</span>` : ''}</div></div>
+      ${tpPdf(f.pdf)} ${botones(f)}</div>`;
+  return `<div style="background:#fff8e6;border:2px solid #f59f00;border-radius:12px;padding:10px 14px;margin-bottom:12px">
+    <div style="font-size:1.05em;font-weight:700;margin-bottom:6px">📥 Esperan tu OK: ${L.length} factura(s) <span class="muted" style="font-weight:normal;font-size:.85em">— Mayte no las ve hasta que les des el OK</span></div>
+    <div style="display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:14px">
+      <div><div style="font-weight:600;margin-bottom:4px">📦 Con albaranes (${alb.length})</div>
+        <div style="display:flex;flex-direction:column;gap:6px">${alb.map(f => fila(f, x => x.cuadrada
+          ? `<button class="btn tp-okv" style="background:#2b8a3e;color:#fff">✓ OK → Mayte</button>`
+          : `<button class="btn ghost tp-okc" data-p="${prov[x.id] || ''}">⇄ Cuadrar con albaranes</button>`)).join('') || '<p class="muted">Ninguna</p>'}</div></div>
+      <div><div style="font-weight:600;margin-bottom:4px">🧾 Gastos y sin albarán (${gas.length})</div>
+        <div style="display:flex;flex-direction:column;gap:6px">${gas.map(f => fila(f, () => `<button class="btn tp-okg" style="background:#2b8a3e;color:#fff">✓ Es gasto · OK → Mayte</button>`)).join('') || '<p class="muted">Ninguna</p>'}</div></div>
+    </div></div>`;
+}
+
+function tpEventosOk(box) {
+  box.querySelectorAll('.tp-okv').forEach(b => b.onclick = async () => {
+    const id = +b.closest('.tp-ok').dataset.f; b.disabled = true;
+    try { await jpost(`/api/compras/facturas/${id}/marcar`, { tipo: 'validada' }); tpQuitaOk(id); } catch (e) { alertBox(e.message); b.disabled = false; }
+  });
+  box.querySelectorAll('.tp-okg').forEach(b => b.onclick = async () => {
+    const id = +b.closest('.tp-ok').dataset.f; b.disabled = true;
+    try { await jpost('/api/compras/tablero/gasto', { factura_id: id, vence: '' }); tpQuitaOk(id); } catch (e) { alertBox(e.message); b.disabled = false; }
+  });
+  box.querySelectorAll('.tp-okc').forEach(b => b.onclick = () => {
+    if (b.dataset.p) { TP_SEL = +b.dataset.p; TP_IC = !!(TP.proveedores.find(p => p.id === TP_SEL) || {}).entre_empresas; tpPinta(); $('#tp-det').scrollIntoView({ behavior: 'smooth' }); }
+  });
+}
+
+function tpQuitaOk(id) {
+  TP.por_ok = (TP.por_ok || []).filter(f => f.id !== id);
+  const el = document.querySelector(`.tp-ok[data-f="${id}"]`);
+  if (el) { el.style.opacity = .4; el.querySelector('div').insertAdjacentHTML('beforeend', ' <b style="color:#2b8a3e">→ enviada a Mayte</b>'); el.querySelectorAll('button').forEach(x => x.remove()); }
 }
 
 function tpDetalle(p) {
