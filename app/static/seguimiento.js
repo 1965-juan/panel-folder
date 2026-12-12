@@ -1,5 +1,5 @@
 /* ---------- Correo sin atender: lo que piden los clientes y no tiene presupuesto ni pedido en Odoo ---------- */
-let SG = null, SG_T = 'P', SG_TM = null, SG_TIPO = '', SG_CTA = '';
+let SG_DIAS = 7, SG = null, SG_T = 'P', SG_TM = null, SG_TIPO = '', SG_CTA = '';
 const SG_TABS = [['P', '📥 Sin atender'], ['R', '🔔 Recordatorios'], ['K', '💬 Contestados, sin presupuesto'], ['X', '🗄️ Archivados']];
 const sgF = s => s ? s.slice(8, 10) + '/' + s.slice(5, 7) : '';
 const sgHoy = (d = 0) => { const x = new Date(Date.now() + d * 864e5); return x.toISOString().slice(0, 10); };
@@ -12,17 +12,18 @@ async function sgBadge() {
 }
 async function sgOpen(recalcular) {
   clearTimeout(SG_TM);
-  try { SG = await api('/api/seg' + (recalcular ? '?recalcular=1' : '')); } catch (e) { $('#sg-l').innerHTML = `<p class="err">${escH(e.message)}</p>`; return; }
+  try { SG = await api('/api/seg?dias=' + (SG_DIAS || 7) + (recalcular ? '&recalcular=1' : '')); } catch (e) { $('#sg-l').innerHTML = `<p class="err">${escH(e.message)}</p>`; return; }
   sgEstado(); sgFiltros(); sgTabs(); sgLista(); sgBadge();
   if (!SG.cuentas.length && $('#sg-ctas').hidden) { $('#sg-ctas').hidden = false; sgCuentas(); }
   if ((SG.calculando || SG.lectura.leyendo) && !$('#v-sg').hidden) SG_TM = setTimeout(() => sgOpen(), 6000);
 }
 function sgEstado() {
+  setTimeout(() => { const s = $('#sg-dias'); if (s) s.onchange = () => { SG_DIAS = +s.value; $('#sg-l').innerHTML = '<p class="muted">Buscando…</p>'; sgOpen(); }; }, 0);
   const L = SG.lectura, e = $('#sg-est');
   let h = '';
   if (!SG.cuentas.length) h = `<p class="pc-aviso">Añade las cuentas de correo aquí abajo, en «Cuentas de correo».</p>`;
   else if (!SG.correos && !L.leyendo) h = `<p class="pc-aviso">Las cuentas están puestas. Pulsa <b>📥 Leer el correo desde…</b> para cargar el correo desde enero.</p>`;
-  else h = `<b>${SG.correos.toLocaleString('es-ES')}</b> correos leídos de ${SG.cuentas.length} cuentas${SG.desde ? ' desde el ' + fdate(SG.desde) : ''}. Aquí solo sale lo que un cliente pide y no tiene todavía presupuesto ni pedido en Odoo; lo que ya está presupuestado se sigue desde Ventas.`;
+  else h = `Mirando desde el <b>${fdate(SG.desde)}</b>: <select id="sg-dias">${[[7, 'última semana'], [30, 'último mes'], [400, 'todo el año']].map(([d, t]) => `<option value="${d}" ${SG.dias === d ? 'selected' : ''}>${t}</option>`).join('')}</select>. Aquí solo sale lo que un cliente pide y no tiene todavía presupuesto ni pedido en Odoo; lo que ya está presupuestado se sigue desde Ventas.`;
   if (L.leyendo) {
     const c = Object.entries(L.cuentas).map(([k, v]) => v.error ? `🔴 ${escH(k)}: ${escH(v.error)}` : `${escH(k)} ${v.leidos}/${v.total}`).join(' · ');
     h += ` <span class="bdg b-warn">⏳ ${escH(L.fase)}${L.por_clasificar && /Clasif|PDF/.test(L.fase) ? ` ${L.clasificados}/${L.por_clasificar}` : ''}</span><br><small>${c}</small>`;

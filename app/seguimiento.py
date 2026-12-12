@@ -463,7 +463,7 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard, es_admin):
             try:
                 d = ajuste("desde")
                 if d and leer_cuentas() and not EST["leyendo"]:
-                    proceso(dt.date.fromisoformat(d))
+                    proceso(dt.date.fromisoformat(ventana()) - dt.timedelta(days=2))   # solo lo reciente; lo viejo ya está leído
                 elif not CACHE["datos"] or time.time() - CACHE["t"] > 1800:
                     calcular()
             except Exception:
@@ -531,8 +531,15 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard, es_admin):
         finally:
             CACHE["calculando"] = False
 
+    def ventana():
+        """Desde cuándo se mira: la última semana (o lo que se pida con «buscar más atrás»), nunca antes de la fecha de inicio."""
+        base = ajuste("desde") or "2026-01-01"
+        dias = int(CACHE.get("dias") or 7)
+        d = (dt.date.today() - dt.timedelta(days=dias)).isoformat()
+        return max(base, d)
+
     def _calcular():
-        desde = ajuste("desde") or "2026-01-01"
+        desde = ventana()
         t0 = dt.datetime.fromisoformat(desde).timestamp()
         mias = propias()
         with con() as c:
@@ -708,8 +715,11 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard, es_admin):
     CUENTA = {"t": 0, "n": {"n": 0, "sin": 0}}
 
     @app.get("/api/seg")
-    def seg(request: Request, recalcular: int = 0):
+    def seg(request: Request, recalcular: int = 0, dias: int = 0):
         solo_admin(request)
+        if dias and dias != int(CACHE.get("dias") or 7):   # «buscar más atrás»: 7, 30 o desde el inicio
+            CACHE["dias"] = max(1, min(dias, 400))
+            recalcular = 1
         if recalcular or not CACHE["datos"]:
             if not CACHE["calculando"]:
                 threading.Thread(target=calcular, daemon=True).start()
@@ -723,7 +733,7 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard, es_admin):
             CUENTA.update(t=time.time(), n=dict(r))
         n = CUENTA["n"]
         return {"items": vivos, "avisos": avisos, "archivados": archivados[-300:], "calculado": d["calculado"], "calculando": CACHE["calculando"], "error": CACHE["error"],
-                "desde": ajuste("desde") or "", "correos": n["n"] or 0, "sin_clasificar": n["sin"] or 0, "cuentas": [c["usuario"] for c in leer_cuentas()],
+                "desde": ventana(), "dias": int(CACHE.get("dias") or 7), "correos": n["n"] or 0, "sin_clasificar": n["sin"] or 0, "cuentas": [c["usuario"] for c in leer_cuentas()],
                 "lectura": {k: EST[k] for k in ("leyendo", "fase", "cuentas", "clasificados", "por_clasificar", "error", "inicio", "fin")}, "tipos": TIPOS}
 
     @app.get("/api/seg/aviso")
