@@ -106,10 +106,11 @@ def setup(app, *, odoo, current_user, scope, guard, odoo_url):
 
     @app.post("/api/ac/revisado")
     async def ac_revisado(request: Request):
-        """{clave: 'cliente:123' | 'reposicion:456', on: bool}. Solo el usuario «compras»."""
+        """{clave: 'cliente:123' | 'reposicion:456', on: bool}. Solo «compras» y el administrador (lo que despacha él)."""
         u = current_user(request)
-        if u != "compras":
-            raise HTTPException(403, "Solo compras puede marcar las líneas como revisadas")
+        ea = getattr(app.state, "es_admin", None)
+        if u != "compras" and not (ea and ea(u)):
+            raise HTTPException(403, "Solo compras o el administrador pueden marcar las líneas como revisadas")
         b = await request.json()
         k = str(b.get("clave") or "")[:60]
         if not k:
