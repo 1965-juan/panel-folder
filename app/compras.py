@@ -2898,6 +2898,34 @@ th{{background:#f6f1fb}}tr.mal td{{background:#fdecea}}ul{{margin:4px 0;padding-
             return {"ok": True, "factura_id": nuevo, "ajuste": ajuste, "base": t["amount_untaxed"], "total": t["amount_total"], "pedido": res.get("pedido")}
         return guard(run)
 
+    @app.post("/api/compras/tablero/no_nuestra")
+    async def tablero_no_nuestra(request: Request):
+        """{factura_id, motivo}: factura que no es nuestra (p. ej. a nombre de Folder Papelerías, somos intermediarios):
+        se cancela el borrador en Odoo con una nota y se descarta en Compras. Mayte no la ve."""
+        u, _ = ctx(request, "all")
+        b = await request.json()
+        mid = int(b.get("factura_id") or 0)
+        motivo = (b.get("motivo") or "").strip()[:200] or "No es factura nuestra (va a nombre de otro: somos intermediarios)"
+
+        def run():
+            m = odoo.search_read("account.move", [("id", "=", mid), ("move_type", "in", ["in_invoice", "in_refund"])], ["state", "company_id"], TODAS)
+            if not m:
+                raise HTTPException(404, "No encuentro la factura")
+            if m[0]["state"] != "draft":
+                raise HTTPException(400, "Ya está contabilizada: eso lo tiene que anular contabilidad")
+            cid = m[0]["company_id"][0]
+            odoo.call("account.move", "button_cancel", [cid], ids=[mid])
+            try:
+                odoo.call("account.move", "message_post", [cid], ids=[mid], body=f"Cancelada desde el panel por {u}: {motivo}",
+                          message_type="comment", subtype_xmlid="mail.mt_note")
+            except Exception:
+                pass
+            with lock, con() as c:
+                c.execute("UPDATE docs SET estado='descartado', nota=? WHERE odoo_model='account.move' AND odoo_id=?", (motivo, mid))
+                c.execute("INSERT OR REPLACE INTO factura_marcas VALUES (?,?,?,?,?)", (mid, "no_nuestra", u, time.time(), motivo))
+            return {"ok": True}
+        return guard(run)
+
     @app.post("/api/compras/tablero/gasto")
     async def tablero_gasto(request: Request):
         """{factura_id, vence}: factura de gasto (sin albarán) revisada: queda en borrador, marcada y con su vencimiento."""

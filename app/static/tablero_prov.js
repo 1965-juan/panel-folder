@@ -72,7 +72,7 @@ function tpPorOk() {
   const fila = (f, botones) => `<div class="tp-ok" data-f="${f.id}" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;background:#fff;border:1px solid #e4e1da;border-left:5px solid ${f.cuadrada ? '#2b8a3e' : '#e8590c'};border-radius:8px;padding:7px 10px">
       <div style="flex:1;min-width:220px"><b>${escH(f.proveedor || 'Sin proveedor')}</b> <span class="muted">${escH(f.numero)} · ${coDate(f.fecha)} · ${escH(f.empresa)}</span>
         <div style="font-size:.85em">${tpEur(f.total)} ${f.cuadrada ? '<span style="color:#2b8a3e;font-weight:600">· cuadra con sus albaranes ✓</span>' : ''}${f.duplicada ? ` <span style="color:#c92a2a">· ¿duplicada? (${escH(f.duplicada)})</span>` : ''}</div></div>
-      ${tpPdf(f.pdf)} ${botones(f)}</div>`;
+      ${tpPdf(f.pdf)} ${botones(f)} <button class="lnk tp-nn" title="Va a nombre de otro (somos intermediarios): se cancela y Mayte no la ve">🚫 No es nuestra</button></div>`;
   return `<div style="background:#fff8e6;border:2px solid #f59f00;border-radius:12px;padding:10px 14px;margin-bottom:12px">
     <div style="font-size:1.05em;font-weight:700;margin-bottom:6px">📥 Esperan tu OK: ${L.length} factura(s) <span class="muted" style="font-weight:normal;font-size:.85em">— Mayte no las ve hasta que les des el OK</span></div>
     <div style="display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:14px">
@@ -200,12 +200,12 @@ function tpGastos() {
       <b style="min-width:200px">${escH(f.proveedor)}</b>${f.duplicada ? ` <span style="color:#c92a2a;font-weight:600">⚠️ duplicada (${escH(f.duplicada)})</span>` : ''}<span class="muted">${escH(f.numero || 'sin nº')} · ${coDate(f.fecha)} · ${escH(f.empresa)}</span>
       <span style="margin-left:auto"><b>${tpEur(f.total)}</b> <small class="muted">(base ${tpEur(f.base_odoo)})</small></span> ${tpPdf(f.pdf)}
       vence <input type="date" class="tp-gv" value="${escH(f.vence)}">
-      ${f.marca === 'gasto' ? '<span style="color:#2b8a3e;font-weight:600">✓ validada</span>' : '<button class="btn tp-gok">Validar</button>'}</div>`).join('') || '<p class="muted">Ninguna</p>'}
+      ${f.marca === 'gasto' ? '<span style="color:#2b8a3e;font-weight:600">✓ validada</span>' : '<button class="btn tp-gok">Validar</button>'} <button class="lnk tp-nn" title="Va a nombre de otro (somos intermediarios): se cancela y Mayte no la ve">🚫 No es nuestra</button></div>`).join('') || '<p class="muted">Ninguna</p>'}
     ${V.length ? `<details style="margin-top:8px"><summary class="muted" style="cursor:pointer">✓ ${V.length} gasto${V.length > 1 ? 's' : ''} ya validado${V.length > 1 ? 's' : ''}, en borrador para que contabilidad los pase (${tpEur(V.reduce((a, f) => a + f.total, 0))})</summary>
       ${V.map(f => `<div style="font-size:.88em;padding:2px 0">${escH(f.proveedor)} · ${escH(f.numero || 'sin nº')} · ${tpEur(f.total)}${f.vence ? ' · vence ' + coDate(f.vence) : ''} ${tpPdf(f.pdf)}</div>`).join('')}</details>` : ''}
     ${S.length ? `<div style="margin-top:12px;padding:8px 10px;background:#fff0f0;border-radius:8px"><b style="color:#c92a2a">⚠️ ${S.length} factura${S.length > 1 ? 's' : ''} sin proveedor</b> <small class="muted">el panel no supo de quién era: abre el PDF y elige el proveedor</small>
       ${S.map(f => `<div class="tp-sp" data-f="${f.id}" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:6px;font-size:.92em">
-        <span>${escH(f.numero || 'sin nº')} · ${coDate(f.fecha)} · ${escH(f.empresa)} · <b>${tpEur(f.total)}</b></span> ${tpPdf(f.pdf)}
+        <span>${escH(f.numero || 'sin nº')} · ${coDate(f.fecha)} · ${escH(f.empresa)} · <b>${tpEur(f.total)}</b></span> ${tpPdf(f.pdf)} <button class="lnk tp-nn">🚫 No es nuestra</button>
         <span style="position:relative"><input class="tp-spq" placeholder="Buscar proveedor por nombre o NIF…" style="width:240px"><span class="tp-sps" style="position:absolute;left:0;top:100%;background:#fff;border:1px solid #ddd;border-radius:6px;z-index:5;min-width:260px"></span></span></div>`).join('')}</div>` : ''}
   </div>`;
 }
@@ -315,3 +315,16 @@ async function tpPlazos() {
       try { const r = await jpost('/api/compras/plazos', { partner_id: pid, dias: d }); alertBox(`✅ Guardado` + (r.aplicadas ? ` · aplicado a ${r.aplicadas} borrador(es)` : '')); tpPlazos(); } catch (e) { alertBox(e.message); } };
   } catch (e) { b.innerHTML = `<p class="err">${escH(e.message)}</p>`; }
 }
+
+// «No es nuestra»: facturas a nombre de otro (somos intermediarios) -> se cancelan y Mayte no las ve
+document.addEventListener('click', async e => {
+  const b = e.target.closest('.tp-nn'); if (!b) return;
+  const fila = b.closest('[data-f]'); const id = +fila.dataset.f;
+  const motivo = prompt('¿Quitar esta factura? Se cancela en Odoo y contabilidad no la verá.\nMotivo (puedes dejarlo así):', 'No es factura nuestra: va a nombre de otro, somos intermediarios');
+  if (motivo === null) return;
+  b.disabled = true;
+  try { await jpost('/api/compras/tablero/no_nuestra', { factura_id: id, motivo });
+    fila.style.opacity = .35; fila.querySelectorAll('button,input').forEach(x => x.disabled = true); b.insertAdjacentHTML('afterend', ' <b style="color:#c92a2a">quitada</b>');
+    if (TP && TP.por_ok) TP.por_ok = TP.por_ok.filter(f => f.id !== id); }
+  catch (er) { alertBox(er.message); b.disabled = false; }
+});
