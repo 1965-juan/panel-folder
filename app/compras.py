@@ -225,7 +225,8 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard, es_admin, de
         nif = re.sub(r"[^A-Z0-9]", "", (lec.get("nif_cliente") or "").upper())
         nif = nif[2:] if nif.startswith("ES") else nif
         nom = (lec.get("cliente") or "").strip()
-        if re.search(r"DISTRIPLUS|LOGIPAPER|INGRAF|FERMASA|FOLDER", nom, re.I):
+        # «Folder Castellón» es nuestro nombre comercial; «Folder Papelerías S.A.» (la central) NO es nuestra
+        if re.search(r"DISTRIPLUS|LOGIPAPER|INGRAF|FERMASA|FOLDER\s+CASTELL", nom, re.I):
             return None
         if len(nif) < 8:
             return None   # sin NIF del destinatario no se puede saber: se trata como siempre
