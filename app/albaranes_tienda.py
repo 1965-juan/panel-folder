@@ -587,8 +587,7 @@ th,td{{border-bottom:1px solid #ccc;padding:5px;text-align:left}} .n{{text-align
         import httpx
 
         def run():
-            cid = r["empresa"] if r else 1
-            url = odoo.call("account.move", "get_portal_url", [cid], ids=[mid], report_type="pdf", download=True)
+            url = odoo.call("account.move", "get_portal_url", TODAS, ids=[mid], report_type="pdf", download=True)
             url = url[0] if isinstance(url, list) else url
             from .odoo import pdf_de
             pdf = pdf_de(httpx.get(odoo.url + url, timeout=60, follow_redirects=True).content)

@@ -66,6 +66,12 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard, es_admin):
     modelo = os.environ.get("PANEL_MODEL_RAPIDO", "claude-haiku-5-5")
     EST = {"leyendo": False, "fase": "", "cuentas": {}, "clasificados": 0, "por_clasificar": 0, "error": "", "inicio": 0, "fin": 0}
     CACHE = {"t": 0, "datos": None, "calculando": False, "error": ""}
+    cache_f = data_dir / "seguimiento_cache.json"
+    try:   # al reiniciar el panel se enseña lo último calculado mientras se vuelve a cruzar con Odoo
+        CACHE["datos"] = json.loads(cache_f.read_text(encoding="utf-8"))
+        CACHE["t"] = CACHE["datos"].get("calculado") or 0
+    except Exception:
+        pass
 
     def con():
         c = sqlite3.connect(db, timeout=30)
@@ -514,6 +520,12 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard, es_admin):
             CACHE["datos"] = _calcular()
             CACHE["t"] = time.time()
             CACHE["error"] = ""
+            try:
+                tmp = cache_f.with_suffix(".tmp")
+                tmp.write_text(json.dumps(CACHE["datos"], ensure_ascii=False, default=str), encoding="utf-8")
+                tmp.replace(cache_f)
+            except Exception as e:
+                print("[seguimiento] no se pudo guardar la caché", e, flush=True)
         except Exception as e:
             CACHE["error"] = str(e)[:300]
         finally:
@@ -693,6 +705,8 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard, es_admin):
             raise HTTPException(403, "Solo el administrador")
         return u
 
+    CUENTA = {"t": 0, "n": {"n": 0, "sin": 0}}
+
     @app.get("/api/seg")
     def seg(request: Request, recalcular: int = 0):
         solo_admin(request)
@@ -702,8 +716,12 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard, es_admin):
                 time.sleep(0.3)
         d = CACHE["datos"] or {"items": [], "calculado": 0, "desde": ajuste("desde") or "", "correos": 0}
         vivos, avisos, archivados = con_marcas(d["items"])
-        with con() as c:
-            n = c.execute("SELECT COUNT(*) n, SUM(clase IS NULL AND enviado=0 AND lista=0) sin FROM hist").fetchone()
+        # contar todo el histórico de correo tarda (tabla grande en el NAS): se guarda 10 minutos
+        if time.time() - CUENTA["t"] > 600:
+            with con() as c:
+                r = c.execute("SELECT COUNT(*) n, SUM(clase IS NULL AND enviado=0 AND lista=0) sin FROM hist").fetchone()
+            CUENTA.update(t=time.time(), n=dict(r))
+        n = CUENTA["n"]
         return {"items": vivos, "avisos": avisos, "archivados": archivados[-300:], "calculado": d["calculado"], "calculando": CACHE["calculando"], "error": CACHE["error"],
                 "desde": ajuste("desde") or "", "correos": n["n"] or 0, "sin_clasificar": n["sin"] or 0, "cuentas": [c["usuario"] for c in leer_cuentas()],
                 "lectura": {k: EST[k] for k in ("leyendo", "fase", "cuentas", "clasificados", "por_clasificar", "error", "inicio", "fin")}, "tipos": TIPOS}

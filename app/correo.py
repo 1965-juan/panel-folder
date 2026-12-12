@@ -706,7 +706,7 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard):
                      "Este es un aviso automático de recepción. Puede responder a este correo si necesita añadir algo.")
 
     def pdf_factura(fid, cid):
-        url = odoo.call("account.move", "get_portal_url", [cid], ids=[fid], report_type="pdf", download=True)
+        url = odoo.call("account.move", "get_portal_url", EMP, ids=[fid], report_type="pdf", download=True)
         if isinstance(url, list):
             url = url[0]
         r = web.get(odoo.url + url)
@@ -730,9 +730,10 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard):
                 "body_html": html_copia(fs, tiene_vip(para)), "auto_delete": False, "attachment_ids": [[6, 0, att]]}
         if msgid:
             vals["headers"] = repr({"In-Reply-To": msgid, "References": msgid})
-        r = odoo.call("mail.mail", "create", [DISTRI], vals_list=[vals])
+        cs = [DISTRI] + sorted({f["company_id"][0] for f in fs} - {DISTRI})   # los PDF están en la empresa de cada factura
+        r = odoo.call("mail.mail", "create", cs, vals_list=[vals])
         r = r[0] if isinstance(r, list) else r
-        odoo.call("mail.mail", "send", [DISTRI], ids=[r])
+        odoo.call("mail.mail", "send", cs, ids=[r])
         for f in fs:
             try:
                 odoo.call("account.move", "message_post", [f["company_id"][0]], ids=[f["id"]],
