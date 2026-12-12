@@ -46,16 +46,16 @@ $('#pe-hist').onclick = async () => {
     const por = {};
     d.articulos.forEach(a => { const k = a.ref || ('#' + a.product_id), x = por[k];
       if (!x) por[k] = { ...a };
-      else { x.veces += a.veces; x.cantidad += a.cantidad; if (a.ultima > x.ultima) Object.assign(x, { product_id: a.product_id, nombre: a.nombre, ultima: a.ultima, precio: a.precio, pvp: a.pvp }); } });
+      else { x.veces += a.veces; x.cantidad += a.cantidad; if (a.ultima > x.ultima) Object.assign(x, { product_id: a.product_id, nombre: a.nombre, ultima: a.ultima, precio: a.precio, pvp: a.pvp, dto: a.dto }); } });
     const r = Object.values(por);
     if (!r.length) { bx.innerHTML = '<p class="muted">No ha comprado nada en los últimos 12 meses.</p>'; return; }
     let orden = 'az';
     const pinta = () => {
       const l = r.slice().sort(orden === 'az' ? (a, b) => a.nombre.localeCompare(b.nombre, 'es') : orden === 'veces' ? (a, b) => b.veces - a.veces || a.nombre.localeCompare(b.nombre, 'es') : (a, b) => b.ultima.localeCompare(a.ultima));
       const q = ($('#pe-hq') ? $('#pe-hq').value : '').toLowerCase();
-      bx.querySelector('table').innerHTML = l.map(a => `<tr data-n="${escH((a.nombre + ' ' + a.ref).toLowerCase())}" ${q && !(a.nombre + ' ' + a.ref).toLowerCase().includes(q) ? 'hidden' : ''}><td><b>${escH(a.nombre)}</b><br><small class="muted">${escH(a.ref)} · ${a.veces} ${a.veces === 1 ? 'vez' : 'veces'} · ${+a.cantidad} ud. · último ${fdate(a.ultima)} a ${eur(a.precio)}</small></td>
+      bx.querySelector('table').innerHTML = l.map(a => `<tr data-n="${escH((a.nombre + ' ' + a.ref).toLowerCase())}" ${q && !(a.nombre + ' ' + a.ref).toLowerCase().includes(q) ? 'hidden' : ''}><td><b>${escH(a.nombre)}</b><br><small class="muted">${escH(a.ref)} · ${a.veces} ${a.veces === 1 ? 'vez' : 'veces'} · ${+a.cantidad} ud. · último ${fdate(a.ultima)} a ${eur(a.precio)}${a.dto ? ` −${+a.dto}%` : ''}</small></td>
         <td><button class="btn" data-p="${a.product_id}">${PE.lin.some(x => x.product_id === a.product_id) ? '✔' : '＋'}</button></td></tr>`).join('');
-      bx.querySelectorAll('[data-p]').forEach(b => b.onclick = () => { const a = r.find(x => x.product_id === +b.dataset.p); peAnade({ id: a.product_id, nombre: a.nombre, ref: a.ref, pvp: a.pvp }); b.textContent = '✔'; });
+      bx.querySelectorAll('[data-p]').forEach(b => b.onclick = () => { const a = r.find(x => x.product_id === +b.dataset.p); peAnade({ id: a.product_id, nombre: a.nombre, ref: a.ref, pvp: a.pvp, dto: a.dto || 0, ultima: a.ultima }); b.textContent = '✔'; });
       bx.querySelectorAll('[data-o]').forEach(b => b.classList.toggle('on', b.dataset.o === orden));
     };
     bx.innerHTML = `<div class="pe-hh"><b>Lo que ha comprado en 12 meses (${r.length})</b> <input id="pe-hq" type="search" placeholder="filtrar…">
@@ -81,19 +81,21 @@ function pePinta() {
   PE.lin.forEach((l, i) => {
     const tr = document.createElement('tr');
     if (l.tipo === 'nota' || l.tipo === 'seccion') {
-      tr.innerHTML = `<td colspan="3"><input class="pe-tx" style="width:100%;${l.tipo === 'seccion' ? 'font-weight:700;background:#f3f0f7' : 'font-style:italic'}" placeholder="${l.tipo === 'seccion' ? 'Título de la sección (p. ej. «Imprenta»)' : 'Nota: sale como texto en el presupuesto y el pedido'}"></td>${botones(i)}`;
+      tr.innerHTML = `<td colspan="4"><input class="pe-tx" style="width:100%;${l.tipo === 'seccion' ? 'font-weight:700;background:#f3f0f7' : 'font-style:italic'}" placeholder="${l.tipo === 'seccion' ? 'Título de la sección (p. ej. «Imprenta»)' : 'Nota: sale como texto en el presupuesto y el pedido'}"></td>${botones(i)}`;
       tr.querySelector('.pe-tx').value = l.texto || '';
     } else if (l.tipo === 'libre') {
       tr.innerHTML = `<td${l.validar ? ' style="background:#fff4e0"' : ''}><textarea class="pe-tx" rows="2" style="width:100%" placeholder="Descripción del trabajo (p. ej. 50 carteles A3 «En Nadal al teu poble 2026»)"></textarea><br>
         ${l.validar ? `<small style="color:#a35a00;font-weight:600">⚠️ por validar${l.codigo ? ' · ref. cliente ' + escH(l.codigo) : ''}</small> <a href="#" class="lnk pe-bv">🔎 buscar el artículo y cambiarlo</a>${(l.opciones || []).length ? `<select class="pe-op" style="max-width:100%;margin-top:3px"><option value="">— o elige una opción (${l.opciones.length}) —</option>${l.opciones.map((o, k) => `<option value="${k}">${escH(o.ref)} · ${escH(o.nombre.slice(0, 50))} · stock ${o.stock}</option>`).join('')}</select>` : ''}`
           : '<small class="muted">línea libre · TRABAJOS IMPRENTA</small>'}</td>
-        <td><input type="number" min="0" step="any" value="${l.cantidad}" class="pe-n"></td><td><input type="number" min="0" step="0.01" value="${l.precio ?? ''}" placeholder="precio" class="pe-p"></td>${botones(i)}`;
+        <td><input type="number" min="0" step="any" value="${l.cantidad}" class="pe-n"></td><td><input type="number" min="0" step="0.01" value="${l.precio ?? ''}" placeholder="precio" class="pe-p"></td>
+        <td><input type="number" min="0" max="100" step="0.01" value="${l.dto || ''}" placeholder="0" class="pe-d" style="width:70px"></td>${botones(i)}`;
       tr.querySelector('.pe-tx').value = l.texto || '';
     } else {
       tr.innerHTML = `<td><b></b><br><small class="muted"></small> <a href="#" class="lnk pe-cm" style="font-size:.85em">${l.texto ? '' : '💬 añadir comentario'}</a>
           <textarea class="pe-tx" rows="2" style="width:100%;margin-top:4px;${l.texto ? '' : 'display:none'}" placeholder="Comentario debajo de la línea (medidas, colores, modelo, entrega…)"></textarea></td>
         <td><input type="number" min="0" step="any" value="${l.cantidad}" class="pe-n"></td>
-        <td><input type="number" min="0" step="0.01" value="${l.precio ?? ''}" placeholder="${l.pvp ? (+l.pvp).toFixed(2) : ''}" class="pe-p"></td>${botones(i)}`;
+        <td><input type="number" min="0" step="0.01" value="${l.precio ?? ''}" placeholder="${l.pvp ? (+l.pvp).toFixed(2) : ''}" class="pe-p"></td>
+        <td><input type="number" min="0" max="100" step="0.01" value="${l.dto || ''}" placeholder="0" class="pe-d" style="width:70px">${l.dto_hist ? `<br><small class="muted" title="Descuento de la última compra">últ. ${fdate(l.dto_hist)}</small>` : ''}</td>${botones(i)}`;
       tr.querySelector('b').textContent = l.nombre; tr.querySelector('small').textContent = [l.ref, l.ref_fab].filter(Boolean).join(' · ');
       tr.querySelector('.pe-tx').value = l.texto || '';
       tr.querySelector('.pe-cm').onclick = e => { e.preventDefault(); e.target.textContent = ''; const t = tr.querySelector('.pe-tx'); t.style.display = ''; t.focus(); };
@@ -103,6 +105,7 @@ function pePinta() {
     const tx = tr.querySelector('.pe-tx'); if (tx) tx.oninput = e => { l.texto = e.target.value; peGuarda(); };
     const n = tr.querySelector('.pe-n'); if (n) n.onchange = e => { l.cantidad = +e.target.value || 0; peGuarda(); };
     const p = tr.querySelector('.pe-p'); if (p) p.onchange = e => { l.precio = e.target.value === '' ? null : +e.target.value; peGuarda(); };
+    const dd = tr.querySelector('.pe-d'); if (dd) dd.onchange = e => { l.dto = e.target.value === '' ? 0 : Math.max(0, Math.min(100, +e.target.value)); peGuarda(); };
     tr.querySelector('.pe-del').onclick = () => { PE.lin.splice(i, 1); peGuarda(); pePinta(); };
     tr.querySelector('.pe-up').onclick = () => mover(i, -1);
     tr.querySelector('.pe-dw').onclick = () => mover(i, 1);
@@ -141,9 +144,25 @@ function peAnade(a) {
   }
   const ya = PE.lin.find(l => !l.tipo && l.product_id === a.id && !l.texto);
   if (ya) ya.cantidad = (+ya.cantidad || 0) + 1;
-  else PE.lin.push({ product_id: a.id, nombre: a.nombre, ref: a.ref, ref_fab: a.ref_fab, pvp: a.pvp, cantidad: 1, precio: null });
+  else {
+    const nl = { product_id: a.id, nombre: a.nombre, ref: a.ref, ref_fab: a.ref_fab, pvp: a.pvp, cantidad: 1, precio: null, dto: a.dto || 0, dto_hist: a.dto ? a.ultima : '' };
+    PE.lin.push(nl);
+    // el descuento que se le hizo la última vez que lo compró
+    if (PE.cli && a.dto == null) api(`/api/pedidos/ultimo/${PE.cli.id}/${a.id}`).then(u => { if (u && u.dto > 0 && !nl.dto) { nl.dto = u.dto; nl.dto_hist = u.fecha; peGuarda(); pePinta(); } }).catch(() => {});
+  }
   peGuarda(); pePinta();
 }
+
+document.addEventListener('click', e => {
+  if (e.target && e.target.id === 'pe-dtoall') {
+    e.preventDefault();
+    const v = prompt('Descuento (%) para todas las líneas de artículos:', '');
+    if (v === null) return;
+    const d = Math.max(0, Math.min(100, +String(v).replace(',', '.') || 0));
+    PE.lin.forEach(l => { if (l.tipo !== 'nota' && l.tipo !== 'seccion') l.dto = d; });
+    peGuarda(); pePinta();
+  }
+});
 
 // artículo que no existe: alta rápida en Odoo (nombre, ref y precio) y al pedido; el resto se completa luego en Odoo
 function peNuevoArt(q) {
@@ -211,7 +230,7 @@ async function peCrea(confirmar) {
   try {
     const r = await jpost('/api/pedidos/crear', { empresa: +emp.value, partner_id: PE.cli.id, ref: $('#pe-ref').value, nota: $('#pe-nota').value, confirmar,
       entrega: PE.dir || 0, nota_entrega: $('#pe-nent').value, avisar: confirmar && $('#pe-avi').checked && !!PE.cli.email,
-      lineas: PE.lin.map(l => ({ tipo: l.tipo || '', product_id: l.product_id || 0, cantidad: l.cantidad, precio: l.precio, texto: l.texto || '' })) });
+      lineas: PE.lin.map(l => ({ tipo: l.tipo || '', product_id: l.product_id || 0, cantidad: l.cantidad, precio: l.precio, dto: l.dto || 0, texto: l.texto || '' })) });
     $('#pe-res').innerHTML = `<div class="pe-ok"><b>✅ ${r.estado === 'sale' ? 'Pedido' : 'Presupuesto'} ${escH(r.nombre)} creado</b>${r.avisado ? ' · 📧 confirmación enviada al cliente' : ''}${r.aviso ? ' · ⚠️ ' + escH(r.aviso) : ''} · ${escH(PE.cli.nombre)} · ${eur(r.base)} + IVA = <b>${eur(r.total)}</b>
       <table class="pe-t">${r.lineas.map(l => l.nota ? `<tr><td colspan="4"><i>${escH(l.articulo)}</i></td></tr>` : `<tr><td>${escH(l.articulo)}</td><td>${+l.cantidad}</td><td>${eur(l.precio)}${l.dto ? ` −${l.dto}%` : ''}</td><td>${eur(l.subtotal)}</td></tr>`).join('')}</table>
       <a class="btn" target="_blank" rel="noopener" href="${r.odoo}">Abrir en Odoo ↗</a> <a class="btn" href="#ventas">Ver en Ventas</a></div>`;

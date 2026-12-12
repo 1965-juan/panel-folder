@@ -204,22 +204,22 @@ Ejemplo:
             desde = (dt.date.today() - dt.timedelta(days=dias)).isoformat()
             ag = {}
 
-            def suma(prod, qty, precio, fecha, doc):
-                a = ag.setdefault(prod[0], {"product_id": prod[0], "nombre": prod[1], "veces": 0, "cantidad": 0, "ultima": "", "precio": 0, "docs": set()})
+            def suma(prod, qty, precio, fecha, doc, dto=0):
+                a = ag.setdefault(prod[0], {"product_id": prod[0], "nombre": prod[1], "veces": 0, "cantidad": 0, "ultima": "", "precio": 0, "dto": 0, "docs": set()})
                 if doc not in a["docs"]:
                     a["docs"].add(doc); a["veces"] += 1
                 a["cantidad"] += qty or 0
                 if fecha >= a["ultima"]:
-                    a["ultima"], a["precio"] = fecha, precio or 0
+                    a["ultima"], a["precio"], a["dto"] = fecha, precio or 0, dto or 0
             for l in odoo.search_read("sale.order.line", [("order_id.partner_id", "child_of", com), ("order_id.state", "=", "sale"), ("order_id.date_order", ">=", desde),
                                                          ("display_type", "=", False), ("product_id", "!=", False), ("product_id.type", "!=", "service")],
-                                      ["product_id", "product_uom_qty", "price_unit", "order_id", "create_date"], cids, limit=20000):
-                suma(l["product_id"], l["product_uom_qty"], l["price_unit"], (l.get("create_date") or "")[:10], ("so", l["order_id"][0]))
+                                      ["product_id", "product_uom_qty", "price_unit", "discount", "order_id", "create_date"], cids, limit=20000):
+                suma(l["product_id"], l["product_uom_qty"], l["price_unit"], (l.get("create_date") or "")[:10], ("so", l["order_id"][0]), l.get("discount"))
             try:
                 for l in odoo.search_read("pos.order.line", [("order_id.partner_id", "child_of", com), ("order_id.date_order", ">=", desde)],
-                                          ["product_id", "qty", "price_unit", "order_id", "create_date"], cids, limit=20000):
+                                          ["product_id", "qty", "price_unit", "discount", "order_id", "create_date"], cids, limit=20000):
                     if l.get("product_id"):
-                        suma(l["product_id"], l["qty"], l["price_unit"], (l.get("create_date") or "")[:10], ("pos", l["order_id"][0]))
+                        suma(l["product_id"], l["qty"], l["price_unit"], (l.get("create_date") or "")[:10], ("pos", l["order_id"][0]), l.get("discount"))
             except Exception:
                 pass
             out = sorted(ag.values(), key=lambda a: (-a["veces"], a["nombre"]))[:300]
@@ -231,8 +231,35 @@ Ejemplo:
                 if not r:   # ya no se vende o archivado
                     continue
                 res.append({"product_id": a["product_id"], "nombre": r["name"], "ref": r.get("default_code") or "", "veces": a["veces"],
-                            "cantidad": round(a["cantidad"], 2), "ultima": a["ultima"], "precio": a["precio"], "pvp": r.get("lst_price") or 0})
+                            "cantidad": round(a["cantidad"], 2), "ultima": a["ultima"], "precio": a["precio"], "dto": round(a["dto"] or 0, 2),
+                            "pvp": r.get("lst_price") or 0})
             return {"articulos": res, "dias": dias}
+        return guard(run)
+
+    @app.get("/api/pedidos/ultimo/{pid}/{product_id}")
+    def ultimo(pid: int, product_id: int, request: Request):
+        """Última vez que el cliente compró ese artículo (pedido o ticket): precio y descuento que se le hizo."""
+        u = current_user(request)
+
+        def run():
+            cids = empresas(u)
+            p = odoo.search_read("res.partner", [("id", "=", pid)], ["commercial_partner_id"], cids)
+            if not p:
+                return {}
+            com = p[0]["commercial_partner_id"][0]
+            mejor = {}
+            for l in odoo.search_read("sale.order.line", [("order_id.partner_id", "child_of", com), ("order_id.state", "=", "sale"), ("product_id", "=", product_id)],
+                                      ["price_unit", "discount", "create_date"], cids, limit=1, order="id desc"):
+                mejor = {"precio": l["price_unit"], "dto": l.get("discount") or 0, "fecha": (l.get("create_date") or "")[:10]}
+            try:
+                for l in odoo.search_read("pos.order.line", [("order_id.partner_id", "child_of", com), ("product_id", "=", product_id)],
+                                          ["price_unit", "discount", "create_date"], cids, limit=1, order="id desc"):
+                    f = (l.get("create_date") or "")[:10]
+                    if f > mejor.get("fecha", ""):
+                        mejor = {"precio": l["price_unit"], "dto": l.get("discount") or 0, "fecha": f}
+            except Exception:
+                pass
+            return mejor
         return guard(run)
 
     @app.post("/api/pedidos/crear")
@@ -274,6 +301,8 @@ Ejemplo:
                 v = {"product_id": GENERICO if t == "libre" else int(l["product_id"]), "product_uom_qty": float(l["cantidad"]), "sequence": 10 + i}
                 if l.get("precio") not in (None, ""):
                     v["price_unit"] = float(l["precio"])
+                if l.get("dto") not in (None, "") and float(l["dto"] or 0):
+                    v["discount"] = max(0.0, min(100.0, float(l["dto"])))
                 if t == "libre":
                     v["name"] = txt
                 elif txt:   # comentario debajo del artículo (sale en el presupuesto, el pedido y la factura)
