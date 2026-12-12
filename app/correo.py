@@ -220,7 +220,7 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard):
                 c.execute("UPDATE mensajes SET clase='publicidad', urgencia='baja', resumen=?, que_hacer='', estado='hecho' WHERE id=?",
                           ("Boletín o publicidad (apartado sin pasar por Claude)", mid))
             return {"ok": True, "id": mid, "publicidad": True}
-        threading.Thread(target=clasificar, args=(mid,), daemon=True).start()
+        threading.Thread(target=clasificar_y_responder, args=(mid,), daemon=True).start()
         return {"ok": True, "id": mid}
 
     BAJA = re.compile(r"darse de baja|darte de baja|date de baja|cancelar (la |tu )?suscripci|anular (la )?suscripci|unsubscribe|"
@@ -465,6 +465,105 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard):
             except Exception:
                 pass
         return {"ok": True, "n": len(ids)}
+
+    # ---------- respuesta automática de «hemos recibido su correo» (pedidos y presupuestos de clientes) ----------
+    LOGO = "https://www.foldercastellon.com/web/image/website/1/logo"
+    AUTO_TXT = {
+        "pedido": ("Hemos recibido su pedido · Folder Castellón", "PEDIDO RECIBIDO", "#2b8a3e", "Hemos recibido su pedido",
+                   ["Estimado/a cliente:", "Le confirmamos que su correo con el pedido <b>ha llegado correctamente</b>. Ya lo estamos revisando para pasarlo a preparación.",
+                    "Si tenemos alguna duda sobre algún artículo o cantidad, nos pondremos en contacto con usted. En cuanto el pedido esté en marcha le enviaremos la confirmación con el detalle de los artículos."]),
+        "presupuesto": ("Hemos recibido su solicitud de presupuesto · Folder Castellón", "SOLICITUD DE PRESUPUESTO", "#F39200", "Hemos recibido su solicitud de presupuesto",
+                        ["Estimado/a cliente:", "Le confirmamos que su solicitud <b>ha llegado correctamente</b>. La hemos pasado al departamento que corresponde y <b>en breve le responderemos</b> con nuestra propuesta.",
+                         "Si necesitamos algún dato más (medidas, cantidades, colores, plazos…), nos pondremos en contacto con usted."]),
+    }
+
+    def asunto_base(a):
+        a = re.sub(r"^\s*((re|rv|fw|fwd|reenv[ií]o|respuesta)\s*:\s*)+", "", a or "", flags=re.I)
+        return re.sub(r"\s+", " ", a).strip().lower()[:150]
+
+    def html_auto(clase, asunto, fecha):
+        t = AUTO_TXT[clase]
+        ps = "".join(f'<p style="margin:0 0 14px">{p}</p>' for p in t[4])
+        import html as _h
+        return f"""<div style="background:#f3f1f4;padding:24px 12px;font-family:Arial,Helvetica,sans-serif">
+ <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:600px;margin:0 auto;background:#ffffff;border-radius:10px;overflow:hidden;border:1px solid #e6e6e6">
+  <tr><td style="padding:22px 28px 14px;border-bottom:4px solid #F39200"><img src="{LOGO}" alt="Folder Castellón" style="height:60px"></td></tr>
+  <tr><td style="padding:26px 28px 8px;color:#333333;font-size:15px;line-height:1.55">
+    <div style="display:inline-block;background:{t[2]};color:#fff;font-size:12px;font-weight:bold;letter-spacing:.5px;padding:4px 10px;border-radius:12px;margin-bottom:14px">{t[1]}</div>
+    <h1 style="font-size:21px;color:#5B2D82;margin:0 0 16px">{t[3]}</h1>
+    {ps}
+    <div style="background:#f3f1f4;border-left:4px solid #5B2D82;border-radius:6px;padding:10px 14px;margin:6px 0 18px;font-size:13px;color:#666666">
+      <b style="color:#333">Su correo:</b> «{_h.escape(asunto or "(sin asunto)")}»<br>Recibido el {fecha}</div>
+    <p style="margin:0 0 4px">Gracias por confiar en nosotros.</p>
+    <p style="margin:0 0 22px"><b style="color:#5B2D82">Folder Castellón</b></p>
+  </td></tr>
+  <tr><td style="background:#5B2D82;color:#ffffff;padding:16px 28px;font-size:12.5px;line-height:1.6">
+    <b>Folder Castellón</b> · Mucho más que papelería<br>
+    &#9742; 964 27 04 31 &nbsp;·&nbsp; WhatsApp 673 10 96 93 &nbsp;·&nbsp; info@foldercastellon.es &nbsp;·&nbsp; <span style="color:#F39200">www.foldercastellon.com</span></td></tr>
+  <tr><td style="padding:10px 28px;font-size:11px;color:#888888;text-align:center">Este es un aviso automático de recepción. Puede responder a este correo si necesita añadir o cambiar algo.</td></tr>
+ </table></div>"""
+
+    def auto_respuesta(mid):
+        with con() as c:
+            c.execute("CREATE TABLE IF NOT EXISTS auto_resp (clave TEXT PRIMARY KEY, mid TEXT, para TEXT, clase TEXT, cuando REAL, estado TEXT)")
+            m = c.execute("SELECT * FROM mensajes WHERE id=?", (mid,)).fetchone()
+        if not m or m["clase"] not in AUTO_TXT or m["estado"] == "hecho" or (m["pedido"] or ""):
+            return
+        de = (m["de"] or "").strip().lower()
+        if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[a-z]{2,}", de) or propio(de) or re.search(r"no-?reply|noreply|mailer-daemon|postmaster|notific", de):
+            return
+        if "@" not in (m["cuenta"] or "@"):   # WhatsApp, llamadas…: solo correos
+            return
+        if re.match(r"^\s*(re|rv)\s*:", m["asunto"] or "", re.I):   # respuesta dentro de una conversación ya abierta
+            return
+        clave = de + "|" + asunto_base(m["asunto"])
+        with lock, con() as c:
+            if c.execute("SELECT 1 FROM auto_resp WHERE clave=? AND cuando > ?", (clave, time.time() - 30 * 86400)).fetchone():
+                return
+            c.execute("INSERT OR REPLACE INTO auto_resp VALUES (?,?,?,?,?,?)", (clave, mid, de, m["clase"], time.time(), "enviando"))
+        try:
+            fecha = time.strftime("%d/%m/%Y a las %H:%M", time.localtime(m["recibido"] or time.time()))
+            asunto = AUTO_TXT[m["clase"]][0]
+            vals = {"subject": asunto, "email_from": "Folder Castellón <info@foldercastellon.es>", "reply_to": "info@foldercastellon.es",
+                    "email_to": de, "body_html": html_auto(m["clase"], m["asunto"], fecha), "auto_delete": False}
+            if m["msgid"]:
+                vals["headers"] = repr({"In-Reply-To": m["msgid"], "References": m["msgid"], "Auto-Submitted": "auto-replied"})
+            r = odoo.call("mail.mail", "create", [DISTRI], vals_list=[vals])
+            r = r[0] if isinstance(r, list) else r
+            odoo.call("mail.mail", "send", [DISTRI], ids=[r])
+            est = "enviado"
+        except Exception as e:
+            est = f"error: {e}"[:200]
+            print("[correo] respuesta automática", mid, e, flush=True)
+        with lock, con() as c:
+            c.execute("UPDATE auto_resp SET estado=? WHERE clave=?", (est, clave))
+
+    @app.post("/api/correo/auto_prueba")
+    async def auto_prueba(request: Request):
+        """{clase, para}: manda una respuesta automática de prueba a una dirección nuestra."""
+        current_user(request)
+        b = await request.json()
+        para = (b.get("para") or "info@foldercastellon.es").strip().lower()
+        if not propio(para):
+            raise HTTPException(400, "Las pruebas solo a direcciones nuestras")
+        cl = b.get("clase") if b.get("clase") in AUTO_TXT else "pedido"
+
+        def run():
+            vals = {"subject": "[PRUEBA] " + AUTO_TXT[cl][0], "email_from": "Folder Castellón <info@foldercastellon.es>", "reply_to": "info@foldercastellon.es",
+                    "email_to": para, "body_html": html_auto(cl, "Pedido material oficina diciembre", time.strftime("%d/%m/%Y a las %H:%M")), "auto_delete": False,
+                    "headers": repr({"Auto-Submitted": "auto-replied"})}
+            r = odoo.call("mail.mail", "create", [DISTRI], vals_list=[vals])
+            r = r[0] if isinstance(r, list) else r
+            odoo.call("mail.mail", "send", [DISTRI], ids=[r])
+            return {"ok": True, "para": para}
+        return guard(run)
+
+    def clasificar_y_responder(mid):
+        clasificar(mid)
+        try:
+            auto_respuesta(mid)
+        except Exception as e:
+            print("[correo] auto_respuesta", e, flush=True)
 
     PROPIOS = ("foldercastellon.es", "foldercastellon.com", "foldercs.es", "distripluslevante.es", "logipaper", "ingraf")
 
