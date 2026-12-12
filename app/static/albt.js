@@ -9,21 +9,29 @@ async function albOpen() {
   const hechos = R.albaranes.filter(a => a.estado !== 'pendiente' && a.estado !== 'anulado').slice(0, 10);
   const fila = a => `<tr><td><b>${escH(a.numero)}</b><br><small class="muted">${escH(a.ticket)}</small></td><td>${escH(a.cliente)}</td><td>${escH((a.fecha || '').slice(0, 16).replace('T', ' '))}</td>
     <td class="num">${eur(a.importe)}</td><td>${a.pagado ? '✅ pagado' : '🕒 a su cuenta'}</td><td>${a.estado === 'facturado' ? '🧾 ' + escH(a.factura || '') : ''}</td>
-    <td><a class="lnk" href="/api/albt/imprimir/${a.id}" target="_blank" rel="noopener">🖨 imprimir</a> <button class="lnk" data-mail="${a.pos_order_id}" data-n="${escH(a.numero)}">✉️ enviar</button>${a.estado === 'pendiente' ? ` <button class="lnk del" data-an="${a.id}">quitar</button>` : ''}</td></tr>`;
+    <td><a class="lnk" href="/api/albt/imprimir/${a.id}" target="_blank" rel="noopener">🖨 imprimir</a> <button class="lnk" data-mail="${a.pos_order_id}" data-n="${escH(a.numero)}">✉️ enviar</button>${a.estado === 'pendiente' && a.pagado ? ` <button class="lnk" data-fa="${a.id}" data-n="${escH(a.numero)}">🧾 Factura ahora</button>` : ''}${a.factura_id ? ` <a class="lnk" href="/api/albt/factura_pdf/${a.factura_id}" target="_blank" rel="noopener">📄 factura PDF</a>` : ''}${a.estado === 'pendiente' ? ` <button class="lnk del" data-an="${a.id}">quitar</button>` : ''}</td></tr>`;
   B.innerHTML = `<h3>🧾 Albaranes de clientes con cuenta</h3>
-    <p class="muted ti-ay"><b>Antes de cobrar:</b> pregunta «¿ticket o albarán?». Si es albarán, en el TPV elige el <b>cliente</b> y cobra normal (efectivo o tarjeta), o con <b>«Albarán»</b> si se lo lleva a su cuenta (solo clientes con crédito). No marques «Factura». Aparece aquí solo.<br>
+    <p class="muted ti-ay"><b>Antes de cobrar:</b> pregunta «¿ticket o albarán?». Si es albarán, en el TPV elige el <b>cliente</b> y cobra normal (efectivo o tarjeta), o con <b>«Albarán»</b> si se lo lleva a su cuenta (solo clientes con crédito). Aparece aquí solo.<br>
+    <b>¿Quiere la factura ya?</b> Si ha pagado, pulsa <b>«🧾 Factura ahora»</b> en su albarán de esta lista: sale la factura para imprimir o mandar por email. Si va a su cuenta, se le factura a final de mes.<br>
     <b>Si el ticket ya está hecho</b> y luego te piden albarán: pulsa el botón y búscalo.</p>
     <button class="ac-go" id="alb-nuevo">➕ Pasar un ticket ya hecho a albarán</button>
     <div id="alb-paso" class="ti-paso" hidden></div>
     ${pend.length ? `<table class="co-t ti-t" style="margin-top:8px"><thead><tr><th>Albarán</th><th>Cliente</th><th>Fecha</th><th class="num">Importe</th><th>Pago</th><th></th><th></th></tr></thead><tbody>${pend.map(fila).join('')}</tbody></table>`
       : '<p class="muted">No hay albaranes pendientes de facturar.</p>'}
     ${hechos.length ? `<details><summary class="muted">Ya facturados (últimos)</summary><table class="co-t ti-t"><tbody>${hechos.map(fila).join('')}</tbody></table></details>` : ''}
-    ${R.admin ? '<p><button class="lnk" id="alb-todas">📋 Administración: todos los pendientes de facturar (todas las tiendas)</button></p><div id="alb-adm"></div>' : ''}`;
+    ${R.admin ? '<p><a class="lnk" href="#fmes">📋 Administración: facturar fin de mes (todas las tiendas)</a></p>' : ''}`;
   $('#alb-nuevo').onclick = albPaso;
   B.querySelectorAll('[data-mail]').forEach(b => b.onclick = async () => {
     const para = prompt(`Enviar el albarán ${b.dataset.n} al cliente por email (sale desde info@foldercastellon.es con el PDF).\n\nEmail del cliente:`, '');
     if (!para) return;
     try { const r = await jpost('/api/albaran/enviar', { pos_order_id: +b.dataset.mail, email: para }); alertBox(`✅ Enviado a ${r.para}`); } catch (e) { alertBox(e.message); }
+  });
+  B.querySelectorAll('[data-fa]').forEach(b => b.onclick = async () => {
+    if (!confirm(`¿Hacer ahora la factura del albarán ${b.dataset.n}? Sale a nombre del cliente y ya cobrada.`)) return;
+    b.disabled = true; b.textContent = 'Facturando…';
+    try { const r = await jpost('/api/albt/factura_ahora', { id: +b.dataset.fa, t });
+      alertBox(`✅ Factura ${r.factura} hecha. Pulsa «📄 factura PDF» para imprimirla, o «✉️ enviar» para mandársela.`); albOpen(); }
+    catch (e) { alertBox(e.message); b.disabled = false; b.textContent = '🧾 Factura ahora'; }
   });
   B.querySelectorAll('[data-an]').forEach(b => b.onclick = async () => {
     if (!confirm('¿Quitar este albarán? El ticket se queda como ticket normal.')) return;
@@ -96,5 +104,52 @@ async function albAdmin() {
     const ids = [...B.querySelectorAll('.alb-ck:checked')].map(i => +i.value), f = $('#alb-fn').value.trim();
     if (!ids.length || !f) return alertBox('Elige los albaranes y pon el número de factura');
     try { await jpost('/api/albt/facturado', { ids, factura: f }); albOpen(); } catch (e) { alertBox(e.message); }
+  };
+}
+
+/* ---------- Facturar fin de mes: por cliente, tickets de tienda pasados a albarán + albaranes de pedidos ---------- */
+let FM = { emp: 1 };
+async function fmOpen() {
+  const B = $('#fm'); B.innerHTML = '<p class="muted">Cargando…</p>';
+  let L; try { L = await api('/api/albt/fmes?empresa=' + FM.emp); } catch (e) { B.innerHTML = `<p class="err">${escH(e.message)}</p>`; return; }
+  B.innerHTML = `<div class="tb-barra"><select id="fm-emp"><option value="1" ${FM.emp === 1 ? 'selected' : ''}>Distriplus</option><option value="4" ${FM.emp === 4 ? 'selected' : ''}>Logipaper</option></select>
+      <input id="fm-q" type="search" placeholder="Otro cliente (nombre o NIF): ver lo que tiene pendiente" autocomplete="off" style="flex:1"></div><div id="fm-sug"></div>
+    <p class="muted">Clientes con <b>tickets de tienda pasados a albarán</b> sin facturar. Al abrir uno salen también sus <b>pedidos con albarán</b> sin facturar: marca lo que quieras y sale <b>una sola factura</b>. Lo cobrado en tienda sale ya cobrado; lo que iba a su cuenta queda pendiente. La venta y el IVA no se duplican.</p>
+    ${L.length ? `<table class="co-t"><thead><tr><th>Cliente</th><th class="num">Albaranes</th><th class="num">A su cuenta</th><th class="num">Pagado en tienda</th><th class="num">Total</th><th>Desde</th></tr></thead><tbody>
+      ${L.map(x => `<tr class="fm-c" data-p="${x.partner_id}" style="cursor:pointer"><td><b>${escH(x.cliente)}</b></td><td class="num">${x.n}</td><td class="num">${eur(x.a_cuenta)}</td><td class="num">${eur(x.pagado)}</td><td class="num"><b>${eur(x.total)}</b></td><td>${fdate(x.desde.slice(0, 10))}</td></tr>`).join('')}</tbody></table>`
+      : '<p class="empty">No hay albaranes de tienda pendientes en esta empresa.</p>'}<div id="fm-d"></div>`;
+  $('#fm-emp').onchange = e => { FM.emp = +e.target.value; fmOpen(); };
+  B.querySelectorAll('.fm-c').forEach(r => r.onclick = () => fmCliente(+r.dataset.p));
+  let tm; $('#fm-q').oninput = e => { clearTimeout(tm); tm = setTimeout(async () => { const q = e.target.value.trim(); if (q.length < 2) return $('#fm-sug').innerHTML = '';
+    const r = await api('/api/albt/clientes?q=' + encodeURIComponent(q)).catch(() => []);
+    $('#fm-sug').innerHTML = r.map(c => `<button class="lnk" data-p="${c.id}">${escH(c.nombre)}</button>`).join(' · ') || '<small class="muted">Nada</small>';
+    $('#fm-sug').querySelectorAll('[data-p]').forEach(b => b.onclick = () => fmCliente(+b.dataset.p)); }, 300); };
+}
+async function fmCliente(pid) {
+  const D = $('#fm-d'); D.innerHTML = '<p class="muted">Mirando lo pendiente del cliente…</p>'; D.scrollIntoView({ behavior: 'smooth' });
+  let d; try { d = await api(`/api/albt/fmes/${pid}?empresa=${FM.emp}`); } catch (e) { D.innerHTML = `<p class="err">${escH(e.message)}</p>`; return; }
+  const TN = { T1: 'Tienda 1', T2: 'Tienda 2', T3: 'Logipaper', AC: 'Almacén' };
+  D.innerHTML = `<div class="card" style="padding:14px;margin-top:14px;border-left:5px solid #5B2D82">
+    <div style="font-size:17px"><b>${escH(d.cliente)}</b> <small class="muted">${escH(d.nif)} · factura de ${escH(d.empresa_n)}</small></div>
+    <h4 style="margin:10px 0 4px">🧾 Tickets de tienda (albaranes)</h4>
+    ${d.albaranes_tienda.length ? `<table class="co-t"><tbody>${d.albaranes_tienda.map(a => `<tr><td><input type="checkbox" class="fm-a" value="${a.id}" data-i="${a.importe}" checked></td><td><b>${escH(a.numero)}</b> <small class="muted">${escH(a.ticket)}</small></td>
+      <td>${TN[a.tienda] || a.tienda}</td><td>${fdate(a.fecha.slice(0, 10))}</td><td class="num">${eur(a.importe)}</td><td>${a.pagado ? '✅ pagado' : '🕒 a su cuenta'}</td>
+      <td><a class="lnk" href="/api/albt/imprimir/${a.id}" target="_blank" rel="noopener">ver</a></td></tr>`).join('')}</tbody></table>` : '<p class="muted">Ninguno.</p>'}
+    <h4 style="margin:10px 0 4px">📦 Pedidos con albarán sin facturar</h4>
+    ${d.pedidos.length ? `<table class="co-t"><tbody>${d.pedidos.map(p => `<tr><td><input type="checkbox" class="fm-p" value="${p.id}" data-i="${p.total}"></td><td><b>${escH(p.ref)}</b> ${p.su_ref ? `<small class="muted">su ref. ${escH(p.su_ref)}</small>` : ''}</td>
+      <td>${fdate(p.fecha)}</td><td>${escH(p.albaranes.join(', '))}</td><td class="num">${eur(p.total)}</td></tr>`).join('')}</tbody></table>` : '<p class="muted">Ninguno.</p>'}
+    <div style="margin-top:10px;display:flex;gap:8px;align-items:center;flex-wrap:wrap"><input id="fm-ref" placeholder="Su referencia / ORD (opcional)" style="width:240px">
+      <b id="fm-tot"></b><button class="ac-go" id="fm-go">🧾 Hacer la factura</button></div><div id="fm-res"></div></div>`;
+  const tot = () => { const s = [...D.querySelectorAll('.fm-a:checked,.fm-p:checked')].reduce((a, x) => a + +x.dataset.i, 0); $('#fm-tot').textContent = 'Total ' + eur(s); };
+  D.querySelectorAll('input[type=checkbox]').forEach(x => x.onchange = tot); tot();
+  $('#fm-go').onclick = async () => {
+    const albaranes = [...D.querySelectorAll('.fm-a:checked')].map(x => +x.value), pedidos = [...D.querySelectorAll('.fm-p:checked')].map(x => +x.value);
+    if (!albaranes.length && !pedidos.length) return alertBox('Marca algo para facturar');
+    if (!confirm(`¿Hacer una factura de ${d.empresa_n} a ${d.cliente} por ${$('#fm-tot').textContent.replace('Total ', '')}?`)) return;
+    const bt = $('#fm-go'); bt.disabled = true; bt.textContent = 'Facturando…';
+    try { const r = await jpost('/api/albt/fmes/facturar', { partner_id: pid, empresa: FM.emp, albaranes, pedidos, ref: $('#fm-ref').value });
+      $('#fm-res').innerHTML = `<p class="pc-aviso">✅ Factura <b>${escH(r.factura)}</b> hecha por ${eur(r.total)}. <a class="lnk" href="/api/albt/factura_pdf/${r.factura_id}" target="_blank" rel="noopener">📄 Ver PDF</a> · <a class="lnk" target="_blank" rel="noopener" href="${ODOO}/odoo/action-account.action_move_out_invoice_type/${r.factura_id}">abrir en Odoo</a> · para enviarla, desde Ventas › Facturas como siempre.</p>`;
+      bt.textContent = '✓ Hecha'; setTimeout(fmOpen, 4000); }
+    catch (e) { alertBox(e.message); bt.disabled = false; bt.textContent = '🧾 Hacer la factura'; }
   };
 }

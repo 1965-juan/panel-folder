@@ -35,6 +35,11 @@ def setup(app, *, odoo, current_user, guard, data_dir, es_admin, tienda_de, nomb
                      pos_order_id INTEGER UNIQUE, ticket TEXT, fecha TEXT, partner_id INTEGER, cliente TEXT, importe REAL,
                      pagado INTEGER, forma TEXT, estado TEXT DEFAULT 'pendiente', factura TEXT, origen TEXT, creado REAL, creado_por TEXT,
                      facturado REAL, facturado_por TEXT, nota TEXT)""")
+        for col in ("factura_id INTEGER", "ajuste_id INTEGER", "conciliado INTEGER DEFAULT 0"):
+            try:
+                c.execute("ALTER TABLE alb ADD COLUMN " + col)
+            except sqlite3.OperationalError:
+                pass
         return c
 
     def ctx(request, t=""):
@@ -282,11 +287,298 @@ th,td{{border-bottom:1px solid #ccc;padding:5px;text-align:left}} .n{{text-align
 <script>setTimeout(()=>print(),400)</script></body></html>""")
         return guard(run)
 
+    # ================= facturar albaranes de tienda (y los de pedidos) sin duplicar la venta =================
+    # El TPV ya apuntó la venta y el IVA (cierre de caja) y, si fue «a su cuenta», la deuda del cliente en su 430.
+    # Al facturar: factura normal al cliente + un asiento que quita del TPV esa misma venta e IVA contra el 430 del cliente.
+    #   · a su cuenta -> ese 430 se concilia con la deuda que dejó el TPV (queda debiendo solo la factura)
+    #   · pagado      -> ese 430 se concilia con la propia factura (sale cobrada; el dinero ya está en la caja)
+    def puede_facturar(u):
+        mods = getattr(app.state, "modulos_de", None)
+        return bool(es_admin(u) or u == "contabilidad" or (mods and "facturacion" in (mods(u) or [])))
+
+    _cache = {}
+
+    def cuenta_codigo(cid, code):
+        k = ("acc", cid, code)
+        if k not in _cache:
+            a = odoo.search_read("account.account", [("code", "=", code)], ["id"], [cid], limit=1)
+            _cache[k] = a[0]["id"] if a else None
+        return _cache[k]
+
+    def diario_varios(cid):
+        k = ("misc", cid)
+        if k not in _cache:
+            j = odoo.search_read("account.journal", [("type", "=", "general"), ("company_id", "=", cid)], ["id", "code", "name"], [cid], limit=20)
+            j = sorted(j, key=lambda x: (x["code"] != "MISC", "vari" not in x["name"].lower(), x["id"]))
+            _cache[k] = j[0]["id"] if j else None
+        return _cache[k]
+
+    def cuentas_iva(cid, tax_ids):
+        out = {}
+        for t in set(tax_ids):
+            k = ("tax", cid, t)
+            if k not in _cache:
+                r = odoo.search_read("account.tax.repartition.line", [("tax_id", "=", t), ("repartition_type", "=", "tax"), ("document_type", "=", "invoice")],
+                                     ["account_id"], [cid], limit=1)
+                _cache[k] = r[0]["account_id"][0] if r and r[0].get("account_id") else None
+            out[t] = _cache[k]
+        return out
+
+    def cuenta_ventas(cid, pids):
+        out = {}
+        falta = [p for p in set(pids) if ("inc", cid, p) not in _cache]
+        if falta:
+            ps = odoo.search_read("product.product", [("id", "in", falta)], ["property_account_income_id", "categ_id"], [cid])
+            cats = {}
+            for p in ps:
+                if p.get("property_account_income_id"):
+                    _cache[("inc", cid, p["id"])] = p["property_account_income_id"][0]
+                else:
+                    cats.setdefault(p["categ_id"][0], []).append(p["id"])
+            if cats:
+                for cg in odoo.search_read("product.category", [("id", "in", list(cats))], ["property_account_income_categ_id"], [cid]):
+                    for pid in cats[cg["id"]]:
+                        _cache[("inc", cid, pid)] = (cg.get("property_account_income_categ_id") or [None])[0]
+        for p in set(pids):
+            out[p] = _cache.get(("inc", cid, p)) or cuenta_codigo(cid, "700000")
+        return out
+
+    def partner_com(pid):
+        p = odoo.search_read("res.partner", [("id", "=", pid)], ["commercial_partner_id", "name"], TODAS)
+        return p[0]["commercial_partner_id"] if p else [pid, ""]
+
+    @app.get("/api/albt/fmes")
+    def fmes_lista(request: Request, empresa: int = 0):
+        """Clientes con albaranes de tienda pendientes de facturar (agrupados por cliente)."""
+        u = current_user(request)
+        if not puede_facturar(u):
+            raise HTTPException(403, "Solo administración y contabilidad")
+        try:
+            sincronizar()
+        except Exception:
+            pass
+        with con() as c:
+            rs = [fila(r) for r in c.execute("SELECT * FROM alb WHERE estado='pendiente'" + (" AND empresa=?" if empresa else "") + " ORDER BY fecha",
+                                             (empresa,) if empresa else ()).fetchall()]
+
+        def run():
+            coms = {}
+            for pid in {r["partner_id"] for r in rs}:
+                coms[pid] = partner_com(pid)
+            g = {}
+            for r in rs:
+                cp = coms[r["partner_id"]]
+                k = (cp[0], r["empresa"])
+                x = g.setdefault(k, {"partner_id": cp[0], "cliente": cp[1], "empresa": r["empresa"], "empresa_n": EMPRESA.get(r["empresa"], ""),
+                                     "n": 0, "total": 0, "a_cuenta": 0, "pagado": 0, "desde": r["fecha"]})
+                x["n"] += 1; x["total"] += r["importe"]; x["a_cuenta" if not r["pagado"] else "pagado"] += r["importe"]
+            return sorted(g.values(), key=lambda x: x["cliente"])
+        return guard(run)
+
+    @app.get("/api/albt/fmes/{pid}")
+    def fmes_cliente(request: Request, pid: int, empresa: int = 1):
+        """Todo lo pendiente de facturar de un cliente en una empresa: tickets de tienda pasados a albarán y pedidos con albarán sin facturar."""
+        u = current_user(request)
+        if not puede_facturar(u):
+            raise HTTPException(403, "Solo administración y contabilidad")
+
+        def run():
+            hijos = {p["id"] for p in odoo.search_read("res.partner", [("id", "child_of", pid)], ["id"], TODAS, limit=500)}
+            with con() as c:
+                al = [fila(r) for r in c.execute("SELECT * FROM alb WHERE estado='pendiente' AND empresa=? ORDER BY fecha", (empresa,)).fetchall() if r["partner_id"] in hijos]
+            sos = odoo.search_read("sale.order", [("partner_id", "child_of", pid), ("company_id", "=", empresa), ("invoice_status", "=", "to invoice"), ("state", "=", "sale")],
+                                   ["name", "date_order", "amount_total", "client_order_ref", "picking_ids"], [empresa], limit=100, order="date_order")
+            pks = {}
+            allp = [i for s in sos for i in s["picking_ids"]]
+            if allp:
+                for p in odoo.search_read("stock.picking", [("id", "in", allp), ("state", "=", "done"), ("picking_type_code", "=", "outgoing")], ["name", "date_done"], [empresa]):
+                    pks[p["id"]] = p
+            cli = odoo.search_read("res.partner", [("id", "=", pid)], ["name", "vat", "property_payment_term_id"], TODAS)
+            return {"cliente": cli[0]["name"] if cli else "", "nif": (cli[0].get("vat") or "") if cli else "", "empresa": empresa, "empresa_n": EMPRESA.get(empresa, ""),
+                    "albaranes_tienda": al,
+                    "pedidos": [{"id": s["id"], "ref": s["name"], "fecha": (s["date_order"] or "")[:10], "total": s["amount_total"], "su_ref": s.get("client_order_ref") or "",
+                                 "albaranes": [pks[i]["name"] for i in s["picking_ids"] if i in pks]} for s in sos]}
+        return guard(run)
+
+    def facturar(u, pid, empresa, alb_ids, so_ids, ref=""):
+        cid = empresa
+        with con() as c:
+            als = [fila(r) for r in c.execute(f"SELECT * FROM alb WHERE id IN ({','.join('?' * len(alb_ids))})", alb_ids).fetchall()] if alb_ids else []
+        if any(a["estado"] != "pendiente" for a in als):
+            raise HTTPException(400, "Alguno de esos albaranes ya no está pendiente")
+        if any(a["empresa"] != cid for a in als):
+            raise HTTPException(400, "Los albaranes de tienda se facturan desde la misma empresa de la tienda (el cruce entre empresas va aparte, a fin de mes)")
+        oids = [a["pos_order_id"] for a in als]
+        oo = {o["id"]: o for o in odoo.search_read("pos.order", [("id", "in", oids)], ["name", "account_move", "session_id", "amount_total", "partner_id"], [cid])} if oids else {}
+        if any(o.get("account_move") for o in oo.values()):
+            raise HTTPException(400, "Algún ticket ya tiene factura en Odoo: revísalo antes")
+        ls = odoo.search_read("pos.order.line", [("order_id", "in", oids)], ["order_id", "product_id", "full_product_name", "qty", "price_unit", "discount",
+                                                                             "tax_ids", "price_subtotal", "price_subtotal_incl"], [cid], limit=5000) if oids else []
+        nombres = {a["pos_order_id"]: a["numero"] for a in als}
+        # 1) la factura: la de los pedidos (si hay) y se le añaden las líneas de los tickets
+        inv = None
+        if so_ids:
+            ctx_so = {"allowed_company_ids": [cid], "active_model": "sale.order", "active_ids": so_ids}
+            w = odoo.call("sale.advance.payment.inv", "create", [cid], vals_list=[{"advance_payment_method": "delivered", "sale_order_ids": [[6, 0, so_ids]]}], context=ctx_so)
+            w = w[0] if isinstance(w, list) else w
+            odoo.call("sale.advance.payment.inv", "create_invoices", [cid], ids=[w], context=ctx_so)
+            sos = odoo.search_read("sale.order", [("id", "in", so_ids)], ["invoice_ids"], [cid])
+            cand = sorted({i for s in sos for i in s["invoice_ids"]})
+            dr = odoo.search_read("account.move", [("id", "in", cand), ("state", "=", "draft"), ("move_type", "=", "out_invoice")], ["id"], [cid], order="id desc", limit=1) if cand else []
+            if not dr:
+                raise HTTPException(500, "No se ha creado la factura de los pedidos")
+            inv = dr[0]["id"]
+        lineas = []
+        for o in sorted(oids):
+            lineas.append([0, 0, {"display_type": "line_section", "name": f"Albarán {nombres[o]} (ticket {oo[o]['name']})"}])
+            for l in [x for x in ls if x["order_id"][0] == o]:
+                lineas.append([0, 0, {"product_id": (l.get("product_id") or [False])[0], "name": l.get("full_product_name") or (l.get("product_id") or [0, ""])[1],
+                                      "quantity": l["qty"], "price_unit": l["price_unit"], "discount": l.get("discount") or 0, "tax_ids": [[6, 0, l.get("tax_ids") or []]]}])
+        origen = ", ".join(nombres[o] for o in sorted(oids))
+        if inv:
+            if lineas:
+                odoo.call("account.move", "write", [cid], ids=[inv], vals={"invoice_line_ids": lineas})
+            if ref:
+                odoo.call("account.move", "write", [cid], ids=[inv], vals={"ref": ref})
+        else:
+            v = {"move_type": "out_invoice", "partner_id": pid, "company_id": cid, "invoice_date": time.strftime("%Y-%m-%d"), "invoice_origin": origen,
+                 "invoice_line_ids": lineas}
+            if ref:
+                v["ref"] = ref
+            r = odoo.call("account.move", "create", [cid], vals_list=[v], context={"default_move_type": "out_invoice"})
+            inv = r[0] if isinstance(r, list) else r
+        odoo.call("account.move", "action_post", [cid], ids=[inv])
+        fac = odoo.search_read("account.move", [("id", "=", inv)], ["name", "amount_total", "line_ids"], [cid])[0]
+        aj = None
+        if als:
+            # 2) asiento que quita del TPV la venta y el IVA de esos tickets
+            inc = cuenta_ventas(cid, [l["product_id"][0] for l in ls if l.get("product_id")])
+            ivas = cuentas_iva(cid, [t for l in ls for t in (l.get("tax_ids") or [])])
+            debe = {}
+            for l in ls:
+                a = inc.get((l.get("product_id") or [0])[0]) or cuenta_codigo(cid, "700000")
+                debe[a] = debe.get(a, 0) + l["price_subtotal"]
+                iva = l["price_subtotal_incl"] - l["price_subtotal"]
+                if abs(iva) > 0.0001:
+                    ta = ivas.get((l.get("tax_ids") or [0])[0]) or cuenta_codigo(cid, "477000")
+                    debe[ta] = debe.get(ta, 0) + iva
+            cuenta_t = sum(a["importe"] for a in als if not a["pagado"])
+            pagado_t = sum(a["importe"] for a in als if a["pagado"])
+            total = round(cuenta_t + pagado_t, 2)
+            lin = [[0, 0, {"account_id": a, "debit": round(v, 2) if v > 0 else 0, "credit": round(-v, 2) if v < 0 else 0, "name": f"Venta TPV facturada en {fac['name']}"}]
+                   for a, v in debe.items() if abs(round(v, 2)) > 0]
+            dif = round(total - sum(x[2]["debit"] - x[2]["credit"] for x in lin), 2)
+            if dif and lin:   # céntimos de redondeo del TPV
+                x = lin[-1][2]
+                if x["debit"]:
+                    x["debit"] = round(x["debit"] + dif, 2)
+                else:
+                    x["credit"] = round(x["credit"] - dif, 2)
+            r430 = cuenta_codigo(cid, "430000")
+            if cuenta_t:
+                lin.append([0, 0, {"account_id": r430, "partner_id": pid, "credit": round(cuenta_t, 2), "debit": 0, "name": f"TPV a su cuenta facturado en {fac['name']}"}])
+            if pagado_t:
+                lin.append([0, 0, {"account_id": r430, "partner_id": pid, "credit": round(pagado_t, 2), "debit": 0, "name": f"Cobrado en tienda · {fac['name']}"}])
+            r = odoo.call("account.move", "create", [cid], vals_list=[{"move_type": "entry", "journal_id": diario_varios(cid), "date": time.strftime("%Y-%m-%d"),
+                                                                       "ref": f"{fac['name']}: anula venta TPV de {origen}", "line_ids": lin}])
+            aj = r[0] if isinstance(r, list) else r
+            odoo.call("account.move", "action_post", [cid], ids=[aj])
+            ajl = odoo.search_read("account.move.line", [("move_id", "=", aj), ("account_id", "=", r430)], ["id", "name", "credit"], [cid])
+            fl = odoo.search_read("account.move.line", [("move_id", "=", inv), ("account_id.account_type", "=", "asset_receivable")], ["id"], [cid])
+            pag = [x["id"] for x in ajl if x["name"].startswith("Cobrado")]
+            if pag and fl:
+                odoo.call("account.move.line", "reconcile", [cid], ids=pag + [fl[0]["id"]])
+            try:   # que el botón de Nextdoo no deje volver a facturarlos
+                odoo.call("pos.order", "write", [cid], ids=oids, vals={"albaran_invoice_state": "invoiced"})
+            except Exception:
+                pass
+        with lock, con() as c:
+            for a in als:
+                c.execute("UPDATE alb SET estado='facturado', factura=?, factura_id=?, ajuste_id=?, facturado=?, facturado_por=?, conciliado=? WHERE id=?",
+                          (fac["name"], inv, aj, time.time(), u, 1 if a["pagado"] else 0, a["id"]))
+        conciliar()
+        return {"ok": True, "factura": fac["name"], "factura_id": inv, "total": fac["amount_total"], "albaranes": [a["numero"] for a in als]}
+
+    def conciliar():
+        """«A su cuenta»: la deuda que dejó el TPV (430 del cliente en el cierre de caja) se cierra con el asiento de la factura.
+        Si la caja aún no se había cerrado al facturar, se hace solo en cuanto se cierra."""
+        with con() as c:
+            rs = [fila(r) for r in c.execute("SELECT * FROM alb WHERE estado='facturado' AND ajuste_id IS NOT NULL AND conciliado=0").fetchall()]
+        for aj in {r["ajuste_id"] for r in rs}:
+            grupo = [r for r in rs if r["ajuste_id"] == aj]
+            cid = grupo[0]["empresa"]
+            try:
+                oo = odoo.search_read("pos.order", [("id", "in", [g["pos_order_id"] for g in grupo])], ["session_id", "partner_id"], [cid])
+                ses = odoo.search_read("pos.session", [("id", "in", list({o["session_id"][0] for o in oo}))], ["state", "move_id"], [cid])
+                if any(s["state"] != "closed" or not s.get("move_id") for s in ses):
+                    continue
+                r430 = cuenta_codigo(cid, "430000")
+                ajl = [x for x in odoo.search_read("account.move.line", [("move_id", "=", aj), ("account_id", "=", r430), ("reconciled", "=", False)],
+                                                   ["id", "name"], [cid]) if x["name"].startswith("TPV a su cuenta")]
+                partners = list({o["partner_id"][0] for o in oo})
+                tl = odoo.search_read("account.move.line", [("move_id", "in", [s["move_id"][0] for s in ses]), ("account_id", "=", r430),
+                                                            ("partner_id", "in", partners), ("reconciled", "=", False)], ["id"], [cid])
+                if ajl and tl:
+                    odoo.call("account.move.line", "reconcile", [cid], ids=[x["id"] for x in ajl] + [x["id"] for x in tl])
+                with lock, con() as c:
+                    c.execute("UPDATE alb SET conciliado=1 WHERE ajuste_id=?", (aj,))
+            except Exception as e:
+                print("[albaranes tienda] conciliar", aj, e, flush=True)
+
+    @app.post("/api/albt/fmes/facturar")
+    async def fmes_facturar(request: Request):
+        """{partner_id, empresa, albaranes: [ids], pedidos: [ids], ref}: una sola factura con todo lo marcado."""
+        u = current_user(request)
+        if not puede_facturar(u):
+            raise HTTPException(403, "Solo administración y contabilidad")
+        b = await request.json()
+        alb_ids = [int(x) for x in b.get("albaranes") or []]
+        so_ids = [int(x) for x in b.get("pedidos") or []]
+        if not alb_ids and not so_ids:
+            raise HTTPException(400, "Marca algún albarán")
+        return guard(lambda: facturar(u, int(b.get("partner_id") or 0), int(b.get("empresa") or 1), alb_ids, so_ids, (b.get("ref") or "").strip()[:60]))
+
+    @app.post("/api/albt/factura_ahora")
+    async def factura_ahora(request: Request):
+        """{id}: la tienda le hace la factura en el momento a un cliente que ya ha pagado."""
+        b = await request.json()
+        u, t = ctx(request, b.get("t") or "")
+        with con() as c:
+            r = c.execute("SELECT * FROM alb WHERE id=?", (int(b.get("id") or 0),)).fetchone()
+        if not r or (r["tienda"] != t and not es_admin(u)):
+            raise HTTPException(404, "No encuentro el albarán")
+        if not r["pagado"]:
+            raise HTTPException(400, "Este va a su cuenta: se factura a final de mes desde administración")
+        return guard(lambda: facturar(u, partner_com(r["partner_id"])[0], r["empresa"], [r["id"]], []))
+
+    @app.get("/api/albt/factura_pdf/{mid}")
+    def factura_pdf(request: Request, mid: int):
+        u = current_user(request)
+        propia = tienda_de(u)
+        propia = "T3" if propia == "TL" else propia
+        with con() as c:
+            r = c.execute("SELECT * FROM alb WHERE factura_id=? LIMIT 1", (mid,)).fetchone()
+        if not puede_facturar(u) and not (r and propia == r["tienda"]):
+            raise HTTPException(403, "No es de tu tienda")
+        from fastapi.responses import Response
+        import httpx
+
+        def run():
+            cid = r["empresa"] if r else 1
+            url = odoo.call("account.move", "get_portal_url", [cid], ids=[mid], report_type="pdf", download=True)
+            url = url[0] if isinstance(url, list) else url
+            pdf = httpx.get(odoo.url + url, timeout=60, follow_redirects=True)
+            if not pdf.content.startswith(b"%PDF"):
+                raise HTTPException(502, "No se pudo sacar el PDF")
+            return Response(pdf.content, media_type="application/pdf", headers={"Content-Disposition": f'inline; filename="factura_{mid}.pdf"'})
+        return guard(run)
+
     def bucle():
         while True:
             time.sleep(600)
             try:
                 sincronizar()
+                conciliar()
             except Exception as e:
                 print("[albaranes tienda]", e, flush=True)
     threading.Thread(target=bucle, daemon=True).start()
