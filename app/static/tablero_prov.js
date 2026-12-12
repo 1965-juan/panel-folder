@@ -201,8 +201,7 @@ function tpGastos() {
       <span style="margin-left:auto"><b>${tpEur(f.total)}</b> <small class="muted">(base ${tpEur(f.base_odoo)})</small></span> ${tpPdf(f.pdf)}
       vence <input type="date" class="tp-gv" value="${escH(f.vence)}">
       ${f.marca === 'gasto' ? '<span style="color:#2b8a3e;font-weight:600">✓ validada</span>' : '<button class="btn tp-gok">Validar</button>'} <button class="lnk tp-nn" title="Va a nombre de otro (somos intermediarios): se cancela y Mayte no la ve">🚫 No es nuestra</button></div>`).join('') || '<p class="muted">Ninguna</p>'}
-    ${V.length ? `<details style="margin-top:8px"><summary class="muted" style="cursor:pointer">✓ ${V.length} gasto${V.length > 1 ? 's' : ''} ya validado${V.length > 1 ? 's' : ''}, en borrador para que contabilidad los pase (${tpEur(V.reduce((a, f) => a + f.total, 0))})</summary>
-      ${V.map(f => `<div style="font-size:.88em;padding:2px 0">${escH(f.proveedor)} · ${escH(f.numero || 'sin nº')} · ${tpEur(f.total)}${f.vence ? ' · vence ' + coDate(f.vence) : ''} ${tpPdf(f.pdf)}</div>`).join('')}</details>` : ''}
+    ${V.length ? `<p class="muted" style="margin:8px 0 0;font-size:.85em">✓ ${V.length} ya validada${V.length > 1 ? 's' : ''} por ti: están con Mayte (${tpEur(V.reduce((a, f) => a + f.total, 0))}).</p>` : ''}
     ${S.length ? `<div style="margin-top:12px;padding:8px 10px;background:#fff0f0;border-radius:8px"><b style="color:#c92a2a">⚠️ ${S.length} factura${S.length > 1 ? 's' : ''} sin proveedor</b> <small class="muted">el panel no supo de quién era: abre el PDF y elige el proveedor</small>
       ${S.map(f => `<div class="tp-sp" data-f="${f.id}" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:6px;font-size:.92em">
         <span>${escH(f.numero || 'sin nº')} · ${coDate(f.fecha)} · ${escH(f.empresa)} · <b>${tpEur(f.total)}</b></span> ${tpPdf(f.pdf)} <button class="lnk tp-nn">🚫 No es nuestra</button>
