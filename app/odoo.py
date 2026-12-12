@@ -383,3 +383,25 @@ def pdf_de(contenido):
                 if n.lower().endswith(".pdf"):
                     return z.read(n)
     return None
+
+
+def pdf_oficial(odoo, mid, cid):
+    """Genera el PDF oficial de una factura publicada (como «Enviar» en Odoo, pero sin mandar email).
+    Sin él, la descarga sale como «Factura proforma»."""
+    try:
+        m = odoo.search_read("account.move", [("id", "=", mid)], ["invoice_pdf_report_id", "state", "is_move_sent"], [cid])
+        if not m or m[0]["state"] != "posted" or m[0].get("invoice_pdf_report_id"):
+            return
+        ctx = {"allowed_company_ids": [cid], "active_model": "account.move", "active_ids": [mid], "active_id": mid}
+        w = odoo.call("account.move.send.wizard", "create", [cid], vals_list=[{"move_id": mid}], context=ctx)
+        w = w[0] if isinstance(w, list) else w
+        odoo.call("account.move.send.wizard", "write", [cid], ids=[w], context=ctx,
+                  vals={"sending_methods": [], "sending_method_checkboxes": {"email": {"label": "by Email", "checked": False}}})
+        d = odoo.search_read("account.move.send.wizard", [("id", "=", w)], ["sending_methods"], [cid])
+        if d and d[0].get("sending_methods"):
+            return   # por seguridad: nunca enviar email desde aquí
+        odoo.call("account.move.send.wizard", "action_send_and_print", [cid], ids=[w], context=ctx)
+        if not m[0].get("is_move_sent"):   # generar el PDF no es enviarla: sigue saliendo «sin enviar» en el panel
+            odoo.call("account.move", "write", [cid], ids=[mid], vals={"is_move_sent": False})
+    except Exception as e:
+        print("[odoo] pdf oficial", mid, e, flush=True)

@@ -468,6 +468,8 @@ th,td{{border-bottom:1px solid #ccc;padding:5px;text-align:left}} .n{{text-align
             inv = r[0] if isinstance(r, list) else r
         odoo.call("account.move", "action_post", [cid], ids=[inv])
         fac = odoo.search_read("account.move", [("id", "=", inv)], ["name", "amount_total", "line_ids"], [cid])[0]
+        from .odoo import pdf_oficial
+        pdf_oficial(odoo, inv, cid)
         tc = tc if als else cid
         aj = None
         cf = cid
@@ -587,6 +589,10 @@ th,td{{border-bottom:1px solid #ccc;padding:5px;text-align:left}} .n{{text-align
         import httpx
 
         def run():
+            from .odoo import pdf_oficial
+            mc = odoo.search_read("account.move", [("id", "=", mid)], ["company_id"], TODAS)
+            if mc:
+                pdf_oficial(odoo, mid, mc[0]["company_id"][0])
             url = odoo.call("account.move", "get_portal_url", TODAS, ids=[mid], report_type="pdf", download=True)
             url = url[0] if isinstance(url, list) else url
             from .odoo import pdf_de

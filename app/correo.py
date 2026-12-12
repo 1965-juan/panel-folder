@@ -706,6 +706,8 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard):
                      "Este es un aviso automático de recepción. Puede responder a este correo si necesita añadir algo.")
 
     def pdf_factura(fid, cid):
+        from .odoo import pdf_oficial
+        pdf_oficial(odoo, fid, cid)   # si no, sale «Factura proforma»
         url = odoo.call("account.move", "get_portal_url", EMP, ids=[fid], report_type="pdf", download=True)
         if isinstance(url, list):
             url = url[0]

@@ -320,6 +320,11 @@ def setup(app, *, odoo, data_dir, current_user=None, es_admin=None):
         r = odoo.search_read(modelo, [("id", "=", rid)], ["partner_id", "name"], T)
         if not r or not es_mio(s, r[0]["partner_id"][0]):
             raise HTTPException(404, "No encontrado")
+        if modelo == "account.move":   # sin el PDF oficial sale «Factura proforma»
+            from .odoo import pdf_oficial
+            mc = odoo.search_read("account.move", [("id", "=", rid)], ["company_id"], T)
+            if mc:
+                pdf_oficial(odoo, rid, mc[0]["company_id"][0])
         url = odoo.call(modelo, "get_portal_url", T, ids=[rid], report_type="pdf", download=True)
         if isinstance(url, list):
             url = url[0]
