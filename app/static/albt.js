@@ -119,15 +119,16 @@ async function fmOpen() {
       ${L.map(x => `<tr class="fm-c" data-p="${x.partner_id}" style="cursor:pointer"><td><b>${escH(x.cliente)}</b></td><td class="num">${x.n}</td><td class="num">${eur(x.a_cuenta)}</td><td class="num">${eur(x.pagado)}</td><td class="num"><b>${eur(x.total)}</b></td><td>${fdate(x.desde.slice(0, 10))}</td></tr>`).join('')}</tbody></table>`
       : '<p class="empty">No hay albaranes de tienda pendientes en esta empresa.</p>'}<div id="fm-d"></div>`;
   $('#fm-emp').onchange = e => { FM.emp = +e.target.value; fmOpen(); };
-  B.querySelectorAll('.fm-c').forEach(r => r.onclick = () => fmCliente(+r.dataset.p));
+  B.querySelectorAll('.fm-c').forEach(r => r.onclick = () => { FM.fe = FM.emp; fmCliente(+r.dataset.p); });
   let tm; $('#fm-q').oninput = e => { clearTimeout(tm); tm = setTimeout(async () => { const q = e.target.value.trim(); if (q.length < 2) return $('#fm-sug').innerHTML = '';
     const r = await api('/api/albt/clientes?q=' + encodeURIComponent(q)).catch(() => []);
     $('#fm-sug').innerHTML = r.map(c => `<button class="lnk" data-p="${c.id}">${escH(c.nombre)}</button>`).join(' · ') || '<small class="muted">Nada</small>';
     $('#fm-sug').querySelectorAll('[data-p]').forEach(b => b.onclick = () => fmCliente(+b.dataset.p)); }, 300); };
 }
-async function fmCliente(pid) {
+async function fmCliente(pid, fe) {
+  FM.fe = fe || FM.fe || FM.emp; FM.pid = pid;
   const D = $('#fm-d'); D.innerHTML = '<p class="muted">Mirando lo pendiente del cliente…</p>'; D.scrollIntoView({ behavior: 'smooth' });
-  let d; try { d = await api(`/api/albt/fmes/${pid}?empresa=${FM.emp}`); } catch (e) { D.innerHTML = `<p class="err">${escH(e.message)}</p>`; return; }
+  let d; try { d = await api(`/api/albt/fmes/${pid}?empresa=${FM.emp}&factura_empresa=${FM.fe}`); } catch (e) { D.innerHTML = `<p class="err">${escH(e.message)}</p>`; return; }
   const TN = { T1: 'Tienda 1', T2: 'Tienda 2', T3: 'Logipaper', AC: 'Almacén' };
   D.innerHTML = `<div class="card" style="padding:14px;margin-top:14px;border-left:5px solid #5B2D82">
     <div style="font-size:17px"><b>${escH(d.cliente)}</b> <small class="muted">${escH(d.nif)} · factura de ${escH(d.empresa_n)}</small></div>
@@ -138,16 +139,19 @@ async function fmCliente(pid) {
     <h4 style="margin:10px 0 4px">📦 Pedidos con albarán sin facturar</h4>
     ${d.pedidos.length ? `<table class="co-t"><tbody>${d.pedidos.map(p => `<tr><td><input type="checkbox" class="fm-p" value="${p.id}" data-i="${p.total}"></td><td><b>${escH(p.ref)}</b> ${p.su_ref ? `<small class="muted">su ref. ${escH(p.su_ref)}</small>` : ''}</td>
       <td>${fdate(p.fecha)}</td><td>${escH(p.albaranes.join(', '))}</td><td class="num">${eur(p.total)}</td></tr>`).join('')}</tbody></table>` : '<p class="muted">Ninguno.</p>'}
-    <div style="margin-top:10px;display:flex;gap:8px;align-items:center;flex-wrap:wrap"><input id="fm-ref" placeholder="Su referencia / ORD (opcional)" style="width:240px">
+    <div style="margin-top:10px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">Factura de <select id="fm-fe">${[[1, 'Distriplus'], [4, 'Logipaper'], [5, 'Ingraf']].map(([k, n]) => `<option value="${k}" ${FM.fe === k ? 'selected' : ''}>${n}</option>`).join('')}</select>
+      ${FM.fe !== FM.emp ? '<small class="muted">(los tickets van al cruce de fin de mes entre empresas)</small>' : ''}<input id="fm-ref" placeholder="Su referencia / ORD (opcional)" style="width:240px">
       <b id="fm-tot"></b><button class="ac-go" id="fm-go">🧾 Hacer la factura</button></div><div id="fm-res"></div></div>`;
   const tot = () => { const s = [...D.querySelectorAll('.fm-a:checked,.fm-p:checked')].reduce((a, x) => a + +x.dataset.i, 0); $('#fm-tot').textContent = 'Total ' + eur(s); };
   D.querySelectorAll('input[type=checkbox]').forEach(x => x.onchange = tot); tot();
+  $('#fm-fe').onchange = e => fmCliente(pid, +e.target.value);
   $('#fm-go').onclick = async () => {
     const albaranes = [...D.querySelectorAll('.fm-a:checked')].map(x => +x.value), pedidos = [...D.querySelectorAll('.fm-p:checked')].map(x => +x.value);
     if (!albaranes.length && !pedidos.length) return alertBox('Marca algo para facturar');
-    if (!confirm(`¿Hacer una factura de ${d.empresa_n} a ${d.cliente} por ${$('#fm-tot').textContent.replace('Total ', '')}?`)) return;
+    const fen = { 1: 'Distriplus', 4: 'Logipaper', 5: 'Ingraf' }[FM.fe];
+    if (!confirm(`¿Hacer una factura de ${fen} a ${d.cliente} por ${$('#fm-tot').textContent.replace('Total ', '')}?`)) return;
     const bt = $('#fm-go'); bt.disabled = true; bt.textContent = 'Facturando…';
-    try { const r = await jpost('/api/albt/fmes/facturar', { partner_id: pid, empresa: FM.emp, albaranes, pedidos, ref: $('#fm-ref').value });
+    try { const r = await jpost('/api/albt/fmes/facturar', { partner_id: pid, empresa: FM.emp, factura_empresa: FM.fe, albaranes, pedidos, ref: $('#fm-ref').value });
       $('#fm-res').innerHTML = `<p class="pc-aviso">✅ Factura <b>${escH(r.factura)}</b> hecha por ${eur(r.total)}. <a class="lnk" href="/api/albt/factura_pdf/${r.factura_id}" target="_blank" rel="noopener">📄 Ver PDF</a> · <a class="lnk" target="_blank" rel="noopener" href="${ODOO}/odoo/action-account.action_move_out_invoice_type/${r.factura_id}">abrir en Odoo</a> · para enviarla, desde Ventas › Facturas como siempre.</p>`;
       bt.textContent = '✓ Hecha'; setTimeout(fmOpen, 4000); }
     catch (e) { alertBox(e.message); bt.disabled = false; bt.textContent = '🧾 Hacer la factura'; }
