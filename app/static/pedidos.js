@@ -55,7 +55,7 @@ $('#pe-hist').onclick = async () => {
       const q = ($('#pe-hq') ? $('#pe-hq').value : '').toLowerCase();
       bx.querySelector('table').innerHTML = l.map(a => `<tr data-n="${escH((a.nombre + ' ' + a.ref).toLowerCase())}" ${q && !(a.nombre + ' ' + a.ref).toLowerCase().includes(q) ? 'hidden' : ''}><td><b>${escH(a.nombre)}</b><br><small class="muted">${escH(a.ref)} · ${a.veces} ${a.veces === 1 ? 'vez' : 'veces'} · ${+a.cantidad} ud. · último ${fdate(a.ultima)} a ${eur(a.precio)}${a.dto ? ` −${+a.dto}%` : ''}</small></td>
         <td><button class="btn" data-p="${a.product_id}">${PE.lin.some(x => x.product_id === a.product_id) ? '✔' : '＋'}</button></td></tr>`).join('');
-      bx.querySelectorAll('[data-p]').forEach(b => b.onclick = () => { const a = r.find(x => x.product_id === +b.dataset.p); peAnade({ id: a.product_id, nombre: a.nombre, ref: a.ref, pvp: a.pvp, dto: a.dto || 0, ultima: a.ultima }); b.textContent = '✔'; });
+      bx.querySelectorAll('[data-p]').forEach(b => b.onclick = () => { const a = r.find(x => x.product_id === +b.dataset.p); peAnade({ id: a.product_id, nombre: a.nombre, ref: a.ref, pvp: a.pvp, dto: a.dto || 0, ultima: a.ultima, precio_hist: a.precio }); b.textContent = '✔'; });
       bx.querySelectorAll('[data-o]').forEach(b => b.classList.toggle('on', b.dataset.o === orden));
     };
     bx.innerHTML = `<div class="pe-hh"><b>Lo que ha comprado en 12 meses (${r.length})</b> <input id="pe-hq" type="search" placeholder="filtrar…">
@@ -94,7 +94,7 @@ function pePinta() {
       tr.innerHTML = `<td><b></b><br><small class="muted"></small> <a href="#" class="lnk pe-cm" style="font-size:.85em">${l.texto ? '' : '💬 añadir comentario'}</a>
           <textarea class="pe-tx" rows="2" style="width:100%;margin-top:4px;${l.texto ? '' : 'display:none'}" placeholder="Comentario debajo de la línea (medidas, colores, modelo, entrega…)"></textarea></td>
         <td><input type="number" min="0" step="any" value="${l.cantidad}" class="pe-n"></td>
-        <td><input type="number" min="0" step="0.01" value="${l.precio ?? ''}" placeholder="${l.pvp ? (+l.pvp).toFixed(2) : ''}" class="pe-p"></td>
+        <td><input type="number" min="0" step="0.01" value="${l.precio ?? ''}" placeholder="${l.pvp ? (+l.pvp).toFixed(2) : ''}" class="pe-p">${l.precio_hist != null ? `<br><small class="muted" title="Precio de su última compra">últ. ${eur(l.precio_hist)}${l.fecha_hist ? ' · ' + fdate(l.fecha_hist) : ''}</small> ${l.precio == null ? '<a href="#" class="lnk pe-uh" style="font-size:.8em">usar</a>' : (+l.precio === +l.precio_hist ? '' : '<a href="#" class="lnk pe-uh" style="font-size:.8em">usar</a>')} ${l.precio != null ? '<a href="#" class="lnk pe-ut" style="font-size:.8em">tarifa</a>' : ''}` : ''}</td>
         <td><input type="number" min="0" max="100" step="0.01" value="${l.dto || ''}" placeholder="0" class="pe-d" style="width:70px">${l.dto_hist ? `<br><small class="muted" title="Descuento de la última compra">últ. ${fdate(l.dto_hist)}</small>` : ''}</td>${botones(i)}`;
       tr.querySelector('b').textContent = l.nombre; tr.querySelector('small').textContent = [l.ref, l.ref_fab].filter(Boolean).join(' · ');
       tr.querySelector('.pe-tx').value = l.texto || '';
@@ -105,6 +105,8 @@ function pePinta() {
     const tx = tr.querySelector('.pe-tx'); if (tx) tx.oninput = e => { l.texto = e.target.value; peGuarda(); };
     const n = tr.querySelector('.pe-n'); if (n) n.onchange = e => { l.cantidad = +e.target.value || 0; peGuarda(); };
     const p = tr.querySelector('.pe-p'); if (p) p.onchange = e => { l.precio = e.target.value === '' ? null : +e.target.value; peGuarda(); };
+    const uh = tr.querySelector('.pe-uh'); if (uh) uh.onclick = e => { e.preventDefault(); l.precio = +l.precio_hist; peGuarda(); pePinta(); };
+    const ut = tr.querySelector('.pe-ut'); if (ut) ut.onclick = e => { e.preventDefault(); l.precio = null; peGuarda(); pePinta(); };
     const dd = tr.querySelector('.pe-d'); if (dd) dd.onchange = e => { l.dto = e.target.value === '' ? 0 : Math.max(0, Math.min(100, +e.target.value)); peGuarda(); };
     tr.querySelector('.pe-del').onclick = () => { PE.lin.splice(i, 1); peGuarda(); pePinta(); };
     tr.querySelector('.pe-up').onclick = () => mover(i, -1);
@@ -145,10 +147,15 @@ function peAnade(a) {
   const ya = PE.lin.find(l => !l.tipo && l.product_id === a.id && !l.texto);
   if (ya) ya.cantidad = (+ya.cantidad || 0) + 1;
   else {
-    const nl = { product_id: a.id, nombre: a.nombre, ref: a.ref, ref_fab: a.ref_fab, pvp: a.pvp, cantidad: 1, precio: null, dto: a.dto || 0, dto_hist: a.dto ? a.ultima : '' };
+    const nl = { product_id: a.id, nombre: a.nombre, ref: a.ref, ref_fab: a.ref_fab, pvp: a.pvp, cantidad: 1, precio: null, dto: a.dto || 0, dto_hist: a.dto ? a.ultima : '',
+      precio_hist: a.precio_hist ?? null, fecha_hist: a.ultima || '' };
     PE.lin.push(nl);
-    // el descuento que se le hizo la última vez que lo compró
-    if (PE.cli && a.dto == null) api(`/api/pedidos/ultimo/${PE.cli.id}/${a.id}`).then(u => { if (u && u.dto > 0 && !nl.dto) { nl.dto = u.dto; nl.dto_hist = u.fecha; peGuarda(); pePinta(); } }).catch(() => {});
+    // precio y descuento de la última vez que lo compró: el descuento se pone solo; el precio se enseña para elegir (tarifa nueva o el de antes)
+    if (PE.cli && a.precio_hist == null) api(`/api/pedidos/ultimo/${PE.cli.id}/${a.id}`).then(u => {
+      if (!u || u.precio == null) return;
+      nl.precio_hist = u.precio; nl.fecha_hist = u.fecha;
+      if (u.dto > 0 && !nl.dto) { nl.dto = u.dto; nl.dto_hist = u.fecha; }
+      peGuarda(); pePinta(); }).catch(() => {});
   }
   peGuarda(); pePinta();
 }
