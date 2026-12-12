@@ -1326,7 +1326,19 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard):
         return guard(run)
 
     # ---------- correos que ya se han metido en Odoo a mano (presupuesto o pedido) ----------
+    _cli_cache = {}   # email -> clientes (6 h): era lo que hacía tardar la lista
+    _ya_cache = {}
+
     def ya_en_odoo(cids):
+        k = tuple(cids or [])
+        hit = _ya_cache.get(k)
+        if hit and time.time() - hit[0] < 120:
+            return hit[1]
+        r = _ya_en_odoo(cids)
+        _ya_cache[k] = (time.time(), r)
+        return r
+
+    def _ya_en_odoo(cids):
         """Correos por hacer (pedido, presupuesto, consulta, llamada) del mismo cliente que un presupuesto/pedido
         creado en Odoo después de que llegara el correo (hasta 10 días). Devuelve las sugerencias para descartarlos."""
         with con() as c:
@@ -1341,10 +1353,16 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard):
             if not ids and m["clase"] != "llamada" and "@" in (m["de"] or ""):
                 k = m["de"].lower()
                 if k not in cli:
-                    try:
-                        cli[k] = [x["id"] for x in buscar_cliente(k, cids)][:3]
-                    except Exception:
-                        cli[k] = []
+                    ck = (k, tuple(cids or []))
+                    hit = _cli_cache.get(ck)
+                    if hit and time.time() - hit[0] < 6 * 3600:
+                        cli[k] = hit[1]
+                    else:
+                        try:
+                            cli[k] = [x["id"] for x in buscar_cliente(k, cids)][:3]
+                            _cli_cache[ck] = (time.time(), cli[k])
+                        except Exception:
+                            cli[k] = []
                 ids = cli[k]
             m["clientes"] = ids
         todos = sorted({i for m in ms for i in m["clientes"]})
@@ -1421,4 +1439,5 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard):
                 r = c.execute("UPDATE mensajes SET estado='hecho', pedido=?, usuario=?, que_hacer=? WHERE id=? AND estado='nuevo'",
                               (ped, u, f"Ya estaba en Odoo: {ped}", str(it.get("id") or "")))
                 n += r.rowcount
+        _ya_cache.clear()
         return {"ok": True, "n": n}
