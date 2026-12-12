@@ -102,7 +102,7 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard):
                            '"peticion": {"numeros": ["nº de factura que pide, tal cual"], "meses": ["AAAA-MM de las facturas que pide"], "pedidos": ["nº de pedido, albarán u ORD que cita"], '
                            '"importes": [número], "ultima": true si pide «la última factura»} (solo si es copia_factura; si no, null)}. '
                            "pedido = un cliente nos pide material; presupuesto = nos pide precio; "
-                           "copia_factura = un cliente nos pide copia, duplicado o reenvío de una o varias facturas NUESTRAS (no es un proveedor mandándonos la suya); factura_proveedor / albaran_proveedor = un proveedor nos manda su factura o albarán; "
+                           "copia_factura = un cliente nos pide copia, duplicado o reenvío de una o varias facturas NUESTRAS (no es un proveedor mandándonos la suya); factura_proveedor / albaran_proveedor = un proveedor nos manda su factura o albarán (albaran_proveedor también si nos manda la CONFIRMACIÓN de un pedido que le hemos hecho, con sus artículos y precios); "
                            "vencimiento_proveedor = un proveedor nos avisa de un recibo emitido o nos manda un listado de vencimientos o facturas pendientes de pago."}],
                          max_tokens=1200, model=modelo_clasificar)
             d = json_de("".join(b.get("text", "") for b in res.get("content", []) if b.get("type") == "text"))
