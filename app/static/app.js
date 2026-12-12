@@ -373,6 +373,14 @@ async function openDetail(c) {
         : '<tr><td colspan="5">Factura en borrador. Ábrela en Odoo, pulsa <b>Confirmar</b> y luego <b>Enviar</b>.</td></tr>')
       : '<tr><td colspan="5"><div id="f-mail"></div></td></tr>';
     if (!c.borrador) dFacturaEmail($('#f-mail'), c);
+    // las líneas de la factura, encima, para no tener que abrir Odoo
+    api(`/api/facturas/${c.id}/lineas?company=${company}`).then(d => {
+      const filas = d.lineas.map(l => l.tipo === 'product'
+        ? `<tr><td>${escH(l.articulo)}${l.texto && !l.texto.includes(l.articulo.replace(/^\[[^\]]*\]\s*/, '')) ? `<br><small class="muted">${escH(l.texto)}</small>` : ''}</td><td>${+l.cantidad}</td><td></td>
+            <td>${eur(l.precio)}${l.dto ? `<small class="muted"> -${+l.dto}%</small>` : ''}</td><td>${eur(l.subtotal)}</td></tr>`
+        : `<tr><td colspan="5" style="background:#f3f1f4"><${l.tipo === 'line_section' ? 'b' : 'i'}>${escH(l.texto)}</${l.tipo === 'line_section' ? 'b' : 'i'}></td></tr>`).join('');
+      if (filas && $('#d-title').textContent.startsWith(c.ref)) tb.insertAdjacentHTML('afterbegin', filas);
+    }).catch(() => {});
     return;
   }
   try {

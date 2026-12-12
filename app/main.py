@@ -1818,6 +1818,27 @@ def api_factura_correos(request: Request, fid: int, company: str = "all"):
     return guard(run)
 
 
+@app.get("/api/facturas/{fid}/lineas")
+def api_factura_lineas(request: Request, fid: int, company: str = "all"):
+    """Las líneas de la factura (artículo, cantidad, precio, dto., subtotal) para verlas en el panel sin abrir Odoo."""
+    u = current_user(request)
+    if sin_facturas(u):
+        raise HTTPException(403, "No tienes acceso a las facturas")
+
+    def run():
+        cids, cd = scope(u, company)
+        mv = odoo.search_read("account.move", [("id", "=", fid), ("move_type", "in", ["out_invoice", "out_refund"])], ["id"], cids)
+        if not mv:
+            raise HTTPException(404, "No encontrada")
+        ls = odoo.search_read("account.move.line", [("move_id", "=", fid), ("display_type", "in", ["product", "line_section", "line_note"])],
+                              ["name", "product_id", "quantity", "price_unit", "discount", "price_subtotal", "display_type", "sale_line_ids"], cids,
+                              order="sequence, id", limit=1000)
+        return {"lineas": [{"tipo": l["display_type"], "articulo": (l.get("product_id") or [0, ""])[1] or (l.get("name") or ""),
+                            "texto": l.get("name") or "", "cantidad": l.get("quantity") or 0, "precio": l.get("price_unit") or 0,
+                            "dto": l.get("discount") or 0, "subtotal": l.get("price_subtotal") or 0} for l in ls]}
+    return guard(run)
+
+
 @app.post("/api/facturas/{fid}/email")
 async def api_factura_email(request: Request, fid: int, company: str = "all"):
     """Envía la factura en PDF desde info@ a los emails elegidos. {para:[...], texto}: el texto va en el cuerpo
