@@ -150,6 +150,14 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard, es_admin, de
                     except Exception as e:
                         with lock, con() as c:
                             c.execute("UPDATE docs SET estado='error', nota=? WHERE id=?", (f"No se pudo crear la factura en Odoo: {e}"[:300], did))
+                    # Atramentum: si se sube su factura como ALBARÁN (para cuadrar el pedido), la factura de Logipaper se crea sola también
+                    try:
+                        with con() as c:
+                            d0 = c.execute("SELECT tipo, nombre, fichero FROM docs WHERE id=?", (did,)).fetchone()
+                        if d0 and d0["tipo"] == "albaran" and re.search(r"atramentum", datos.get("proveedor") or "", re.I) and (datos.get("tipo") or "factura") == "factura":
+                            alta_doc(d0["nombre"] or "Atramentum.pdf", (carpeta / d0["fichero"]).read_bytes(), "factura", 4, "automático")
+                    except Exception as e:
+                        print("[compras] atramentum factura", did, e, flush=True)
                     auto_en_marcha(did)
             except Exception as e:
                 try:
