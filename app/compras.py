@@ -387,6 +387,24 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard, es_admin, de
             pass
         with lock, con() as c:
             c.execute("UPDATE docs SET empresa=?, estado='en_odoo', odoo_model='account.move', odoo_id=? WHERE id=?", (cid, mid, did))
+        if prov and re.search(r"atramentum", prov.get("name") or prov.get("display_name") or "", re.I):
+            atramentum_auto(mid, prov["id"], r)
+
+    def atramentum_auto(mid, pid, r):
+        """Atramentum solo manda facturas (sin albarán): la factura (de Logipaper) se da por buena sola, vence a 30 días (giro)
+        y el mismo PDF entra como ALBARÁN en Distriplus para cuadrar su pedido de compra y que almacén lo reciba."""
+        try:
+            with lock, con() as c:
+                if not c.execute("SELECT 1 FROM prov_plazo WHERE partner_id=?", (pid,)).fetchone():
+                    c.execute("INSERT INTO prov_plazo VALUES (?,?,?,?)", (pid, 30, "automático", time.time()))
+            vence_auto(mid)
+            ok_juan(mid, True)   # pasa a Mayte sin esperar el OK de Juan
+            with lock, con() as c:
+                c.execute("INSERT OR REPLACE INTO factura_marcas VALUES (?,?,?,?,?)",
+                          (mid, "validada", "automático", time.time(), "Atramentum: validada sola (la factura hace de albarán)"))
+            alta_doc(r["nombre"] or "Atramentum.pdf", (carpeta / r["fichero"]).read_bytes(), "albaran", 1, "automático")
+        except Exception as e:
+            print("[compras] atramentum", mid, e, flush=True)
 
     def ya_subido(datos, tipo=None):
         """Mismo PDF ya en la bandeja (no descartado): se compara el contenido, no el nombre.
