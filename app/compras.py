@@ -220,6 +220,20 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard, es_admin, de
                 return c["id"]
         return por_defecto
 
+    def a_nombre_de_otro(lec):
+        """Si el PDF va dirigido claramente a otro (NIF del destinatario que no es de ninguna de nuestras empresas), devuelve su nombre."""
+        nif = re.sub(r"[^A-Z0-9]", "", (lec.get("nif_cliente") or "").upper())
+        nif = nif[2:] if nif.startswith("ES") else nif
+        nom = (lec.get("cliente") or "").strip()
+        if re.search(r"DISTRIPLUS|LOGIPAPER|INGRAF|FERMASA|FOLDER", nom, re.I):
+            return None
+        if len(nif) < 8:
+            return None   # sin NIF del destinatario no se puede saber: se trata como siempre
+        cs = odoo.search_read("res.company", [], ["vat"], company_ids=TODAS)
+        if any(re.sub(r"[^A-Z0-9]", "", (c.get("vat") or "").upper()).endswith(nif) for c in cs):
+            return None
+        return f"{nom or 'otro cliente'} ({nif})"
+
     def factura_existente(partner_id, numero):
         """¿Ya hay en Odoo una factura de ese proveedor con ese número? (se compara sin espacios ni guiones: «A - 059272» = «A-059272»)."""
         n = re.sub(r"[^A-Z0-9]", "", (numero or "").upper())
@@ -305,6 +319,12 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard, es_admin, de
         if re.search(r"DISTRIPLUS|LOGIPAPER|INGRAF|FERMASA", (lec.get("proveedor") or ""), re.I):
             with lock, con() as c:
                 c.execute("UPDATE docs SET estado='descartado', nota=? WHERE id=?", (f"Factura emitida por {lec.get('proveedor')}: es nuestra (de venta), no se mete en compras", did))
+            return
+        # factura a nombre de otro (p. ej. Sadival factura al cliente final y nosotros solo hacemos de intermediarios): no se mete
+        otro = a_nombre_de_otro(lec)
+        if otro:
+            with lock, con() as c:
+                c.execute("UPDATE docs SET estado='descartado', nota=? WHERE id=?", (f"Va a nombre de {otro}, no de una de nuestras empresas: no es factura nuestra (intermediarios)", did))
             return
         prov = _buscar_proveedor(lec, TODAS)
         # ¿ya existe esa factura del proveedor en Odoo? (mismo proveedor y nº) -> no se duplica, se enlaza
