@@ -1,6 +1,6 @@
 /* ---------- Correo integrado ---------- */
 let MA_E = 'pendientes', MA_L = [], MA_SEL = null, MA_T = null, MA_MK = new Set(), MA_F = '';
-const MA_CLASE = { pedido: ['🛒 Pedido', 'b-ok'], presupuesto: ['📝 Presupuesto', 'b-warn'], factura_proveedor: ['🧾 Factura proveedor', ''], albaran_proveedor: ['📦 Albarán proveedor', ''],
+const MA_CLASE = { pedido: ['🛒 Pedido', 'b-ok'], presupuesto: ['📝 Presupuesto', 'b-warn'], copia_factura: ['📄 Pide copia de factura', 'b-warn'], factura_proveedor: ['🧾 Factura proveedor', ''], albaran_proveedor: ['📦 Albarán proveedor', ''],
   consulta: ['❓ Consulta', ''], reclamacion: ['⚠️ Reclamación', 'b-bad'], publicidad: ['Publicidad', ''], otro: ['Otro', ''],
   subsanacion: ['🚩 Subsanación factura Gimeno', 'b-bad'], vencimiento_proveedor: ['📅 Recibo / vencimiento proveedor', ''], llamada: ['📞 Llamada', 'b-warn'] };
 const MA_URG = { alta: ['Muy urgente', 'b-bad'], media: ['Normal', ''], baja: ['Sin prisa', ''] };
@@ -92,6 +92,7 @@ async function maVer(id) {
         ${L.clientes.length > 1 ? `<small class="muted">También podría ser: ${L.clientes.slice(1).map(c => escH(c.nombre)).join(' · ')}</small>` : ''}</div>`)(m.datos.llamada) : ''}
       <div class="fa-bar">${['pedido', 'presupuesto', 'consulta', 'reclamacion', 'otro', 'llamada'].includes(m.clase) && !m.pedido ? `<button class="ac-go" id="ma-prep">🛒 Preparar pedido</button>` : ''}
         ${m.clase === 'presupuesto' ? `<a class="btn" href="/presupuestos" target="_blank">📝 Abrir Presupuestador</a>` : ''}
+        ${['copia_factura', 'consulta', 'reclamacion', 'otro'].includes(m.clase) ? `<button class="${m.clase === 'copia_factura' ? 'ac-go' : 'btn'}" id="ma-copia">📄 Enviar facturas</button>` : ''}
         ${m.pedido ? `<span class="bdg b-ok">Pedido ${escH(m.pedido)} creado</span>` : ''}
         ${m.clase === 'subsanacion' ? (n => n ? `<a class="ac-go" href="#cruce?n=${encodeURIComponent(n[1].toUpperCase())}">🚩 Ir a subsanar ${escH(n[1].toUpperCase())}</a>` : '')((m.asunto || '').match(/\[Subsanaci[oó]n\s+([A-Z0-9]+\/\d{4}\/\d+)\]/i)) : ''}
         ${m.clase === 'publicidad' && /secretaria\s*ia/i.test(m.nombre || '') ? `<button class="btn" id="ma-venc" title="Busca de qué cliente es la llamada">📞 Buscar cliente de la llamada</button>` : ''}
@@ -101,6 +102,9 @@ async function maVer(id) {
     <div class="ma-txt">${escH(m.texto || '').replace(/\n/g, '<br>')}</div><div id="ma-pp"></div>`;
   c.querySelectorAll('[data-st]').forEach(b => b.onclick = async () => { await jpost(`/api/correo/${m.id}/estado`, { estado: b.dataset.st }); MA_SEL = null; c.innerHTML = '<p class="empty">Hecho. Elige otro correo.</p>'; maOpen(); });
   const pb = $('#ma-prep'); if (pb) pb.onclick = () => maPreparar(m);
+  const cb = $('#ma-copia'); if (cb) cb.onclick = () => maCopia(m);
+  if (m.datos && m.datos.enviadas && m.datos.enviadas.length) $('#ma-pp').innerHTML = `<p class="pc-aviso">✅ Facturas ya enviadas: <b>${m.datos.enviadas.map(escH).join(', ')}</b></p>`;
+  else if (m.clase === 'copia_factura' && m.estado !== 'hecho') maCopia(m);
   const vb = $('#ma-venc'); if (vb) vb.onclick = async () => {
     vb.disabled = true; vb.textContent = 'Leyendo…';
     try { const r = await jpost(`/api/correo/${m.id}/releer`, {}); alertBox(r.que_hacer || r.resumen || 'Hecho'); MA_SEL = null; maOpen(); }
@@ -198,7 +202,7 @@ function maChips() {
   let b = $('#ma-chips');
   if (!b) { $('#ma-q').insertAdjacentHTML('afterend', '<div id="ma-chips" class="ma-chips"></div>'); b = $('#ma-chips'); }
   const cuenta = k => MA_L.filter(m => k === 'recordar' ? m.estado === 'recordar' : m.clase === k).length;
-  const ks = ['subsanacion', 'llamada', 'pedido', 'presupuesto', 'factura_proveedor', 'vencimiento_proveedor', 'albaran_proveedor', 'consulta', 'reclamacion', 'otro', 'publicidad'].filter(k => cuenta(k));
+  const ks = ['subsanacion', 'llamada', 'pedido', 'presupuesto', 'copia_factura', 'factura_proveedor', 'vencimiento_proveedor', 'albaran_proveedor', 'consulta', 'reclamacion', 'otro', 'publicidad'].filter(k => cuenta(k));
   if (MA_L.some(m => m.estado === 'recordar')) ks.unshift('recordar');
   b.innerHTML = `<button class="${!MA_F ? 'on' : ''}" data-f="">Todos ${MA_L.length}</button>` + ks.map(k => `<button class="${MA_F === k ? 'on' : ''}" data-f="${k}">${k === 'recordar' ? '⏰ Recordar' : (MA_CLASE[k] || [k])[0]} ${cuenta(k)}</button>`).join('');
   b.querySelectorAll('button').forEach(x => x.onclick = () => { MA_F = x.dataset.f; maLista(); });
@@ -210,4 +214,38 @@ function maClase(id, ancla) {
   const p = ancla.nextElementSibling; p.onclick = ev => ev.stopPropagation();
   p.querySelectorAll('[data-c]').forEach(b => b.onclick = async () => { await jpost(`/api/correo/${id}/clase`, { clase: b.dataset.c });
     const m = MA_L.find(x => String(x.id) === String(id)); if (m) m.clase = b.dataset.c; p.remove(); maLista(); });
+}
+
+/* ---------- un cliente pide copia de sus facturas: marcar y enviar ---------- */
+async function maCopia(m, partner_id, q) {
+  const box = $('#ma-pp'); box.innerHTML = '<p class="pc-aviso">Buscando las facturas del cliente…</p>';
+  let d; try { d = await api(`/api/correo/${m.id}/copia?partner_id=${partner_id || 0}&q=${encodeURIComponent(q || '')}`); }
+  catch (e) { box.innerHTML = `<p class="err">${escH(e.message)}</p>`; return; }
+  const P = d.peticion || {}, pide = [...(P.numeros || []), ...(P.pedidos || []), ...(P.meses || []).map(x => 'mes ' + x.slice(5, 7) + '/' + x.slice(0, 4)), ...(P.importes || []).map(x => eur(x)), P.ultima ? 'la última' : ''].filter(Boolean);
+  const fila = f => `<label class="cp-f" style="display:flex;gap:8px;align-items:center;padding:6px 8px;border-top:1px solid #0001;${f.sugerida ? 'background:#fff7e0' : ''}">
+      <input type="checkbox" value="${f.id}" ${f.sugerida ? 'checked' : ''}><b style="min-width:120px">${escH(f.num)}</b><span style="min-width:80px">${fdate(f.fecha)}</span>
+      <span style="min-width:80px;text-align:right">${eur(f.total)}</span><small class="muted" style="flex:1">${escH(f.empresa)}${f.origen ? ' · ' + escH(f.origen) : ''}${d.clientes.length > 1 ? ' · ' + escH(f.cliente) : ''}</small>
+      ${f.pagada ? '<span class="bdg b-ok">pagada</span>' : '<span class="bdg b-warn">pendiente</span>'}${f.sugerida ? '<span class="bdg b-warn">la que pide</span>' : ''}</label>`;
+  box.innerHTML = `<div class="card" style="padding:12px;margin-top:10px;border-left:5px solid #5B2D82">
+    <div style="font-size:16px;font-weight:bold;margin-bottom:4px">📄 Enviar copia de facturas</div>
+    ${pide.length ? `<div>Pide: <b>${pide.map(escH).join(' · ')}</b></div>` : ''}
+    <div>Cliente: ${d.clientes.length ? d.clientes.map(c => `<b>${escH(c.nombre)}</b>`).join(' · ') : '<i>no encontrado</i>'}
+      ${d.clientes.length && !d.verificado ? ' <span class="bdg b-bad" title="El email que escribe no está en la ficha del cliente">⚠️ su email no está en la ficha: comprueba que es del cliente</span>' : ''}</div>
+    <div style="margin:6px 0;display:flex;gap:6px;align-items:center"><input id="cp-q" placeholder="Buscar otro cliente (nombre o CIF)" style="flex:1"><button class="btn" id="cp-b">🔍</button></div>
+    ${(d.otros || []).length ? `<div style="margin-bottom:6px">${d.otros.map(o => `<button class="lnk" data-p="${o.id}">${escH(o.nombre)}</button>`).join(' · ')}</div>` : ''}
+    <div style="max-height:340px;overflow:auto;border:1px solid #0001;border-radius:6px">${d.facturas.length ? d.facturas.map(fila).join('') : '<p class="muted" style="padding:8px">Sin facturas en los dos últimos años</p>'}</div>
+    <div style="margin-top:8px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">Enviar a: <input id="cp-para" value="${escH(d.para)}" style="flex:1;min-width:220px">
+      <button class="ac-go" id="cp-env">📤 Enviar las marcadas</button></div>
+    <small class="muted">Sale desde info@foldercastellon.es con el diseño de Folder, las facturas en PDF y el recuadro de la Zona VIP${d.vip ? ' (ya tiene acceso)' : ' (no tiene acceso: se le ofrece)'}. Queda anotado en cada factura.</small></div>`;
+  $('#cp-b').onclick = () => maCopia(m, 0, $('#cp-q').value);
+  $('#cp-q').onkeydown = e => { if (e.key === 'Enter') maCopia(m, 0, $('#cp-q').value); };
+  box.querySelectorAll('[data-p]').forEach(b => b.onclick = () => maCopia(m, +b.dataset.p));
+  $('#cp-env').onclick = async () => {
+    const ids = [...box.querySelectorAll('.cp-f input:checked')].map(x => +x.value);
+    if (!ids.length) return alertBox('Marca alguna factura');
+    const bt = $('#cp-env'); bt.disabled = true; bt.textContent = 'Enviando…';
+    try { const r = await jpost(`/api/correo/${m.id}/copia_enviar`, { ids, para: $('#cp-para').value });
+      alertBox(`Enviado a ${r.para}: ${r.enviadas.join(', ')}`); MA_SEL = null; $('#ma-c').innerHTML = '<p class="empty">Hecho. Elige otro correo.</p>'; maOpen(); }
+    catch (e) { alertBox(e.message); bt.disabled = false; bt.textContent = '📤 Enviar las marcadas'; }
+  };
 }

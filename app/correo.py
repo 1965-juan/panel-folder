@@ -22,7 +22,7 @@ from fastapi.responses import Response
 
 DISTRI = 1
 GENERICOS = {"gmail.com", "hotmail.com", "hotmail.es", "outlook.com", "outlook.es", "yahoo.es", "yahoo.com", "icloud.com", "live.com", "msn.com", "telefonica.net", "gva.es"}
-CLASES = ["pedido", "presupuesto", "factura_proveedor", "vencimiento_proveedor", "albaran_proveedor", "consulta", "reclamacion", "publicidad", "otro"]
+CLASES = ["pedido", "presupuesto", "copia_factura", "factura_proveedor", "vencimiento_proveedor", "albaran_proveedor", "consulta", "reclamacion", "publicidad", "otro"]
 DATOS_PROV = ('"proveedor": "nombre del proveedor", "empresa_destino": "nuestra empresa a la que va (DISTRIPLUS, LOGIPAPER, INGRAF, FERMASA…)", '
               '"tipo": "factura|recibo|listado", "vencimiento": "AAAA-MM-DD en que se cobra o vence", "importe_total": número, "forma_pago": "recibo domiciliado, transferencia…", '
               '"documentos": [{"numero": "nº de factura", "fecha": "AAAA-MM-DD", "importe": número}]')
@@ -98,8 +98,11 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard):
                            f"{(m['texto'] or '')[:6000]}\n\n"
                            '---\nDevuelve {"clase": "' + "|".join(CLASES) + '", "urgencia": "alta|media|baja", "resumen": "qué pasa en una frase", '
                            '"que_hacer": "qué hay que hacer en una frase", "plazo": "si da una fecha o urgencia, cuál", '
-                           '"datos": {' + DATOS_PROV + '} (solo si es factura_proveedor o vencimiento_proveedor; si no, null)}. '
-                           "pedido = un cliente nos pide material; presupuesto = nos pide precio; factura_proveedor / albaran_proveedor = un proveedor nos manda su factura o albarán; "
+                           '"datos": {' + DATOS_PROV + '} (solo si es factura_proveedor o vencimiento_proveedor; si no, null), '
+                           '"peticion": {"numeros": ["nº de factura que pide, tal cual"], "meses": ["AAAA-MM de las facturas que pide"], "pedidos": ["nº de pedido, albarán u ORD que cita"], '
+                           '"importes": [número], "ultima": true si pide «la última factura»} (solo si es copia_factura; si no, null)}. '
+                           "pedido = un cliente nos pide material; presupuesto = nos pide precio; "
+                           "copia_factura = un cliente nos pide copia, duplicado o reenvío de una o varias facturas NUESTRAS (no es un proveedor mandándonos la suya); factura_proveedor / albaran_proveedor = un proveedor nos manda su factura o albarán; "
                            "vencimiento_proveedor = un proveedor nos avisa de un recibo emitido o nos manda un listado de vencimientos o facturas pendientes de pago."}],
                          max_tokens=1200, model=modelo_clasificar)
             d = json_de("".join(b.get("text", "") for b in res.get("content", []) if b.get("type") == "text"))
@@ -147,6 +150,8 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard):
             c.execute("UPDATE mensajes SET clase=?, urgencia=?, resumen=?, que_hacer=?, adjuntos=?, estado=? WHERE id=?",
                       (clase, d.get("urgencia") or "media", (d.get("resumen") or "")[:400], (nota + (f" · Plazo: {d['plazo']}" if d.get("plazo") else ""))[:400],
                        json.dumps(adj, ensure_ascii=False), "hecho" if clase == "publicidad" or pasados else "nuevo", mid))
+            if clase == "copia_factura":
+                c.execute("UPDATE mensajes SET datos=? WHERE id=?", (json.dumps({"peticion": d.get("peticion") or {}}, ensure_ascii=False), mid))
 
     @app.post("/api/correo/entrada")
     async def entrada(request: Request):
@@ -380,7 +385,7 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard):
         q = "SELECT id, msgid, cuenta, de, nombre, asunto, fecha, clase, urgencia, resumen, que_hacer, estado, pedido, recibido, adjuntos, recordar FROM mensajes"
         hoy = time.strftime("%Y-%m-%d")
         args = []
-        utiles = "('pedido','presupuesto','factura_proveedor','albaran_proveedor')"   # el resto (llamadas IA, cierres, avisos, publicidad…) no sale aquí
+        utiles = "('pedido','presupuesto','copia_factura','factura_proveedor','albaran_proveedor')"   # el resto (llamadas IA, cierres, avisos, publicidad…) no sale aquí
         if estado == "pendientes":   # por hacer + los recordatorios que ya tocan
             q += f" WHERE (estado='clasificando' OR (estado='nuevo' AND clase IN {utiles}) OR (estado='recordar' AND recordar<=?))"; args = [hoy]
         elif estado == "recordar":
@@ -561,9 +566,320 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard):
     def clasificar_y_responder(mid):
         clasificar(mid)
         try:
-            auto_respuesta(mid)
+            with con() as c:
+                r = c.execute("SELECT clase FROM mensajes WHERE id=?", (mid,)).fetchone()
+            if r and r["clase"] == "copia_factura":
+                copia_auto(mid)
+            else:
+                auto_respuesta(mid)
         except Exception as e:
             print("[correo] auto_respuesta", e, flush=True)
+
+    # ---------- copias de factura que piden los clientes ----------
+    EMP = [1, 2, 4, 5]
+    VIP = "https://vip.foldercastellon.com"
+    web = httpx.Client(timeout=60, follow_redirects=True)
+    RX_MAIL = re.compile(r"[\w.+\-]+@[\w\-]+\.[\w.\-]+")
+
+    def eur(x):
+        return f"{x:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".") + " €"
+
+    def con_cif(coms):
+        coms = set(coms)
+        if not coms:
+            return coms
+        for c in odoo.search_read("res.partner", [("id", "in", list(coms))], ["vat"], EMP):
+            v = re.sub(r"^ES", "", (c.get("vat") or "").upper().replace(" ", ""))
+            if v:
+                for o in odoo.search_read("res.partner", ["|", ("vat", "=ilike", v), ("vat", "=ilike", "ES" + v)], ["commercial_partner_id"], EMP, limit=20):
+                    coms.add(o["commercial_partner_id"][0])
+        return coms
+
+    def clientes_del_email(email):
+        """Fichas de cliente que tienen ESE email (la empresa o uno de sus contactos), más sus otras fichas con el mismo CIF."""
+        email = (email or "").lower().strip()
+        if not email:
+            return set()
+        ps = odoo.search_read("res.partner", [("email", "ilike", email)], ["commercial_partner_id", "email"], EMP, limit=30)
+        coms = {p["commercial_partner_id"][0] for p in ps if email in [e.lower() for e in RX_MAIL.findall(p.get("email") or "")]}
+        return con_cif(coms)
+
+    def facturas_de(coms, dias=730):
+        if not coms:
+            return []
+        desde = time.strftime("%Y-%m-%d", time.localtime(time.time() - dias * 86400))
+        return odoo.search_read("account.move", [("partner_id", "child_of", list(coms)), ("move_type", "in", ["out_invoice", "out_refund"]),
+                                                 ("state", "=", "posted"), ("invoice_date", ">=", desde)],
+                                ["name", "invoice_date", "amount_total", "move_type", "invoice_origin", "ref", "company_id", "partner_id", "payment_state"],
+                                EMP, limit=400, order="invoice_date desc, id desc")
+
+    def ultimo_num(t):
+        g = re.findall(r"\d+", t or "")
+        return g[-1].lstrip("0") if g else ""
+
+    def casan(fs, pet):
+        """Las facturas que encajan con lo que pide (número, mes, pedido, importe o «la última»)."""
+        pet = pet or {}
+        out = []
+        for f in fs:
+            ok = False
+            for n in pet.get("numeros") or []:
+                n = str(n)
+                un = ultimo_num(n)
+                if un and un == ultimo_num(f["name"]) and all(a in f["name"] for a in re.findall(r"20\d\d", n)):
+                    ok = True
+            for p in pet.get("pedidos") or []:
+                p = str(p).strip().lower()
+                if len(p) >= 4 and (p in (f.get("invoice_origin") or "").lower() or p in (f.get("ref") or "").lower()):
+                    ok = True
+            for mth in pet.get("meses") or []:
+                if re.fullmatch(r"\d{4}-\d{2}", str(mth)) and (f.get("invoice_date") or "").startswith(str(mth)):
+                    ok = True
+            for x in pet.get("importes") or []:
+                try:
+                    if abs(abs(f["amount_total"]) - abs(float(x))) < 0.02:
+                        ok = True
+                except Exception:
+                    pass
+            if ok:
+                out.append(f)
+        if not out and pet.get("ultima") and fs:
+            out = [fs[0]]
+        return out
+
+    def tiene_vip(email):
+        try:
+            return bool(odoo.search_read("res.users", [("login", "=ilike", (email or "").strip())], ["id"], EMP, limit=1))
+        except Exception:
+            return False
+
+    def caja_vip(con_acceso):
+        if con_acceso:
+            t = ("Recuerde que en su <b>Zona VIP</b> puede consultar cuando quiera el estado de sus pedidos y albaranes y <b>descargarse sus facturas</b>. "
+                 "Entre con su email y la contraseña de nuestra web, o pida que le enviemos un código de acceso a su correo.")
+        else:
+            t = ("Hemos creado en nuestra web una <b>Zona VIP para clientes</b>, donde puede ver la situación de sus pedidos y <b>descargarse sus facturas</b> cuando lo necesite. "
+                 "Si quiere acceso, <b>responda a este correo indicándolo</b> y se lo activamos.")
+        return (f'<div style="background:#fff7ec;border:1px solid #F39200;border-radius:8px;padding:14px 16px;margin:4px 0 20px">'
+                f'<div style="font-weight:bold;color:#5B2D82;font-size:15px;margin-bottom:6px">&#11088; Zona VIP de Folder Castellón</div>'
+                f'<div style="font-size:13.5px;color:#444">{t}</div>'
+                f'<a href="{VIP}" style="display:inline-block;margin-top:10px;background:#5B2D82;color:#fff;text-decoration:none;font-weight:bold;font-size:13px;padding:8px 16px;border-radius:6px">Entrar en la Zona VIP</a></div>')
+
+    def marco(badge, color, titulo, cuerpo, pie):
+        return f"""<div style="background:#f3f1f4;padding:24px 12px;font-family:Arial,Helvetica,sans-serif">
+ <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:600px;margin:0 auto;background:#ffffff;border-radius:10px;overflow:hidden;border:1px solid #e6e6e6">
+  <tr><td style="padding:22px 28px 14px;border-bottom:4px solid #F39200"><img src="{LOGO}" alt="Folder Castellón" style="height:60px"></td></tr>
+  <tr><td style="padding:26px 28px 8px;color:#333333;font-size:15px;line-height:1.55">
+    <div style="display:inline-block;background:{color};color:#fff;font-size:12px;font-weight:bold;letter-spacing:.5px;padding:4px 10px;border-radius:12px;margin-bottom:14px">{badge}</div>
+    <h1 style="font-size:21px;color:#5B2D82;margin:0 0 16px">{titulo}</h1>
+    {cuerpo}
+    <p style="margin:0 0 4px">Gracias por confiar en nosotros.</p>
+    <p style="margin:0 0 22px"><b style="color:#5B2D82">Folder Castellón</b></p>
+  </td></tr>
+  <tr><td style="background:#5B2D82;color:#ffffff;padding:16px 28px;font-size:12.5px;line-height:1.6">
+    <b>Folder Castellón</b> · Mucho más que papelería<br>
+    &#9742; 964 27 04 31 &nbsp;·&nbsp; WhatsApp 673 10 96 93 &nbsp;·&nbsp; info@foldercastellon.es &nbsp;·&nbsp; <span style="color:#F39200">www.foldercastellon.com</span></td></tr>
+  <tr><td style="padding:10px 28px;font-size:11px;color:#888888;text-align:center">{pie}</td></tr>
+ </table></div>"""
+
+    def html_copia(fs, con_acceso):
+        import html as _h
+        filas = "".join(f'<tr><td style="padding:7px 10px;border-bottom:1px solid #eee"><b>{_h.escape(f["name"])}</b></td>'
+                        f'<td style="padding:7px 10px;border-bottom:1px solid #eee">{(f.get("invoice_date") or "")[8:10]}/{(f.get("invoice_date") or "")[5:7]}/{(f.get("invoice_date") or "")[:4]}</td>'
+                        f'<td style="padding:7px 10px;border-bottom:1px solid #eee;text-align:right">{eur(f["amount_total"] * (-1 if f["move_type"] == "out_refund" else 1))}</td></tr>' for f in fs)
+        una = len(fs) == 1
+        cuerpo = (f'<p style="margin:0 0 14px">Estimado/a cliente:</p>'
+                  f'<p style="margin:0 0 14px">Como nos ha solicitado, le adjuntamos {"la copia de su factura" if una else "las copias de sus facturas"} en PDF:</p>'
+                  f'<table role="presentation" cellpadding="0" cellspacing="0" style="width:100%;border-collapse:collapse;font-size:14px;margin:0 0 18px">'
+                  f'<tr style="background:#f3f1f4;color:#5B2D82"><th style="padding:7px 10px;text-align:left">Factura</th><th style="padding:7px 10px;text-align:left">Fecha</th><th style="padding:7px 10px;text-align:right">Importe</th></tr>{filas}</table>'
+                  f'<p style="margin:0 0 14px">Si necesita alguna otra factura o tiene cualquier duda, puede responder a este mismo correo.</p>' + caja_vip(con_acceso))
+        return marco("COPIA DE FACTURA" if una else "COPIA DE FACTURAS", "#5B2D82", "Aquí tiene " + ("su factura" if una else "sus facturas"), cuerpo,
+                     "Las facturas van adjuntas en PDF a este correo.")
+
+    def html_acuse(asunto, fecha, con_acceso):
+        import html as _h
+        cuerpo = ('<p style="margin:0 0 14px">Estimado/a cliente:</p>'
+                  '<p style="margin:0 0 14px">Hemos recibido <b>correctamente</b> su consulta sobre facturas. La estamos revisando y <b>en breve le enviaremos</b> la documentación que nos pide.</p>'
+                  f'<div style="background:#f3f1f4;border-left:4px solid #5B2D82;border-radius:6px;padding:10px 14px;margin:6px 0 18px;font-size:13px;color:#666666">'
+                  f'<b style="color:#333">Su correo:</b> «{_h.escape(asunto or "(sin asunto)")}»<br>Recibido el {fecha}</div>' + caja_vip(con_acceso))
+        return marco("CONSULTA RECIBIDA", "#F39200", "Hemos recibido su consulta", cuerpo,
+                     "Este es un aviso automático de recepción. Puede responder a este correo si necesita añadir algo.")
+
+    def pdf_factura(fid, cid):
+        url = odoo.call("account.move", "get_portal_url", [cid], ids=[fid], report_type="pdf", download=True)
+        if isinstance(url, list):
+            url = url[0]
+        r = web.get(odoo.url + url)
+        if r.status_code != 200 or not r.content.startswith(b"%PDF"):
+            raise RuntimeError("no se pudo sacar el PDF")
+        return r.content
+
+    def enviar_copia(fs, para, msgid=None, quien="automático"):
+        """Manda las facturas en PDF (desde info@) y lo deja anotado en cada factura."""
+        att = []
+        for f in fs:
+            cid = f["company_id"][0]
+            pdf = pdf_factura(f["id"], cid)
+            a = odoo.call("ir.attachment", "create", [cid], vals_list=[{"name": re.sub(r"[^\w\-]", "_", f["name"]) + ".pdf", "datas": base64.b64encode(pdf).decode(),
+                                                                      "mimetype": "application/pdf", "res_model": "account.move", "res_id": f["id"]}])
+            att.append(a[0] if isinstance(a, list) else a)
+        vals = {"subject": ("Copia de su factura " + fs[0]["name"] if len(fs) == 1 else f"Copia de sus facturas ({len(fs)})") + " · Folder Castellón",
+                "email_from": "Folder Castellón <info@foldercastellon.es>", "reply_to": "info@foldercastellon.es", "email_to": para,
+                "body_html": html_copia(fs, tiene_vip(para)), "auto_delete": False, "attachment_ids": [[6, 0, att]]}
+        if msgid:
+            vals["headers"] = repr({"In-Reply-To": msgid, "References": msgid})
+        r = odoo.call("mail.mail", "create", [DISTRI], vals_list=[vals])
+        r = r[0] if isinstance(r, list) else r
+        odoo.call("mail.mail", "send", [DISTRI], ids=[r])
+        for f in fs:
+            try:
+                odoo.call("account.move", "message_post", [f["company_id"][0]], ids=[f["id"]],
+                          body=f"Copia de la factura enviada por correo a {para} desde el panel ({quien}).", message_type="comment", subtype_xmlid="mail.mt_note")
+            except Exception:
+                pass
+
+    def copia_auto(mid):
+        with con() as c:
+            c.execute("CREATE TABLE IF NOT EXISTS auto_resp (clave TEXT PRIMARY KEY, mid TEXT, para TEXT, clase TEXT, cuando REAL, estado TEXT)")
+            m = c.execute("SELECT * FROM mensajes WHERE id=?", (mid,)).fetchone()
+        if not m or m["estado"] == "hecho":
+            return
+        de = (m["de"] or "").strip().lower()
+        if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[a-z]{2,}", de) or propio(de) or re.search(r"no-?reply|noreply|mailer-daemon|postmaster|notific", de):
+            return
+        if "@" not in (m["cuenta"] or "@"):
+            return
+        clave = "copia|" + mid
+        with lock, con() as c:
+            if c.execute("SELECT 1 FROM auto_resp WHERE clave=?", (clave,)).fetchone():
+                return
+            if c.execute("SELECT COUNT(*) FROM auto_resp WHERE para=? AND clase='copia_factura' AND cuando > ?", (de, time.time() - 86400)).fetchone()[0] >= 5:
+                return   # freno: no más de 5 respuestas al día al mismo remitente
+            c.execute("INSERT INTO auto_resp VALUES (?,?,?,?,?,?)", (clave, mid, de, "copia_factura", time.time(), "enviando"))
+        datos = json.loads(m["datos"] or "{}")
+        pet = datos.get("peticion") or {}
+        fs = []
+        try:
+            coms = clientes_del_email(de)
+            fs = casan(facturas_de(coms), pet) if coms else []
+        except Exception as e:
+            print("[correo] copia buscar", mid, e, flush=True)
+        try:
+            if fs and len(fs) <= 10:
+                enviar_copia(fs, de, m["msgid"])
+                est, estado = "enviado: " + ", ".join(f["name"] for f in fs), "hecho"
+                nota = "Enviadas solas: " + ", ".join(f["name"] for f in fs)
+                datos["enviadas"] = [f["name"] for f in fs]
+            else:
+                fecha = time.strftime("%d/%m/%Y a las %H:%M", time.localtime(m["recibido"] or time.time()))
+                vals = {"subject": "Hemos recibido su consulta sobre facturas · Folder Castellón", "email_from": "Folder Castellón <info@foldercastellon.es>",
+                        "reply_to": "info@foldercastellon.es", "email_to": de, "body_html": html_acuse(m["asunto"], fecha, tiene_vip(de)), "auto_delete": False}
+                if m["msgid"]:
+                    vals["headers"] = repr({"In-Reply-To": m["msgid"], "References": m["msgid"], "Auto-Submitted": "auto-replied"})
+                r = odoo.call("mail.mail", "create", [DISTRI], vals_list=[vals])
+                odoo.call("mail.mail", "send", [DISTRI], ids=[r[0] if isinstance(r, list) else r])
+                est, estado = "acuse", "nuevo"
+                nota = ("Se le ha mandado el acuse. " + ("Hay más de 10 facturas que encajan: elige cuáles" if fs else "No se encontró sola la factura (o el email no es del cliente)")
+                        + ": pulsa «📄 Enviar facturas» y marca las que pide")
+            datos["auto"] = est
+            with lock, con() as c:
+                c.execute("UPDATE mensajes SET estado=?, usuario=?, que_hacer=?, datos=? WHERE id=?",
+                          (estado, "automático" if estado == "hecho" else m["usuario"], nota[:400], json.dumps(datos, ensure_ascii=False), mid))
+        except Exception as e:
+            est = f"error: {e}"[:200]
+            print("[correo] copia", mid, e, flush=True)
+        with lock, con() as c:
+            c.execute("UPDATE auto_resp SET estado=? WHERE clave=?", (est, clave))
+
+    def puede_facturas(u):
+        es_admin = getattr(app.state, "es_admin", None)
+        mods = getattr(app.state, "modulos_de", None)
+        return bool((es_admin and es_admin(u)) or u == "contabilidad" or (mods and "facturacion" in (mods(u) or [])))
+
+    @app.get("/api/correo/{mid}/copia")
+    def copia_ver(mid: str, request: Request, partner_id: int = 0, q: str = ""):
+        """Facturas del cliente que escribe, para marcar y enviar (o de otro cliente que se busque)."""
+        u = current_user(request)
+        if not puede_facturas(u):
+            raise HTTPException(403, "Las facturas de clientes solo las ven administración y contabilidad")
+        with con() as c:
+            m = c.execute("SELECT de, datos FROM mensajes WHERE id=?", (mid,)).fetchone()
+        if not m:
+            raise HTTPException(404)
+
+        def run():
+            de = (m["de"] or "").lower()
+            pet = (json.loads(m["datos"] or "{}")).get("peticion") or {}
+            otros = []
+            if q.strip():
+                otros = [{"id": p["id"], "nombre": p["display_name"]} for p in odoo.search_read("res.partner", [("is_company", "=", True), "|", ("name", "ilike", q.strip()), ("vat", "ilike", q.strip())],
+                                                                                              ["display_name"], EMP, limit=15)]
+            verif = clientes_del_email(de)
+            coms = con_cif({partner_id}) if partner_id else verif
+            if not coms and not partner_id:   # no tiene ese email: se sugiere por el dominio (a revisar)
+                coms = con_cif({x["id"] for x in buscar_cliente(de, EMP)})
+            nombres = {p["id"]: p["display_name"] for p in odoo.search_read("res.partner", [("id", "in", list(coms))], ["display_name"], EMP)} if coms else {}
+            fs = facturas_de(coms)
+            sug = {f["id"] for f in casan(fs, pet)}
+            return {"para": de, "peticion": pet, "verificado": bool(coms) and coms <= verif, "clientes": [{"id": k, "nombre": v} for k, v in nombres.items()], "otros": otros,
+                    "vip": tiene_vip(de),
+                    "facturas": [{"id": f["id"], "num": f["name"], "fecha": f.get("invoice_date") or "", "empresa": f["company_id"][1], "cliente": f["partner_id"][1],
+                                  "total": f["amount_total"] * (-1 if f["move_type"] == "out_refund" else 1), "origen": f.get("invoice_origin") or f.get("ref") or "",
+                                  "pagada": f.get("payment_state") in ("paid", "in_payment", "reversed"), "sugerida": f["id"] in sug} for f in fs]}
+        return guard(run)
+
+    @app.post("/api/correo/{mid}/copia_enviar")
+    async def copia_enviar(mid: str, request: Request):
+        """{ids, para}: envía esas facturas en PDF y el correo queda hecho."""
+        u = current_user(request)
+        if not puede_facturas(u):
+            raise HTTPException(403, "Las facturas de clientes solo las ven administración y contabilidad")
+        b = await request.json()
+        ids = [int(i) for i in (b.get("ids") or [])][:20]
+        para = ", ".join(e.lower() for e in RX_MAIL.findall(b.get("para") or ""))
+        if not ids or not para:
+            raise HTTPException(400, "Marca alguna factura y pon el email")
+        with con() as c:
+            m = c.execute("SELECT msgid, datos FROM mensajes WHERE id=?", (mid,)).fetchone()
+        if not m:
+            raise HTTPException(404)
+
+        def run():
+            fs = odoo.search_read("account.move", [("id", "in", ids), ("move_type", "in", ["out_invoice", "out_refund"]), ("state", "=", "posted")],
+                                  ["name", "invoice_date", "amount_total", "move_type", "company_id"], EMP)
+            if not fs:
+                raise HTTPException(400, "No encuentro esas facturas")
+            enviar_copia(fs, para, m["msgid"], u)
+            datos = json.loads(m["datos"] or "{}")
+            datos["enviadas"] = (datos.get("enviadas") or []) + [f["name"] for f in fs]
+            with lock, con() as c:
+                c.execute("UPDATE mensajes SET estado='hecho', usuario=?, que_hacer=?, datos=? WHERE id=?",
+                          (u, ("Enviadas por " + u + ": " + ", ".join(f["name"] for f in fs))[:400], json.dumps(datos, ensure_ascii=False), mid))
+            return {"ok": True, "enviadas": [f["name"] for f in fs], "para": para}
+        return guard(run)
+
+    @app.post("/api/correo/copia_prueba")
+    async def copia_prueba(request: Request):
+        """{tipo: A|B, para, factura_id?}: prueba a una dirección nuestra."""
+        u = current_user(request)
+        b = await request.json()
+        para = (b.get("para") or "info@foldercastellon.es").strip().lower()
+        if not propio(para) or not puede_facturas(u):
+            raise HTTPException(400, "Las pruebas solo a direcciones nuestras")
+
+        def run():
+            if b.get("tipo") == "B":
+                vals = {"subject": "[PRUEBA] Hemos recibido su consulta sobre facturas · Folder Castellón", "email_from": "Folder Castellón <info@foldercastellon.es>",
+                        "reply_to": "info@foldercastellon.es", "email_to": para, "body_html": html_acuse("Copia factura noviembre", time.strftime("%d/%m/%Y a las %H:%M"), False),
+                        "auto_delete": False}
+                r = odoo.call("mail.mail", "create", [DISTRI], vals_list=[vals])
+                odoo.call("mail.mail", "send", [DISTRI], ids=[r[0] if isinstance(r, list) else r])
+                return {"ok": True}
+            dom = [("id", "=", int(b["factura_id"]))] if b.get("factura_id") else [("move_type", "=", "out_invoice"), ("state", "=", "posted"), ("company_id", "=", 1)]
+            fs = odoo.search_read("account.move", dom, ["name", "invoice_date", "amount_total", "move_type", "company_id"], EMP, limit=1, order="id desc")
+            enviar_copia(fs, para, None, "prueba " + u)
+            return {"ok": True, "factura": fs[0]["name"]}
+        return guard(run)
 
     PROPIOS = ("foldercastellon.es", "foldercastellon.com", "foldercs.es", "distripluslevante.es", "logipaper", "ingraf")
 
@@ -643,7 +959,7 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard):
         current_user(request)
         b = await request.json()
         cl = b.get("clase")
-        if cl not in ("pedido", "presupuesto", "factura_proveedor", "albaran_proveedor", "consulta", "reclamacion", "publicidad", "otro"):
+        if cl not in ("pedido", "presupuesto", "copia_factura", "factura_proveedor", "albaran_proveedor", "consulta", "reclamacion", "publicidad", "otro"):
             raise HTTPException(400, "Tipo no válido")
         with lock, con() as c:
             c.execute("UPDATE mensajes SET clase=? WHERE id=?", (cl, mid))
