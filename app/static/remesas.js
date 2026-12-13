@@ -24,12 +24,12 @@ function rmPinta() {
       <label>Cuenta <select id="rm-cu">${RM.cuentas.map(c => `<option value="${c.id}" ${c.id === (cu || RM.cuenta_def) ? 'selected' : ''}>${escH(c.nombre)}${c.iban ? ' · …' + escH(c.iban.replace(/\s/g, '').slice(-4)) : ''}</option>`).join('')}</select></label>
       <button class="ac-go" id="rm-go" ${sel.length ? '' : 'disabled'}>🏦 Remesar ${sel.length} recibo${sel.length === 1 ? '' : 's'} · ${eur(tot)} y generar fichero</button>
       <span style="display:flex;gap:6px;align-items:center">· vencimiento de las marcadas <input type="date" id="rm-nv"><button class="lnk" id="rm-nvb">cambiar</button></span></div>
-    <table class="co-t"><thead><tr><th></th><th>Factura</th><th>Cliente</th><th>Fecha factura</th><th>Vencimiento</th><th class="num">Importe</th><th>SEPA</th></tr></thead><tbody>
+    <table class="co-t rm-t" style="text-align:left"><thead><tr><th></th><th>Factura</th><th>Cliente</th><th>Fecha factura</th><th>Vencimiento</th><th class="num">Importe</th><th>SEPA</th></tr></thead><tbody>
     ${fil.map(r => `<tr${r.vence && r.vence < RM.hoy ? ' style="background:#fff6f6"' : ''}><td><input type="checkbox" class="rm-c" data-id="${r.move_id}" ${RM_SEL.has(r.move_id) ? 'checked' : ''} ${r.sepa === 'ok' ? '' : 'disabled title="Sin SEPA válido"'}></td>
-      <td><a class="lnk" target="_blank" rel="noopener" href="${ODOO}/odoo/action-account.action_move_out_invoice_type/${r.move_id}">${escH(r.factura)}</a>${r.fin_mes ? '' : ' <span class="bdg">no es de banco</span>'}</td>
-      <td>${escH(r.cliente)}</td>
-      <td><input type="date" class="rm-f" data-id="${r.move_id}" value="${r.fecha || ''}" data-old="${r.fecha || ''}"></td>
-      <td><input type="date" class="rm-v" data-id="${r.move_id}" value="${r.vence || ''}" data-old="${r.vence || ''}"></td>
+      <td><a class="lnk" target="_blank" rel="noopener" href="${ODOO}/odoo/action-account.action_move_out_invoice_type/${r.move_id}">${escH(r.factura)}</a>${r.fin_mes ? '' : ' <span class="bdg" title="No tiene plazo «Fin del mes siguiente», pero el cliente tiene SEPA activo">otro plazo</span>'}</td>
+      <td style="text-align:left">${escH(r.cliente)}</td>
+      <td><input type="date" class="rm-f" style="width:135px" data-id="${r.move_id}" value="${r.fecha || ''}" data-old="${r.fecha || ''}"></td>
+      <td><input type="date" class="rm-v" style="width:135px" data-id="${r.move_id}" value="${r.vence || ''}" data-old="${r.vence || ''}"></td>
       <td class="num"><b>${eur(r.importe)}</b>${r.total && Math.abs(r.total - r.importe) > 0.01 ? `<br><small class="muted">de ${eur(r.total)}</small>` : ''}</td>
       <td>${r.sepa === 'ok' ? '<span class="bdg b-ok">✓ SEPA</span>' : `<span class="bdg b-warn">${escH(r.motivo)}</span><br><button class="lnk rm-pide" data-c="${r.cliente_id}" data-m="${escH(r.email)}" data-n="${escH(r.cliente)}">✉️ pedir SEPA</button> · <button class="lnk rm-firm" data-c="${r.cliente_id}" data-n="${escH(r.cliente)}">✔ ya lo tengo firmado</button>`}</td></tr>`).join('') || '<tr><td colspan="7" class="muted">No hay recibos pendientes de cobrar por banco 👍</td></tr>'}
     </tbody></table>

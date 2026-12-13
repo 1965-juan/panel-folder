@@ -60,7 +60,7 @@ def setup(app, *, odoo, current_user, guard, data_dir, es_admin, modulos_de, nom
         ls = odoo.search_read("account.payment.method.line", [("code", "=", "sdd"), ("journal_id", "in", [j["id"] for j in js])], ["journal_id"], cs(e))
         con_sdd = {l["journal_id"][0]: l["id"] for l in ls}
         return [{"id": j["id"], "nombre": j["name"], "iban": (j.get("bank_account_id") or [0, ""])[1].split(" - ")[0], "linea": con_sdd[j["id"]]}
-                for j in js if j["id"] in con_sdd]
+                for j in js if j["id"] in con_sdd and j.get("bank_account_id")]
 
     def sincronizar_cobradas():
         """Remesas ya conciliadas con el banco: su apunte en Vencimientos pasa a cobrado."""
