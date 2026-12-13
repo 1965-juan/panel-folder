@@ -207,6 +207,8 @@ def setup(app, *, odoo, current_user, scope, guard, odoo_url, tienda_de, data_di
         """Facturas pendientes de cobro y albaranes servidos sin facturar de la empresa de la tienda, por cliente, NIF o número.
         Para cobrar en la tienda cualquier cosa (aunque el pedido lo hiciera otra tienda o el almacén) y que el dinero entre en SU caja."""
         u, t = ctx(request, t)
+        if propia_de(u):   # las tiendas solo cobran lo suyo (tickets, albaranes y encargos de la tienda), no facturas de empresa
+            raise HTTPException(403, "Desde la tienda solo se cobra lo que hace la tienda")
         E = TIENDAS[t]["empresa"]
         q = q.strip()
         if len(q) < 2:

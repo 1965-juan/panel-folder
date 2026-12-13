@@ -15,7 +15,7 @@ def setup(app, *, odoo, current_user, guard, es_admin, modulos_de, tienda_de, no
 
     def puede(u):
         m = modulos_de(u) or []
-        return es_admin(u) or "ventas" in m or "tienda" in m or "ac" in m or bool(tienda_de(u))
+        return es_admin(u) or ((("ventas" in m) or ("ac" in m)) and not tienda_de(u))
 
     def ve_facturas(u):
         return es_admin(u) or u == "contabilidad" or "facturacion" in (modulos_de(u) or [])
