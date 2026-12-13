@@ -624,6 +624,30 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard, es_admin, de
             return {"ok": True, "factura_id": oid}
         return guard(run)
 
+    @app.post("/api/compras/docs/{did}/adjuntar")
+    async def doc_adjuntar(did: str, request: Request):
+        """{move_ids:[...]}: adjunta el PDF subido a facturas que ya están en Odoo (p. ej. un PDF con varias facturas) y lo da por pasado."""
+        u = current_user(request)
+        b = await request.json()
+        ids = [int(i) for i in b.get("move_ids") or []]
+        with con() as c:
+            r = c.execute("SELECT * FROM docs WHERE id=?", (did,)).fetchone()
+        if not r or not ids:
+            raise HTTPException(404)
+        datos = base64.b64encode((carpeta / r["fichero"]).read_bytes()).decode()
+
+        def run():
+            ms = odoo.search_read("account.move", [("id", "in", ids)], ["company_id", "name", "ref"], [1, 2, 3, 4, 5])
+            for m in ms:
+                cid = m["company_id"][0]
+                odoo.call("ir.attachment", "create", [cid], vals_list=[{"name": r["nombre"], "datas": datos, "mimetype": "application/pdf",
+                                                                       "res_model": "account.move", "res_id": m["id"]}])
+            with lock, con() as c:
+                c.execute("UPDATE docs SET estado='en_odoo', odoo_model='account.move', odoo_id=?, nota=? WHERE id=?",
+                          (ids[0], "Facturas: " + ", ".join(m.get("ref") or m["name"] for m in ms), did))
+            return {"ok": True, "n": len(ms)}
+        return guard(run)
+
     # ---------- PDF -> pedido de compra (y factura en borrador enlazada) ----------
     def _doc(did):
         with con() as c:
