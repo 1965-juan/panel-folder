@@ -38,7 +38,7 @@ async function tiLlega() {
   B.hidden = !P.length;
   if (!P.length) { B.innerHTML = ''; return; }
   B.innerHTML = `<h3>📦 Os ha llegado de almacén: confirmad cuando lo tengáis</h3>
-    <p class="muted ti-ay">Ya está en vuestro stock (lo ha enviado el almacén). Comprobad que es para vuestra tienda y contad lo que ha llegado. Si está todo, pulsad <b>✅ Ha llegado todo</b>. Si falta o sobra algo, cambiad el número de esa línea y pulsad <b>Confirmar</b>: se avisa al almacén para que lo revise.</p>` +
+    <p class="muted ti-ay">Ya está en vuestro stock (lo ha enviado el almacén). Comprobad que es para vuestra tienda y contad lo que ha llegado. Si está todo, pulsad <b>✅ Ha llegado todo</b>. Si falta o sobra algo, cambiad el número de esa línea y pulsad <b>Confirmar</b>: se avisa al almacén para que lo revise.</p>` + (P.length > 2 ? `<details><summary style="cursor:pointer;font-weight:bold;color:#b45309;margin:6px 0">📦 Ver los ${P.length} envíos pendientes de confirmar</summary>` : '') +
     P.map(p => `<div class="ti-card" data-p="${p.id}" style="border:2px solid #f39200">
       <div class="ti-h"><b>${escH(p.ref)}</b><span class="muted">enviado ${coDate(p.fecha.slice(0, 10))}</span></div>
       <table class="co-t ti-t"><thead><tr><th>Artículo</th><th class="num">Enviado</th><th class="num">Ha llegado</th></tr></thead><tbody>
@@ -48,7 +48,7 @@ async function tiLlega() {
       <div style="display:flex;gap:10px;align-items:center;margin-top:8px;flex-wrap:wrap">
         <button class="ac-go ll-ok" style="font-size:1.05em;padding:8px 16px">✅ Ha llegado todo</button>
         <button class="btn ll-dif" style="display:none">Confirmar con estas cantidades</button>
-        <span class="muted ll-msg"></span></div></div>`).join('');
+        <span class="muted ll-msg"></span></div></div>`).join('') + (P.length > 2 ? '</details>' : '');
   B.querySelectorAll('[data-p]').forEach(card => {
     const pid = +card.dataset.p, ok = card.querySelector('.ll-ok'), dif = card.querySelector('.ll-dif'), msg = card.querySelector('.ll-msg');
     const ins = [...card.querySelectorAll('input[data-m]')];
