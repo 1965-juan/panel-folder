@@ -188,16 +188,55 @@ def setup(app, *, odoo, current_user, guard, data_dir, es_admin, modulos_de, nom
             hechos = {r["clave"]: dict(r) for r in c.execute("SELECT * FROM dec")}
             cola = [dict(r) for r in c.execute("SELECT * FROM cola WHERE estado='programado' OR hecho>? ORDER BY cuando DESC", (time.time() - 3 * 86400,))]
         prog = {x["quita"] for x in cola if x["estado"] == "programado"}
+        # fichas que ya se juntaron en otra (archivadas): fuera de todos los pares
+        fuera = set(prog)
+        for k, h in hechos.items():
+            if h["estado"] == "juntado":
+                m = re.search(r"queda (\d+)", h.get("nota") or "")
+                if m:
+                    fuera |= {int(x) for x in k.split("-")} - {int(m.group(1))}
         pares = []
         for p in (d or {}).get("pares", []):
-            if clave(p["a"], p["b"]) in hechos or p["a"] in prog or p["b"] in prog:
+            if clave(p["a"], p["b"]) in hechos or p["a"] in fuera or p["b"] in fuera:
                 continue
             p["sugerida"] = sugerida(p["fichas"])
             pares.append(p)
         orden = {"barras": 0, "nombre": 1, "parecido": 2}
+        # grupos: todas las fichas que son el mismo artículo juntas en una tarjeta (no un par por cada combinación)
+        padre = {}
+
+        def raiz(x):
+            while padre.setdefault(x, x) != x:
+                padre[x] = padre[padre[x]]
+                x = padre[x]
+            return x
+        for p in pares:
+            if p["tipo"] != "parecido":
+                padre[raiz(p["a"])] = raiz(p["b"])
+        gr = {}
+        for p in pares:
+            if p["tipo"] == "parecido" and (p["a"] not in padre or p["b"] not in padre or raiz(p["a"]) != raiz(p["b"])):
+                key = "p" + clave(p["a"], p["b"])
+            elif p["tipo"] == "parecido":
+                continue
+            else:
+                key = raiz(p["a"])
+            g = gr.setdefault(key, {"tipo": p["tipo"], "sim": p["sim"], "fichas": {}, "pares": []})
+            if orden[p["tipo"]] < orden[g["tipo"]]:
+                g["tipo"] = p["tipo"]
+            for f in p["fichas"]:
+                g["fichas"][f["id"]] = f
+            g["pares"].append([p["a"], p["b"]])
+        grupos = []
+        for g in gr.values():
+            fs = sorted(g["fichas"].values(), key=lambda f: (not es_folder(f["ref"]), not f["ref"], -(f["stock"] or 0), f["id"]))
+            g["fichas"] = fs
+            g["sugerida"] = fs[0]["id"]
+            grupos.append(g)
+        grupos.sort(key=lambda g: (orden[g["tipo"]], -(1 if all(f["stock"] for f in g["fichas"]) else 0), -(1 if any(f["stock"] for f in g["fichas"]) else 0)))
         pares.sort(key=lambda p: (orden[p["tipo"]], -(1 if all(f["stock"] for f in p["fichas"]) else 0), -(1 if any(f["stock"] for f in p["fichas"]) else 0)))
         n_hechos = sum(1 for h in hechos.values() if h["estado"] == "juntado")
-        return {"calculado": (d or {}).get("calculado"), "calculando": estado["calculando"], "error": estado["error"], "pares": pares,
+        return {"calculado": (d or {}).get("calculado"), "calculando": estado["calculando"], "error": estado["error"], "pares": pares, "grupos": grupos,
                 "juntados": n_hechos, "no_son": sum(1 for h in hechos.values() if h["estado"] == "no_es"), "cola": cola, "hora_noche": HORA_NOCHE}
 
     @app.post("/api/duplicados/recalcular")
@@ -214,8 +253,10 @@ def setup(app, *, odoo, current_user, guard, data_dir, es_admin, modulos_de, nom
         if not puede(u):
             raise HTTPException(403, "No tienes permiso para esto")
         b = await request.json()
+        ps = b.get("pares") or [[b["a"], b["b"]]]
         with con() as c:
-            c.execute("INSERT OR REPLACE INTO dec VALUES (?,?,?,?,?)", (clave(b["a"], b["b"]), "no_es", u, time.time(), ""))
+            for a, bb in ps:
+                c.execute("INSERT OR REPLACE INTO dec VALUES (?,?,?,?,?)", (clave(a, bb), "no_es", u, time.time(), ""))
         return {"ok": True}
 
     def juntar_fichas(K, D, u):
