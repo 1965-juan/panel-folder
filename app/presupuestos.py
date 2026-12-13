@@ -489,6 +489,59 @@ r.textContent=x.ok?`Hecho: ${j.documentos} documentos y ${j.fotos} fotos recuper
             return pasar_a_odoo(q, a.get("empresa", ""), bool(a.get("confirmar")))
         return "Herramienta desconocida"
 
+    def cliente_en_odoo(c, cid):
+        """Busca el cliente (por su id de Odoo, NIF o nombre) y si no está lo da de alta. Devuelve (id, nuevo)."""
+        if c.get("odooId"):
+            r = odoo.search_read("res.partner", [("id", "=", int(c["odooId"]))], ["id"], company_ids=[cid], limit=1)
+            if r:
+                return r[0]["id"], False
+        if c.get("nif"):
+            r = odoo.search_read("res.partner", [("vat", "ilike", re.sub(r"\W", "", c["nif"]))], ["id"], company_ids=[cid], limit=1)
+            if r:
+                return r[0]["id"], False
+        r = odoo.search_read("res.partner", [("name", "=ilike", c["nombre"])], ["id"], company_ids=[cid], limit=1)
+        if r:
+            return r[0]["id"], False
+        m = re.match(r"\s*(\d{5})\s*(.*)", c.get("poblacion") or "")
+        vals = {"name": c["nombre"], "is_company": True, "street": c.get("direccion") or False, "email": c.get("email") or False,
+                "phone": c.get("telefono") or False, "zip": m.group(1) if m else False,
+                "city": (m.group(2) if m else c.get("poblacion")) or False, "customer_rank": 1}
+        if c.get("nif"):
+            vals["vat"] = ("ES" + c["nif"]) if re.fullmatch(r"[A-Z0-9]\d{7}[A-Z0-9]", c["nif"].upper()) else c["nif"]
+        try:
+            pid = odoo.call("res.partner", "create", [cid], vals_list=[vals])
+        except Exception:
+            vals.pop("vat", None)
+            pid = odoo.call("res.partner", "create", [cid], vals_list=[vals])
+        pid = pid[0] if isinstance(pid, list) else pid
+        if c.get("contacto"):
+            try:
+                odoo.call("res.partner", "create", [cid], vals_list=[{"name": c["contacto"], "parent_id": pid, "type": "contact", "email": c.get("email") or False}])
+            except Exception:
+                pass
+        return pid, True
+
+    @app.post("/api/presupuestos/cliente_alta")
+    async def cliente_alta(request: Request):
+        """{cliente, empresa}: da de alta en Odoo el cliente escrito a mano en el presupuesto (o lo enlaza si ya estaba)."""
+        current_user(request)
+        b = await request.json()
+        c = b.get("cliente") or {}
+        if not (c.get("nombre") or "").strip():
+            raise HTTPException(400, "Falta el nombre del cliente")
+
+        def run():
+            comps = odoo.search_read("res.company", [], ["name"])
+            comp = next((x for x in comps if norm(b.get("empresa") or "DISTRIPLUS") in norm(x["name"])), None) or comps[0]
+            pid, nuevo = cliente_en_odoo(c, comp["id"])
+            return {"ok": True, "id": pid, "nuevo": nuevo}
+        try:
+            return run()
+        except HTTPException:
+            raise
+        except Exception as e:
+            raise HTTPException(502, f"Odoo: {e}"[:300])
+
     def pasar_a_odoo(q, empresa, confirmar):
         if (q.get("odoo") or {}).get("id"):
             return f"Ya está en Odoo como {q['odoo']['nombre']}"
@@ -502,8 +555,11 @@ r.textContent=x.ok?`Hecho: ${j.documentos} documentos y ${j.fotos} fotos recuper
         c = q.get("cliente") or {}
         if not c.get("nombre"):
             return "Falta el cliente"
-        pid = None
-        if c.get("nif"):
+        pid, nuevo = cliente_en_odoo(c, cid)
+        if nuevo:
+            hechos.append(f"cliente nuevo {c['nombre']}")
+        # (antes el alta del cliente estaba aquí: ahora en cliente_en_odoo, también desde el botón «Dar de alta en Odoo»)
+        if False:
             r = odoo.search_read("res.partner", [("vat", "ilike", re.sub(r"\W", "", c["nif"]))], ["id"], company_ids=[cid], limit=1)
             pid = r[0]["id"] if r else None
         if not pid:

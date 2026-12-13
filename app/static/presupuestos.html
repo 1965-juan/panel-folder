@@ -324,6 +324,12 @@ let saveT=null;
 function touch(){S.dirty=true;setSaveState("Sin guardar…");clearTimeout(saveT);saveT=setTimeout(saveNow,900);paintPreview();paintTotbar()}
 async function saveNow(){clearTimeout(saveT);if(!S.current||!S.dirty)return;const {id,...data}=S.current;S.dirty=false;setSaveState("Guardando…");
   try{data.actualizado=new Date().toISOString();delete data.ejemplo;S.current.ejemplo=undefined;await S.db.doc("presupuestos/"+id).set(JSON.parse(JSON.stringify(data)));setSaveState("Guardado")}catch(e){S.dirty=true;setSaveState("Error al guardar");toast("No se guardó: "+e.message)}}
+/* da de alta en Odoo un cliente escrito a mano (en la empresa del presupuesto) */
+async function altaCliente(q,auto){const c=q.cliente||{};if(!c.nombre)return toast("Pon al menos el nombre del cliente");
+  if(!auto&&!confirm(`¿Dar de alta a «${c.nombre}» en Odoo (${q.marca==="ingraf"?"INGRAF":"Distriplus"})?`))return;
+  try{const r=await fetch('/api/presupuestos/cliente_alta',{method:'POST',credentials:'same-origin',headers:{'content-type':'application/json'},body:JSON.stringify({cliente:c,empresa:q.marca==="ingraf"?"INGRAF":"DISTRIPLUS"})});
+    const d=await r.json();if(!r.ok)throw new Error(d.detail||r.status);c.odooId=d.id;touch();toast(d.nuevo?`Cliente dado de alta en Odoo: ${c.nombre}`:`Ya estaba en Odoo: lo he enlazado`);if(S.view==="editor"||$("#ed-root"))renderEditor()}
+  catch(e){toast("No se pudo dar de alta: "+e.message)}}
 function setSaveState(t){const el=$("#savest");if(el)el.textContent=t}
 
 function renderEditor(){
@@ -344,7 +350,7 @@ function renderEditor(){
   <div id="send-panel"></div>
   <div class="editor">
     <div class="side">
-      <section class="card sec"><div class="row"><h2>Cliente</h2>${c.odooId?`<span class="chip st-odoo">De Odoo</span>`:""}</div>
+      <section class="card sec"><div class="row"><h2>Cliente</h2>${c.odooId?`<span class="chip st-odoo">De Odoo</span>`:(c.nombre?`<button class="btn sm" id="c-alta" title="Crea la ficha del cliente en Odoo con estos datos">➕ Dar de alta en Odoo</button>`:"")}</div>
         <div class="picker"><label class="f">Buscar cliente de Odoo<input id="c-buscar" autocomplete="off" placeholder="${(S.clients||[]).length?`Nombre, NIF o email · ${uds(S.clients.length)} clientes`:"Aún no se han traído los clientes de Odoo"}"></label><div id="c-res"></div></div>
         <div class="grid2">
           <label class="f">Nombre / razón social<input id="c-nombre" value="${esc(c.nombre)}"></label>
@@ -356,6 +362,7 @@ function renderEditor(){
         </div>
       </section>
       <section class="card sec"><h2>Datos del presupuesto</h2>
+        <label class="f">Empresa y membrete<select id="q-marca"><option value="">Folder (Distriplus)</option><option value="ingraf" ${q.marca==="ingraf"?"selected":""}>INGRAF (imprenta y merchandising)</option></select></label>
         <div class="grid3">
           <label class="f">Fecha<input id="q-fecha" type="date" value="${esc(q.fecha)}"></label>
           <label class="f">Validez (días)<input id="q-validez" inputmode="numeric" value="${esc(q.validezDias)}"></label>
@@ -379,7 +386,9 @@ function renderEditor(){
     <div class="preview-col"><div class="pv-scroller" id="pv-scroller"><div class="pv-scale" id="pv"></div></div></div>
   </div></div>`;
   $("#back").onclick=()=>go("lista");
-  $("#estado").onchange=e=>{q.estado=e.target.value;touch()};
+  $("#estado").onchange=e=>{q.estado=e.target.value;touch();if(q.estado==="aprobado"&&!q.cliente?.odooId&&q.cliente?.nombre)altaCliente(q,true)};
+  $("#q-marca").onchange=e=>{q.marca=e.target.value||undefined;touch();paintPreview()};
+  $("#c-alta")?.addEventListener("click",()=>altaCliente(q,false));
   [["c-nombre","nombre"],["c-nif","nif"],["c-direccion","direccion"],["c-poblacion","poblacion"],["c-contacto","contacto"],["c-email","email"]].forEach(([id,k])=>$("#"+id).oninput=e=>{c[k]=e.target.value;touch()});
   const cb=$("#c-buscar"),cr=$("#c-res");
   cb.oninput=()=>{const t=cb.value.trim().toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g,"");if(t.length<2){cr.innerHTML="";return}
@@ -479,7 +488,7 @@ async function dupQuote(){await saveNow();const src=S.current;const y=new Date()
 /* ---------- envío ---------- */
 function mailText(q){const t=totals(q);const c=q.cliente||{};
   return {asunto:`Presupuesto ${q.numero}${c.nombre?" · "+c.nombre:""}`,
-  cuerpo:`Buenos días${c.contacto?" "+c.contacto:""}:\n\nTe adjuntamos el presupuesto ${q.numero} que nos solicitaste, ${q.sinTotal?"con varios modelos para que elijas el que más te guste; los precios van por tramos según la cantidad":`por un importe total de ${eur(t.total)} (IVA incluido)`}. Es válido hasta el ${fdate(addDays(q.fecha,q.validezDias))}.\n\nSi te parece bien, contéstanos a este correo y lo ponemos en marcha. Para cualquier cambio de cantidades, colores o marcaje lo ajustamos sin problema.\n\nUn saludo,\n${q.atendido||""}${q.atendido?"\n":""}Folder${S.cfg.slogan?" · "+S.cfg.slogan:""}${S.cfg.telefono?"\nTel. "+S.cfg.telefono:""}${S.cfg.whatsapp?" · WhatsApp "+S.cfg.whatsapp:""}${S.cfg.web?"\n"+S.cfg.web:""}`}}
+  cuerpo:`Buenos días${c.contacto?" "+c.contacto:""}:\n\nTe adjuntamos el presupuesto ${q.numero} que nos solicitaste, ${q.sinTotal?"con varios modelos para que elijas el que más te guste; los precios van por tramos según la cantidad":`por un importe total de ${eur(t.total)} (IVA incluido)`}. Es válido hasta el ${fdate(addDays(q.fecha,q.validezDias))}.\n\nSi te parece bien, contéstanos a este correo y lo ponemos en marcha. Para cualquier cambio de cantidades, colores o marcaje lo ajustamos sin problema.\n\nUn saludo,\n${q.atendido||""}${q.atendido?"\n":""}${esIngraf()?"INGRAF":"Folder"}${CF().slogan?" · "+CF().slogan:""}${CF().telefono?"\nTel. "+CF().telefono:""}${CF().whatsapp?" · WhatsApp "+CF().whatsapp:""}${CF().web?"\n"+CF().web:""}`}}
 function paintSend(){const el=$("#send-panel");if(!el)return;if(!S.ui.send){el.innerHTML="";return}
   const q=S.current;const m=mailText(q);
   el.innerHTML=`<section class="card sec" style="margin-bottom:16px"><div class="row"><h2>Enviar por email</h2><span class="spacer"></span><button class="btn sm" id="send-x">Cerrar</button></div>
@@ -497,9 +506,12 @@ function paintSend(){const el=$("#send-panel");if(!el)return;if(!S.ui.send){el.i
 }
 
 /* ---------- documento A4 ---------- */
-function sloganHtml(){return S.cfg.slogan?`<div class="d-slogan">${esc(S.cfg.slogan)}</div>`:""}
-function logoHtml(){return S.cfg.logo?`<div class="d-logo"><img src="${blob(S.cfg.logo)}" alt="Folder" crossorigin="anonymous"></div>`:`<div class="d-logo"><span class="d-wordmark">folder<span>.</span></span></div>`}
-function contactHtml(){const c=S.cfg;const p=[];
+/* membrete: el de Folder o el de INGRAF según la empresa del presupuesto */
+function esIngraf(){return S.current&&S.current.marca==="ingraf"}
+function CF(){return esIngraf()?{...S.cfg,...(S.cfg.ingraf||{})}:S.cfg}
+function sloganHtml(){const c=CF();return c.slogan?`<div class="d-slogan">${esc(c.slogan)}</div>`:""}
+function logoHtml(){const c=CF();return c.logo?`<div class="d-logo"><img src="${blob(c.logo)}" alt="${esIngraf()?"Ingraf":"Folder"}" crossorigin="anonymous"></div>`:(esIngraf()?`<div class="d-logo"><span class="d-wordmark">ingraf<span>.</span></span></div>`:`<div class="d-logo"><span class="d-wordmark">folder<span>.</span></span></div>`)}
+function contactHtml(){const c=CF();const p=[];if(esIngraf()&&c.fiscal)p.push(`<b>${esc(c.fiscal)}</b>`);
   if(c.web)p.push(`<b>${esc(c.web)}</b>`);if(c.email)p.push(esc(c.email));
   const tl=[c.telefono?"Tel. "+esc(c.telefono):"",c.whatsapp?"WhatsApp "+esc(c.whatsapp):""].filter(Boolean).join(" · ");if(tl)p.push(tl);
   if(c.direccion)p.push(esc(c.direccion));return `<div class="d-contact">${p.join("<br>")}</div>`}
@@ -522,7 +534,7 @@ function fichaHtml(l){const a=l.art||{};const tr=tierLabels(a.tramos);const t=ti
    </div></div>`}
 function slHead(){return `<div class="sl-head"><span>Descripción</span><span>Cantidad</span><span>Precio/ud</span><span>Importe</span></div>`}
 function slRow(l){return `<div class="sl-row"><span>${esc(l.descripcion||"—")}${l.detalle?`<span class="sub">${esc(l.detalle)}</span>`:""}</span><span>${uds(l.cantidad)}</span><span>${eur(num(l.precio))}</span><span>${eur(lineTotal(l))}</span></div>`}
-function totHtml(q){const t=totals(q);const notas=q.sinNotas?"":((q.notas||"").trim()||S.cfg.condiciones||"");
+function totHtml(q){const t=totals(q);const notas=q.sinNotas?"":((q.notas||"").trim()||CF().condiciones||"");
   return `<div class="d-tot"><div class="d-notes">${notas?`<span class="k">Observaciones</span>${esc(notas)}`:""}</div>
   ${q.sinTotal?"":`<div class="d-totbox"><div><span>Base imponible</span><span>${eur(t.base)}</span></div>${t.porTipo.length>1?t.porTipo.map(x=>`<div><span>IVA ${String(x.pct).replace(".",",")}% <small style="color:#7c8696">s/ ${eur(x.base)}</small></span><span>${eur(x.iva)}</span></div>`).join(""):`<div><span>IVA ${String(t.porTipo[0]?.pct??num(q.iva)).replace(".",",")}%</span><span>${eur(t.iva)}</span></div>`}<div class="g"><span>Total</span><span>${eur(t.total)}</span></div></div>`}</div>`}
 
@@ -536,7 +548,7 @@ function firstHead(q){const c=q.cliente||{};
     <div class="d-dates"><div><span>Fecha</span><b>${fdate(q.fecha)}</b></div><div><span>Válido hasta</span><b>${fdate(addDays(q.fecha,q.validezDias))}</b></div>${q.atendido?`<div><span>Atendido por</span><b>${esc(q.atendido)}</b></div>`:""}</div></div>
     <div class="d-client"><div class="k">Cliente</div><div class="nm">${esc(c.nombre||"—")}</div>${[c.nif?"NIF "+esc(c.nif):"",esc(c.direccion),esc(c.poblacion),c.contacto?"Att. "+esc(c.contacto):"",esc(c.email)].filter(Boolean).join("<br>")}</div></div>`}
 function smallHead(q){return `<div class="d-small-head">${logoHtml()}<span>Presupuesto <b style="color:#4a2991">${esc(q.numero)}</b> · ${fdate(q.fecha)}</span></div>`}
-function foot(i,n){return `<div class="d-foot"><span>${esc(S.cfg.pie||S.cfg.web||"")}</span><span>Página ${i} / ${n}</span></div>`}
+function foot(i,n){const c=CF();return `<div class="d-foot"><span>${esc(c.pie||c.web||"")}</span><span>Página ${i} / ${n}</span></div>`}
 
 function paginate(q){
   const M=$("#measure");const blocks=buildBlocks(q);
@@ -668,7 +680,32 @@ function renderAjustes(){const c=S.cfg;
     <label class="f">Texto del pie de página<input id="s-pie" value="${esc(c.pie)}" placeholder="Por defecto, la web"></label>
     <p class="muted" style="margin:0;font-size:13px">Clientes de Odoo en el buscador: <b>${uds((S.clients||[]).length)}</b>${S.clientsFecha?` · actualizados el ${fdate(S.clientsFecha)}`:""}. Se leen en directo de Odoo y se refrescan solos cada 30 minutos.</p>
     <div class="row"><span class="spacer"></span><button class="btn primary" id="s-save">Guardar ajustes</button></div>
+  </div>
+  <div class="card sec" style="max-width:820px;margin-top:16px">
+    <h2 style="margin:0">Membrete de INGRAF</h2>
+    <p class="muted" style="margin:0">Sale en los presupuestos en los que elijas «INGRAF» como empresa. Lo que dejes vacío se coge de los datos de Folder de arriba.</p>
+    <div class="row" style="align-items:flex-start;gap:16px"><div class="logoprev">${(c.ingraf||{}).logo?`<img src="${blob(c.ingraf.logo)}" alt="Logo Ingraf">`:`<span class="d-wordmark" style="font-size:28px">ingraf<span>.</span></span>`}</div>
+      <div style="display:flex;flex-direction:column;gap:8px">${S.assets?`<label class="btn">Subir logo de INGRAF<input type="file" id="s-ilogo" accept="image/*" hidden></label>`:`<span class="muted">No puedes subir el logo desde esta vista.</span>`}
+      ${(c.ingraf||{}).logo?`<button class="btn sm" id="s-ilogo-rm">Quitar logo</button>`:""}</div></div>
+    <label class="f">Razón social y NIF (sale en la cabecera)<input id="si-fiscal" value="${esc((c.ingraf||{}).fiscal||"")}" placeholder="INGRAF CASTELLON S.L.U. · NIF B…"></label>
+    <div class="grid2">
+      <label class="f">Web<input id="si-web" value="${esc((c.ingraf||{}).web||"")}"></label>
+      <label class="f">Email<input id="si-email" value="${esc((c.ingraf||{}).email||"")}"></label>
+      <label class="f">Teléfono<input id="si-telefono" value="${esc((c.ingraf||{}).telefono||"")}"></label>
+      <label class="f">WhatsApp<input id="si-whatsapp" value="${esc((c.ingraf||{}).whatsapp||"")}"></label>
+    </div>
+    <label class="f">Slogan<input id="si-slogan" value="${esc((c.ingraf||{}).slogan||"")}"></label>
+    <label class="f">Dirección<input id="si-direccion" value="${esc((c.ingraf||{}).direccion||"")}"></label>
+    <label class="f">Condiciones (si las de INGRAF son distintas)<textarea id="si-condiciones" rows="3">${esc((c.ingraf||{}).condiciones||"")}</textarea></label>
+    <label class="f">Pie de página<input id="si-pie" value="${esc((c.ingraf||{}).pie||"")}"></label>
+    <div class="row"><span class="spacer"></span><button class="btn primary" id="si-save">Guardar membrete de INGRAF</button></div>
   </div>`;
+  const ikeys=["fiscal","web","email","telefono","whatsapp","slogan","direccion","condiciones","pie"];
+  const isave=async extra=>{const ing={...(S.cfg.ingraf||{})};ikeys.forEach(k=>{const v=$("#si-"+k).value.trim();if(v)ing[k]=v;else delete ing[k]});Object.assign(ing,extra||{});
+    try{const data={...S.cfg,ingraf:ing};data.actualizado=new Date().toISOString();await S.db.doc("config/empresa").set(JSON.parse(JSON.stringify(data)));toast("Membrete de INGRAF guardado")}catch(e){toast("No se pudo guardar: "+e.message)}};
+  $("#si-save").onclick=()=>isave();
+  $("#s-ilogo")?.addEventListener("change",async e=>{const f=e.target.files[0];if(!f)return;try{toast("Subiendo logo…");const r=await S.assets.upload(f);await isave({logo:r.id})}catch(er){toast("No se pudo subir: "+(er.message||er.code))}});
+  $("#s-ilogo-rm")?.addEventListener("click",()=>isave({logo:undefined}));
   const keys=["slogan","web","email","telefono","whatsapp","direccion","iva","validez","condiciones","pie"];
   const save=async extra=>{const data={...S.cfg};keys.forEach(k=>{const v=$("#s-"+k).value;data[k]=k==="iva"?pnum(v):k==="validez"?num(v):v.trim()});Object.assign(data,extra||{});
     try{await S.db.doc("config/empresa").set(data);toast("Ajustes guardados")}catch(e){toast("No se guardaron: "+e.message)}};
