@@ -410,7 +410,10 @@ function renderEditor(){
   $("#a-odoo")?.addEventListener("click",()=>pasarOdoo(S.current||q));
   $("#q-marca").onchange=e=>{q.marca=e.target.value||undefined;touch();paintPreview()};
   $("#c-alta")?.addEventListener("click",()=>altaCliente(S.current||q,false));
-  [["c-nombre","nombre"],["c-nif","nif"],["c-direccion","direccion"],["c-poblacion","poblacion"],["c-contacto","contacto"],["c-email","email"]].forEach(([id,k])=>$("#"+id).oninput=e=>{c[k]=e.target.value;touch()});
+  [["c-nombre","nombre"],["c-nif","nif"],["c-direccion","direccion"],["c-poblacion","poblacion"],["c-contacto","contacto"],["c-email","email"]].forEach(([id,k])=>$("#"+id).oninput=e=>{c[k]=e.target.value;
+    // si se cambia el nombre o el NIF, ya no es el cliente de Odoo que estaba enlazado (pasaba al duplicar un presupuesto para otro cliente)
+    if((k==="nombre"||k==="nif")&&c.odooId){delete c.odooId;const ch=document.querySelector(".chip.st-odoo");if(ch)ch.textContent="Cliente cambiado: se buscará o dará de alta en Odoo"}
+    touch()});
   const cb=$("#c-buscar"),cr=$("#c-res");
   cb.oninput=()=>{const t=cb.value.trim().toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g,"");if(t.length<2){cr.innerHTML="";return}
     const words=t.split(/\s+/);const hits=(S.clients||[]).filter(x=>words.every(w=>x._k.includes(w))).slice(0,12);
@@ -507,7 +510,7 @@ function paintLineList(soft){
   });
 }
 async function dupQuote(){await saveNow();const src=S.current;const y=new Date().getFullYear()%100;const seqs=S.quotes.filter(q=>q.anio===y).map(q=>q.seq||0);const seq=(seqs.length?Math.max(...seqs):y*10000)+1;
-  const {id,...d}=JSON.parse(JSON.stringify(src));Object.assign(d,{numero:`P${y}-${String(seq%10000).padStart(4,"0")}`,anio:y,seq,fecha:today(),estado:"borrador",creado:new Date().toISOString()});delete d.ejemplo;
+  const {id,...d}=JSON.parse(JSON.stringify(src));Object.assign(d,{numero:`P${y}-${String(seq%10000).padStart(4,"0")}`,anio:y,seq,fecha:today(),estado:"borrador",creado:new Date().toISOString()});delete d.ejemplo;delete d.odoo;delete d.enviado;
   try{const ref=await S.db.collection("presupuestos").add(d);S.current={id:ref.id,...d};S.dirty=false;toast("Copia creada: "+d.numero);renderEditor()}catch(e){toast("No se pudo duplicar: "+e.message)}}
 
 /* ---------- envío ---------- */
