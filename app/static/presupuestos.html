@@ -404,7 +404,8 @@ function renderEditor(){
   $("#q-sintotal").onchange=e=>{q.sinTotal=e.target.checked;touch();if(typeof paintTotbar==="function")paintTotbar()};
   $("#q-notas").oninput=e=>{q.notas=e.target.value;touch()};
   $("#add-art").onclick=()=>{S.ui.picker=!S.ui.picker;paintPicker()};
-  $("#add-simple").onclick=()=>{q.lineas.push({id:uid(),tipo:"simple",descripcion:"",detalle:"",cantidad:1,precio:0});touch();paintLineList()};
+  $("#add-simple").onclick=()=>{const cq=S.current||q;(cq.lineas=cq.lineas||[]).push({id:uid(),tipo:"simple",descripcion:"",detalle:"",cantidad:1,precio:0});touch();paintLineList();
+    setTimeout(()=>{const ins=document.querySelectorAll('#lines .ln input[data-k="descripcion"]');ins[ins.length-1]?.focus()},50)};
   $("#pdf").onclick=makePdf;
   $("#send").onclick=()=>{S.ui.send=!S.ui.send;paintSend()};
   $("#dup").onclick=dupQuote;
