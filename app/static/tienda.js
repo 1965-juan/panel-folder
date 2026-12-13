@@ -25,6 +25,7 @@ async function tiOpen() {
       <td class="ti-cb"><button class="ac-go" data-c="${o.id}">💶 Cobrar</button></td></tr>`).join('')}</tbody></table>`
     : '<p class="empty">No hay nada servido pendiente de cobrar</p>';
   $('#ti-cob').querySelectorAll('[data-c]').forEach(b => b.onclick = () => { const o = cob.find(x => x.id === +b.dataset.c); tiPaso(o, { so_id: o.id }); });
+  setTimeout(() => { const q = $('#ti-q'); if (q && /^tienda/i.test(q.value)) q.value = ''; }, 800);   // Chrome a veces mete el usuario guardado en el buscador
   { const o = $('#ti-otro'); if (o) o.hidden = !(MODS.includes('ventas') || MODS.includes('facturacion')); }
   albOpen(); if (typeof compOpen === 'function') compOpen();
   if (!TI.solo_cobro) { tiRepo(); tiLlega(); tiTraspasos(); } else { $('#ti-llega').hidden = true; $('#ti-tras').hidden = true; }
