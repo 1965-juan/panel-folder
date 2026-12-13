@@ -327,6 +327,16 @@ let saveT=null;
 function touch(){S.dirty=true;setSaveState("Sin guardar…");clearTimeout(saveT);saveT=setTimeout(saveNow,900);paintPreview();paintTotbar()}
 async function saveNow(){clearTimeout(saveT);if(!S.current||!S.dirty)return;const {id,...data}=S.current;S.dirty=false;setSaveState("Guardando…");
   try{data.actualizado=new Date().toISOString();S.lastSave=data.actualizado;S.current.actualizado=data.actualizado;delete data.ejemplo;S.current.ejemplo=undefined;await S.db.doc("presupuestos/"+id).set(JSON.parse(JSON.stringify(data)));setSaveState("Guardado")}catch(e){S.dirty=true;setSaveState("Error al guardar");toast("No se guardó: "+e.message)}}
+/* presupuesto aprobado -> pedido en Odoo (sale en Ventas del panel con su albarán) */
+async function pasarOdoo(q){if(q.odoo?.id)return toast("Ya está en Odoo: "+q.odoo.nombre);if(!q.cliente?.nombre)return toast("Falta el cliente");
+  (q.lineas||[]).forEach(l=>{if(l.tipo==="ficha"&&l.precioAuto!==false)l.precio=linePrice(l)});
+  toast("Pasando a Odoo…");
+  try{const r=await fetch('/api/presupuestos/a_odoo',{method:'POST',credentials:'same-origin',headers:{'content-type':'application/json'},
+      body:JSON.stringify({quote:q,empresa:q.marca==="ingraf"?"INGRAF":"DISTRIPLUS",confirmar:true})});
+    const d=await r.json();if(!r.ok)throw new Error(d.detail||r.status);
+    q.odoo=d.odoo;if(d.lineas)q.lineas=d.lineas;if(d.cliente)q.cliente=d.cliente;q.estado="odoo";touch();renderEditor();
+    toast(`✅ Pedido ${d.odoo?.nombre||""} creado en Odoo${(d.resultado?.dado_de_alta||[]).length?" · dado de alta: "+d.resultado.dado_de_alta.join(", "):""}. Ya sale en Ventas del panel.`)}
+  catch(e){toast("No se pudo pasar a Odoo: "+e.message)}}
 /* da de alta en Odoo un cliente escrito a mano (en la empresa del presupuesto) */
 async function altaCliente(q,auto){const c=q.cliente||{};if(!c.nombre)return toast("Pon al menos el nombre del cliente");
   if(!auto&&!confirm(`¿Dar de alta a «${c.nombre}» en Odoo (${q.marca==="ingraf"?"INGRAF":"Distriplus"})?`))return;
@@ -344,6 +354,7 @@ function renderEditor(){
     <h1 class="num">${esc(q.numero)}</h1>
     <select id="estado" aria-label="Estado" class="btn sm">${ESTADOS.map(([k,l])=>`<option value="${k}" ${q.estado===k?"selected":""}>${l}</option>`).join("")}</select>
     <span class="muted" id="savest" style="font-size:12px">Guardado</span><span class="spacer"></span>
+    ${q.odoo?.id?`<a class="btn sm" target="_blank" rel="noopener" href="/#ventas" title="En Odoo: ${esc(q.odoo.nombre||"")}">✓ En Odoo: ${esc(q.odoo.nombre||"")}</a>`:(q.estado==="aprobado"?`<button class="btn gold" id="a-odoo">📦 Pasar a Odoo como pedido</button>`:"")}
     <button class="btn ia-btn" id="ia-open">✨ Asistente</button>
     <button class="btn" id="dup">Duplicar</button>
     <button class="btn" id="send">Enviar por email</button>
@@ -393,7 +404,10 @@ function renderEditor(){
     <div class="preview-col"><div class="pv-scroller" id="pv-scroller"><div class="pv-scale" id="pv"></div></div></div>
   </div></div>`;
   $("#back").onclick=()=>go("lista");
-  $("#estado").onchange=e=>{q.estado=e.target.value;touch();if(q.estado==="aprobado"&&!q.cliente?.odooId&&q.cliente?.nombre)altaCliente(q,true)};
+  $("#estado").onchange=e=>{q.estado=e.target.value;touch();
+    if(q.estado==="aprobado"&&!q.odoo?.id){if(confirm(`Aprobado. ¿Lo paso ya a Odoo como PEDIDO de ${q.marca==="ingraf"?"INGRAF":"Distriplus"}?\n\nSaldrá en Ventas del panel con su albarán para preparar y entregar. Si el cliente o algún artículo no están en Odoo, se dan de alta.`))pasarOdoo(S.current||q);
+      else if(!q.cliente?.odooId&&q.cliente?.nombre)altaCliente(q,true)}};
+  $("#a-odoo")?.addEventListener("click",()=>pasarOdoo(S.current||q));
   $("#q-marca").onchange=e=>{q.marca=e.target.value||undefined;touch();paintPreview()};
   $("#c-alta")?.addEventListener("click",()=>altaCliente(S.current||q,false));
   [["c-nombre","nombre"],["c-nif","nif"],["c-direccion","direccion"],["c-poblacion","poblacion"],["c-contacto","contacto"],["c-email","email"]].forEach(([id,k])=>$("#"+id).oninput=e=>{c[k]=e.target.value;touch()});

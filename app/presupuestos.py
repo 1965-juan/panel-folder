@@ -640,6 +640,25 @@ r.textContent=x.ok?`Hecho: ${j.documentos} documentos y ${j.fotos} fotos recuper
         return json.dumps({"numero": q.get("numero"), "cliente": c, "lineas": ls, "notas": q.get("notas"), "sin_total": q.get("sinTotal"),
                            "validez_dias": q.get("validezDias"), "odoo": q.get("odoo")}, ensure_ascii=False)
 
+    @app.post("/api/presupuestos/a_odoo")
+    async def a_odoo(request: Request):
+        """{quote, empresa, confirmar}: pasa el presupuesto aprobado a Odoo (cliente y artículos nuevos incluidos).
+        Con confirmar=true queda como PEDIDO: sale en Ventas del panel con su albarán para preparar y entregar."""
+        current_user(request)
+        b = await request.json()
+        q = b.get("quote") or {}
+        if not q.get("lineas"):
+            raise HTTPException(400, "El presupuesto no tiene líneas")
+        try:
+            r = pasar_a_odoo(q, b.get("empresa") or "DISTRIPLUS", bool(b.get("confirmar", True)))
+        except HTTPException:
+            raise
+        except Exception as e:
+            raise HTTPException(502, f"Odoo: {e}"[:300])
+        if isinstance(r, str):
+            raise HTTPException(400, r)
+        return {"ok": True, "resultado": r, "odoo": q.get("odoo"), "lineas": q.get("lineas"), "cliente": q.get("cliente")}
+
     @app.post("/api/presupuestos/asistente")
     async def asistente(request: Request):
         current_user(request)
