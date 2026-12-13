@@ -256,11 +256,16 @@ def setup(app, *, odoo, current_user, guard, data_dir, es_admin, modulos_de, nom
         # códigos de barras
         bd = odoo.search_read("product.barcode", [("product_id", "=", D)], ["name"], T)
         bk = {x["name"] for x in odoo.search_read("product.barcode", [("product_id", "=", K)], ["name"], T)}
-        if d.get("barcode"):
-            odoo.call("product.product", "write", T, ids=[D], vals={"barcode": False})
+        # En este Odoo el «barcode» de la ficha sale de la lista product.barcode:
+        # se mueven las líneas (eso ya quita el código de la ficha vieja) y no se escribe barcode=False.
         for x in bd:
             if x["name"] not in bk:
                 odoo.call("product.barcode", "write", T, ids=[x["id"]], vals={"product_id": K, "product_tmpl_id": k["product_tmpl_id"][0], "sequence": 10})
+        if d.get("barcode") and not bd:
+            try:
+                odoo.call("product.product", "write", T, ids=[D], vals={"barcode": False})
+            except Exception:
+                pass
         if not k.get("barcode") and d.get("barcode"):
             try:
                 odoo.call("product.product", "write", T, ids=[K], vals={"barcode": d["barcode"]})
