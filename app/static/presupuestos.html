@@ -353,7 +353,7 @@ function renderEditor(){
   <div id="send-panel"></div>
   <div class="editor">
     <div class="side">
-      <section class="card sec"><div class="row"><h2>Cliente</h2>${c.odooId?`<span class="chip st-odoo">De Odoo</span>`:(c.nombre?`<button class="btn sm" id="c-alta" title="Crea la ficha del cliente en Odoo con estos datos">➕ Dar de alta en Odoo</button>`:"")}</div>
+      <section class="card sec"><div class="row"><h2>Cliente</h2>${c.odooId?`<span class="chip st-odoo">De Odoo</span>`:""}</div>
         <div class="picker"><label class="f">Buscar cliente de Odoo<input id="c-buscar" autocomplete="off" placeholder="${(S.clients||[]).length?`Nombre, NIF o email · ${uds(S.clients.length)} clientes`:"Aún no se han traído los clientes de Odoo"}"></label><div id="c-res"></div></div>
         <div class="grid2">
           <label class="f">Nombre / razón social<input id="c-nombre" value="${esc(c.nombre)}"></label>
@@ -363,6 +363,10 @@ function renderEditor(){
           <label class="f">Persona de contacto<input id="c-contacto" value="${esc(c.contacto)}"></label>
           <label class="f">Email<input id="c-email" type="email" value="${esc(c.email)}"></label>
         </div>
+        ${c.odooId?"":`<div style="margin-top:10px;padding:10px;border:1px dashed #b9a7dd;border-radius:10px;background:#faf7fd">
+          <b>¿Cliente nuevo?</b> <span class="muted" style="font-size:12px">Si no lo encuentras en Odoo, escribe sus datos arriba y pulsa:</span>
+          <div style="margin-top:6px"><button class="btn sm primary" id="c-alta">➕ Dar de alta en Odoo</button>
+          <span class="muted" style="font-size:12px"> · si no, se da de alta solo al marcarlo como «Aprobado»</span></div></div>`}
       </section>
       <section class="card sec"><h2>Datos del presupuesto</h2>
         <label class="f">Empresa y membrete<select id="q-marca"><option value="">Folder (Distriplus)</option><option value="ingraf" ${q.marca==="ingraf"?"selected":""}>INGRAF (imprenta y merchandising)</option></select></label>
@@ -391,7 +395,7 @@ function renderEditor(){
   $("#back").onclick=()=>go("lista");
   $("#estado").onchange=e=>{q.estado=e.target.value;touch();if(q.estado==="aprobado"&&!q.cliente?.odooId&&q.cliente?.nombre)altaCliente(q,true)};
   $("#q-marca").onchange=e=>{q.marca=e.target.value||undefined;touch();paintPreview()};
-  $("#c-alta")?.addEventListener("click",()=>altaCliente(q,false));
+  $("#c-alta")?.addEventListener("click",()=>altaCliente(S.current||q,false));
   [["c-nombre","nombre"],["c-nif","nif"],["c-direccion","direccion"],["c-poblacion","poblacion"],["c-contacto","contacto"],["c-email","email"]].forEach(([id,k])=>$("#"+id).oninput=e=>{c[k]=e.target.value;touch()});
   const cb=$("#c-buscar"),cr=$("#c-res");
   cb.oninput=()=>{const t=cb.value.trim().toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g,"");if(t.length<2){cr.innerHTML="";return}
