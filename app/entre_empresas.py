@@ -492,28 +492,83 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard):
         if not ids:
             raise HTTPException(400, "No hay facturas marcadas")
 
+        def pdf_de_factura(fid, cid):
+            import httpx
+            from .odoo import pdf_oficial, pdf_de
+            pdf_oficial(odoo, fid, cid)   # si no, sale «Factura proforma»
+            url = odoo.call("account.move", "get_portal_url", [cid] + [x for x in TODAS if x != cid], ids=[fid], report_type="pdf", download=True)
+            url = url[0] if isinstance(url, list) else url
+            r = httpx.get(odoo.url + url, timeout=90, follow_redirects=True)
+            pdf = pdf_de(r.content) if r.status_code == 200 else None
+            if not pdf:
+                raise RuntimeError("no se pudo sacar el PDF")
+            return pdf
+
         def run():
-            tpl = odoo.search_read("mail.template", [("model", "=", "account.move"), "|", ("name", "ilike", "factura"), ("name", "ilike", "invoice")],
-                                   ["name"], company_ids=cids, order="id", limit=5)
-            if not tpl:
-                raise HTTPException(400, "No encuentro la plantilla de email de facturas en Odoo")
-            # la estándar de Odoo («Factura: enviando»), nunca la de autofacturación ni rectificativas
-            std = odoo.search_read("ir.model.data", [("module", "=", "account"), ("name", "=", "email_template_edi_invoice")], ["res_id"], company_ids=cids, limit=1)
-            tid = std[0]["res_id"] if std else next((t["id"] for t in tpl if re.search(r"^factura: (enviando|env[ií]o)", t["name"].lower())), tpl[0]["id"])
-            fs = odoo.search_read("account.move", [("id", "in", ids), ("state", "=", "posted")], ["name", "partner_id", "company_id"], company_ids=TODAS)
+            import html as _h
+            fs = odoo.search_read("account.move", [("id", "in", ids), ("state", "=", "posted")],
+                                  ["name", "partner_id", "company_id", "amount_total", "invoice_date", "move_type"], company_ids=TODAS)
             ok, mal = [], []
             for f in fs:
-                p = odoo.search_read("res.partner", [("id", "=", f["partner_id"][0])], ["email"], company_ids=TODAS)
+                p = odoo.search_read("res.partner", [("id", "=", f["partner_id"][0])], ["email", "name"], company_ids=TODAS)
                 if not p or not p[0].get("email"):
                     mal.append(f"{f['name']}: el cliente no tiene email"); continue
+                c = f["company_id"][0]
+                cs = [c] + [x for x in TODAS if x != c]
                 try:
-                    c = f["company_id"][0]
-                    odoo.call("mail.template", "send_mail", [c] + [x for x in TODAS if x != c], ids=[tid], res_id=f["id"], force_send=True, email_values={"email_from": "Folder Castellón <info@foldercastellon.es>", "reply_to": "info@foldercastellon.es"})
-                    odoo.call("account.move", "write", [c] + [x for x in TODAS if x != c], ids=[f["id"]], vals={"is_move_sent": True})
+                    pdf = pdf_de_factura(f["id"], c)
+                    att = odoo.call("ir.attachment", "create", [c], vals_list=[{"name": re.sub(r"[^\w\-]", "_", f["name"]) + ".pdf",
+                                    "datas": base64.b64encode(pdf).decode(), "mimetype": "application/pdf", "res_model": "account.move", "res_id": f["id"]}])
+                    att = att[0] if isinstance(att, list) else att
+                    tipo = "abono" if f["move_type"] == "out_refund" else "factura"
+                    total = f"{f['amount_total']:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+                    fecha = "/".join(reversed((f.get("invoice_date") or "").split("-")))
+                    empresa = f["company_id"][1]
+                    body = (f'<div style="font-family:Arial,sans-serif;font-size:14px;color:#333">'
+                            f'<p>Estimado/a cliente:</p><p>Le adjuntamos su {tipo} <b>{_h.escape(f["name"])}</b> del {fecha} por importe de <b>{total} €</b>.</p>'
+                            f'<p>Para cualquier consulta puede responder a este correo.</p><p>Un saludo,<br><b>Folder Castellón</b><br>'
+                            f'<span style="color:#777;font-size:12px">{_h.escape(empresa)}</span></p></div>')
+                    m = odoo.call("mail.mail", "create", cs, vals_list=[{
+                        "subject": f"{'Abono' if tipo == 'abono' else 'Factura'} {f['name']} · Folder Castellón",
+                        "email_from": "Folder Castellón <info@foldercastellon.es>", "reply_to": "info@foldercastellon.es",
+                        "email_to": p[0]["email"], "body_html": body, "auto_delete": False, "attachment_ids": [[6, 0, [att]]],
+                        "model": "account.move", "res_id": f["id"]}])
+                    m = m[0] if isinstance(m, list) else m
+                    odoo.call("mail.mail", "send", cs, ids=[m])
+                    odoo.call("account.move", "write", cs, ids=[f["id"]], vals={"is_move_sent": True})
+                    try:
+                        odoo.call("account.move", "message_post", cs, ids=[f["id"]], body=f"Factura enviada por email a {p[0]['email']} desde el panel.",
+                                  message_type="comment", subtype_xmlid="mail.mt_note")
+                    except Exception:
+                        pass
                     ok.append(f["name"])
                 except Exception as e:
+                    print("[facturar] enviar", f["name"], e, flush=True)
                     mal.append(f"{f['name']}: {str(e)[:150]}")
             return {"enviadas": ok, "errores": mal}
+        return guard(run)
+
+    @app.post("/api/facturar/dar_enviada")
+    async def dar_enviada(request: Request):
+        """Marca facturas como enviadas (ya se mandaron por otro lado) sin mandar nada: salen de la lista."""
+        u, cids = ctx(request)
+        b = await request.json()
+        ids = [int(i) for i in b.get("ids") or []]
+        if not ids:
+            raise HTTPException(400, "No hay facturas marcadas")
+
+        def run():
+            fs = odoo.search_read("account.move", [("id", "in", ids)], ["name", "company_id"], company_ids=TODAS)
+            for f in fs:
+                c = f["company_id"][0]
+                cs = [c] + [x for x in TODAS if x != c]
+                odoo.call("account.move", "write", cs, ids=[f["id"]], vals={"is_move_sent": True})
+                try:
+                    odoo.call("account.move", "message_post", cs, ids=[f["id"]], body="Marcada como enviada desde el panel (sin mandar email).",
+                              message_type="comment", subtype_xmlid="mail.mt_note")
+                except Exception:
+                    pass
+            return {"ok": True, "n": len(fs)}
         return guard(run)
 
     # ---------------- Cuentas entre empresas ----------------

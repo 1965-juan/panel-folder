@@ -543,7 +543,7 @@ async function feCargar() {
   const marc = new Set(FE.filter(f => f.marcado).map(f => f.id));
   try { FE = await api('/api/facturar/sin_enviar'); FE.forEach(f => { if (marc.has(f.id) && f.email) f.marcado = true; }); } catch (e) { $('#fe-l').innerHTML = `<p class="err">${escH(e.message)}</p>`; return; }
   $('#fe-n').textContent = FE.length;
-  $('#fe-l').innerHTML = FE.length ? `<table class="co-t pc-t"><tbody>${FE.map((f, i) => `<tr><td><input type="checkbox" data-f="${i}" ${f.marcado ? 'checked' : ''} ${f.email ? '' : 'disabled'}></td>
+  $('#fe-l').innerHTML = FE.length ? `<table class="co-t pc-t"><tbody>${FE.map((f, i) => `<tr><td><input type="checkbox" data-f="${i}" ${f.marcado ? 'checked' : ''}></td>
     <td><a href="#" class="lnk fe-ver" data-v="${i}"><b>${escH(f.nombre)}</b></a>${f.abono ? ' <span class="bdg b-warn">abono</span>' : ''}</td><td>${escH(f.cliente)}</td><td>${f.email ? escH(f.email) : `<a href="#" class="lnk fe-ver" data-v="${i}"><span class="err-t" style="display:inline">sin email · añadir</span></a>`}</td>
     <td>${coDate(f.fecha)}</td><td>${escH(f.empresa)}</td><td>${eur(f.total)}</td></tr><tr class="fe-det" id="fe-det-${i}" hidden><td colspan="7"></td></tr>`).join('')}</tbody></table>` : '<p class="empty">Todas las facturas están enviadas</p>';
   $('#fe-l').querySelectorAll('[data-f]').forEach(c => c.onchange = () => FE[c.dataset.f].marcado = c.checked);
@@ -572,8 +572,14 @@ async function feVer(i) {
 }
 $('#fe-all').onchange = e => { FE.forEach(f => f.marcado = !!f.email && e.target.checked); feCargar2(); };
 function feCargar2() { $('#fe-l').querySelectorAll('[data-f]').forEach(c => c.checked = !!FE[c.dataset.f].marcado); }
-$('#fe-go').onclick = async () => {
+$('#fe-ya').onclick = async () => {
   const ids = FE.filter(f => f.marcado).map(f => f.id); if (!ids.length) return alertBox('Marca alguna factura');
+  if (!confirm(`¿Dar por enviada${ids.length > 1 ? 's' : ''} ${ids.length} factura(s)? No se manda nada; solo salen de esta lista.`)) return;
+  try { const r = await jpost('/api/facturar/dar_enviada', { ids }); $('#fe-res').textContent = `${r.n} dada(s) por enviada(s)`; await feCargar(); }
+  catch (e) { alertBox(e.message); }
+};
+$('#fe-go').onclick = async () => {
+  const ids = FE.filter(f => f.marcado && f.email).map(f => f.id); if (!ids.length) return alertBox('Marca alguna factura con email');
   if (!confirm(`¿Enviar ${ids.length} factura(s) por email a sus clientes?`)) return;
   $('#fe-go').disabled = true; $('#fe-res').textContent = 'Enviando…';
   try { const r = await jpost('/api/facturar/enviar', { ids });
