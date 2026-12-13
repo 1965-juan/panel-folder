@@ -467,7 +467,7 @@ function paintLineList(soft){
         <div class="imp num" data-imp>Importe ${eur(lineTotal(l))}</div>
         ${isF&&l.precioAuto===false?`<button class="btn sm" data-auto style="margin-top:6px">Volver al precio por tramos</button>`:""}
       </div>
-      <div class="acts"><button class="icon" data-mv="-1" title="Subir" aria-label="Subir línea">↑</button><button class="icon" data-mv="1" title="Bajar" aria-label="Bajar línea">↓</button><button class="icon" data-rm title="Quitar" aria-label="Quitar línea">✕</button></div>
+      <div class="acts"><select data-pos title="Mover a la posición…" aria-label="Posición de la línea" style="width:52px;padding:2px;font-size:12px">${L.map((_,k)=>`<option value="${k}" ${k===i?"selected":""}>${k+1}</option>`).join("")}</select><button class="icon" data-mv="-1" title="Subir" aria-label="Subir línea">↑</button><button class="icon" data-mv="1" title="Bajar" aria-label="Bajar línea">↓</button><button class="icon" data-rm title="Quitar" aria-label="Quitar línea">✕</button></div>
     </div>`}).join(""):`<div class="empty" style="padding:18px">Añade un <b>artículo con ficha</b> (foto, descripción y tramos de precio) o una <b>línea simple</b> para marcajes, montajes o servicios.</div>`;
   el.querySelectorAll(".ln").forEach(row=>{const i=+row.dataset.i;const l=L[i];
     row.querySelectorAll("[data-k]").forEach(inp=>{const k=inp.dataset.k;
@@ -485,7 +485,10 @@ function paintLineList(soft){
     if(l.tipo==="ficha")row.querySelectorAll(".thumb,.ttl").forEach(x=>{x.style.cursor="pointer";x.title="Editar la ficha (fotos, descripción, tramos)";
       x.onclick=()=>{const a=l.art||{};const guardado=a.id&&S.arts.find(y=>y.id===a.id);
         openArtModal(guardado||null,s=>{l.art={...a,...s};touch();paintLineList()},guardado?undefined:a)}});
-    row.querySelectorAll("[data-mv]").forEach(b=>b.onclick=()=>{const j=i+ +b.dataset.mv;if(j<0||j>=L.length)return;[L[i],L[j]]=[L[j],L[i]];touch();paintLineList()});
+    row.querySelectorAll("[data-mv]").forEach(b=>b.onclick=()=>{const j=i+ +b.dataset.mv;if(j<0||j>=L.length)return;[L[i],L[j]]=[L[j],L[i]];touch();paintLineList();
+      setTimeout(()=>document.querySelector(`#lines .ln[data-i="${j}"]`)?.scrollIntoView({block:"nearest"}),30)});
+    row.querySelector("[data-pos]")?.addEventListener("change",e=>{const j=+e.target.value;if(j===i)return;const [x]=L.splice(i,1);L.splice(j,0,x);touch();paintLineList();
+      setTimeout(()=>document.querySelector(`#lines .ln[data-i="${j}"]`)?.scrollIntoView({block:"center",behavior:"smooth"}),30)});
     row.querySelector("[data-rm]").onclick=()=>{L.splice(i,1);touch();paintLineList()};
   });
 }
