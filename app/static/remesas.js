@@ -1,9 +1,9 @@
 /* ---------- Remesas SEPA: recibos que se cobran por banco ---------- */
-let RM = null, RM_E = 1, RM_TODOS = false, RM_SEL = new Set();
+let RM = null, RM_E = 1, RM_TODOS = false, RM_Q = false, RM_SEL = new Set();
 function rmFinMes() { const d = new Date(); return new Date(d.getFullYear(), d.getMonth() + 1, 0, 12).toISOString().slice(0, 10); }
 async function rmOpen() {
   const B = $('#rm'); B.innerHTML = '<p class="muted">Buscando recibos…</p>';
-  try { RM = await api(`/api/remesas?empresa=${RM_E}&todos=${RM_TODOS ? 1 : 0}`); } catch (e) { B.innerHTML = `<p class="err">${escH(e.message)}</p>`; return; }
+  try { RM = await api(`/api/remesas?empresa=${RM_E}&todos=${RM_TODOS ? 1 : 0}&quitados=${RM_Q ? 1 : 0}`); } catch (e) { B.innerHTML = `<p class="err">${escH(e.message)}</p>`; return; }
   const vivos = new Set(RM.recibos.map(r => r.move_id)); RM_SEL = new Set([...RM_SEL].filter(i => vivos.has(i)));
   rmPinta();
 }
@@ -16,17 +16,19 @@ function rmPinta() {
   B.innerHTML = `<div class="fa-bar" style="flex-wrap:wrap;gap:10px;align-items:center">
       <label>Empresa <select id="rm-e">${RM.empresas.map(e => `<option value="${e.id}" ${e.id === RM_E ? 'selected' : ''}>${escH(e.nombre)}</option>`).join('')}</select></label>
       <label><input type="checkbox" id="rm-todos" ${RM_TODOS ? 'checked' : ''}> ver también los que no son de banco</label>
+      <label><input type="checkbox" id="rm-vq" ${RM_Q ? 'checked' : ''}> ver los quitados${RM.n_quitados ? ` (${RM.n_quitados})` : ''}</label>
       <input id="rm-q" type="search" placeholder="Buscar cliente o factura…" value="${escH(q)}" style="width:200px">
       <span class="muted" style="margin-left:auto">${R.length} recibos · ${eur(R.reduce((s, r) => s + r.importe, 0))}${sinSepa ? ` · <b style="color:#b00020">${sinSepa} sin SEPA válido</b>` : ''}</span></div>
     <div class="card" style="padding:10px 14px;margin:10px 0;display:flex;flex-wrap:wrap;gap:12px;align-items:center;border-left:5px solid #4A2991;border-radius:0">
       <label><input type="checkbox" id="rm-all"> marcar todas (con SEPA)</label>
       <label>Fecha de cobro <input type="date" id="rm-fc" value="${fc}"></label>
       <label>Cuenta <select id="rm-cu">${RM.cuentas.map(c => `<option value="${c.id}" ${c.id === (cu || RM.cuenta_def) ? 'selected' : ''}>${escH(c.nombre)}${c.iban ? ' · …' + escH(c.iban.replace(/\s/g, '').slice(-4)) : ''}</option>`).join('')}</select></label>
-      <button class="ac-go" id="rm-go" ${sel.length ? '' : 'disabled'}>🏦 Remesar ${sel.length} recibo${sel.length === 1 ? '' : 's'} · ${eur(tot)} y generar fichero</button>
+      <button class="ac-go" id="rm-go" ${sel.length && !RM_Q ? '' : 'disabled'}>🏦 Remesar ${sel.length} recibo${sel.length === 1 ? '' : 's'} · ${eur(tot)} y generar fichero</button>
+      <button class="lnk" id="rm-qm">${RM_Q ? '↩ volver a poner las marcadas' : '✕ quitar las marcadas de la lista'}</button>
       <span style="display:flex;gap:6px;align-items:center">· vencimiento de las marcadas <input type="date" id="rm-nv"><button class="lnk" id="rm-nvb">cambiar</button></span></div>
     <table class="co-t rm-t" style="text-align:left"><thead><tr><th></th><th>Factura</th><th>Cliente</th><th>Fecha factura</th><th>Vencimiento</th><th class="num">Importe</th><th>SEPA</th></tr></thead><tbody>
-    ${fil.map(r => `<tr${r.vence && r.vence < RM.hoy ? ' style="background:#fff6f6"' : ''}><td><input type="checkbox" class="rm-c" data-id="${r.move_id}" ${RM_SEL.has(r.move_id) ? 'checked' : ''} ${r.sepa === 'ok' ? '' : 'disabled title="Sin SEPA válido"'}></td>
-      <td><a class="lnk" target="_blank" rel="noopener" href="${ODOO}/odoo/action-account.action_move_out_invoice_type/${r.move_id}">${escH(r.factura)}</a>${r.fin_mes ? '' : ' <span class="bdg" title="No tiene plazo «Fin del mes siguiente», pero el cliente tiene SEPA activo">otro plazo</span>'}</td>
+    ${fil.map(r => `<tr${r.vence && r.vence < RM.hoy ? ' style="background:#fff6f6"' : ''}><td><input type="checkbox" class="rm-c" data-id="${r.move_id}" ${RM_SEL.has(r.move_id) ? 'checked' : ''} ${r.sepa === 'ok' || RM_Q ? '' : 'disabled title="Sin SEPA válido"'}></td>
+      <td><a class="lnk" target="_blank" rel="noopener" href="${ODOO}/odoo/action-account.action_move_out_invoice_type/${r.move_id}">${escH(r.factura)}</a><button class="lnk rm-x" data-id="${r.move_id}" title="${RM_Q ? 'Volver a ponerlo en la lista' : 'Quitar de la lista (no toca Odoo)'}" style="margin-left:4px">${RM_Q ? '↩' : '✕'}</button>${r.fin_mes ? '' : ' <span class="bdg" title="No tiene plazo «Fin del mes siguiente», pero el cliente tiene SEPA activo">otro plazo</span>'}</td>
       <td style="text-align:left">${escH(r.cliente)}</td>
       <td><input type="date" class="rm-f" style="width:135px" data-id="${r.move_id}" value="${r.fecha || ''}" data-old="${r.fecha || ''}"></td>
       <td><input type="date" class="rm-v" style="width:135px" data-id="${r.move_id}" value="${r.vence || ''}" data-old="${r.vence || ''}"></td>
@@ -38,8 +40,12 @@ function rmPinta() {
       <td>${x.cobrada ? '<span class="bdg b-ok">cobrada</span>' : '<span class="bdg">pendiente de cobro</span>'}</td><td><a class="lnk" href="/api/remesas/fichero/${x.batch_id}">⬇️ fichero</a> · <a class="lnk" target="_blank" rel="noopener" href="${ODOO}/odoo/account.batch.payment/${x.batch_id}">abrir en Odoo</a></td></tr>`).join('')}</tbody></table>` : ''}`;
   $('#rm-e').onchange = e => { RM_E = +e.target.value; RM_SEL.clear(); rmOpen(); };
   $('#rm-todos').onchange = e => { RM_TODOS = e.target.checked; rmOpen(); };
+  $('#rm-vq').onchange = e => { RM_Q = e.target.checked; RM_SEL.clear(); rmOpen(); };
+  const quitar = async ids => { try { await jpost('/api/remesas/quitar', { ids, volver: RM_Q }); ids.forEach(i => RM_SEL.delete(i)); rmOpen(); } catch (e) { alertBox(e.message); } };
+  B.querySelectorAll('.rm-x').forEach(b => b.onclick = () => quitar([+b.dataset.id]));
+  $('#rm-qm').onclick = () => { if (!RM_SEL.size) return alertBox('Marca algún recibo'); quitar([...RM_SEL]); };
   let t; $('#rm-q').oninput = () => { clearTimeout(t); t = setTimeout(() => { const p = $('#rm-q').selectionStart; rmPinta(); $('#rm-q').focus(); $('#rm-q').setSelectionRange(p, p); }, 300); };
-  $('#rm-all').onchange = e => { fil.filter(r => r.sepa === 'ok').forEach(r => e.target.checked ? RM_SEL.add(r.move_id) : RM_SEL.delete(r.move_id)); rmPinta(); };
+  $('#rm-all').onchange = e => { fil.filter(r => r.sepa === 'ok' || RM_Q).forEach(r => e.target.checked ? RM_SEL.add(r.move_id) : RM_SEL.delete(r.move_id)); rmPinta(); };
   B.querySelectorAll('.rm-c').forEach(c => c.onchange = () => { c.checked ? RM_SEL.add(+c.dataset.id) : RM_SEL.delete(+c.dataset.id); rmPinta(); });
   const cambiar = async (ids, campo, val, aviso) => {
     if (aviso && !confirm(aviso)) return false;

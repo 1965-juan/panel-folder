@@ -33,6 +33,7 @@ def setup(app, *, odoo, current_user, guard, data_dir, es_admin, modulos_de, nom
         c.row_factory = sqlite3.Row
         c.execute("""CREATE TABLE IF NOT EXISTS remesa (batch_id INTEGER PRIMARY KEY, nombre TEXT, empresa INTEGER, cuenta TEXT, fecha TEXT,
                      importe REAL, n INTEGER, fichero TEXT, venc_id INTEGER, usuario TEXT, cuando REAL, cobrada INTEGER DEFAULT 0)""")
+        c.execute("CREATE TABLE IF NOT EXISTS quitado (move_id INTEGER PRIMARY KEY, factura TEXT, usuario TEXT, cuando REAL)")
         return c
 
     def vcon():
@@ -81,8 +82,10 @@ def setup(app, *, odoo, current_user, guard, data_dir, es_admin, modulos_de, nom
                             v.execute("UPDATE manuales SET pagado=1 WHERE id=?", (p["venc_id"],))
 
     @app.get("/api/remesas")
-    def lista(request: Request, empresa: int = 1, todos: int = 0):
+    def lista(request: Request, empresa: int = 1, todos: int = 0, quitados: int = 0):
         permiso(request)
+        with con() as c:
+            fuera = {r[0] for r in c.execute("SELECT move_id FROM quitado")}
 
         def run():
             e = empresa
@@ -111,6 +114,8 @@ def setup(app, *, odoo, current_user, guard, data_dir, es_admin, modulos_de, nom
                 fin = (m.get("invoice_payment_term_id") or [0])[0] == FIN_MES
                 if not todos and not fin and not (md and md["state"] == "active"):
                     continue
+                if (m["id"] in fuera) != bool(quitados):
+                    continue
                 if md and md["state"] == "active":
                     sepa, motivo = "ok", ""
                 else:
@@ -129,9 +134,23 @@ def setup(app, *, odoo, current_user, guard, data_dir, es_admin, modulos_de, nom
             with con() as c:
                 hechas = [dict(r) for r in c.execute("SELECT * FROM remesa WHERE empresa=? ORDER BY cuando DESC LIMIT 15", (e,))]
             emps = odoo.search_read("res.company", [("id", "in", [1, 4, 5])], ["name"], T)
-            return {"recibos": out, "cuentas": cuentas(e), "cuenta_def": CUENTA_DEF.get(e), "remesas": hechas,
+            return {"recibos": out, "n_quitados": len(fuera), "cuentas": cuentas(e), "cuenta_def": CUENTA_DEF.get(e), "remesas": hechas,
                     "empresas": [{"id": x["id"], "nombre": x["name"].split()[0]} for x in emps], "hoy": dt.date.today().isoformat()}
         return guard(run)
+
+    @app.post("/api/remesas/quitar")
+    async def quitar(request: Request):
+        """{ids:[move_id], volver?}: quita recibos de la lista de remesas (o los vuelve a poner). No toca Odoo."""
+        u = permiso(request)
+        b = await request.json()
+        ids = [int(i) for i in b.get("ids") or []]
+        with lock, con() as c:
+            for i in ids:
+                if b.get("volver"):
+                    c.execute("DELETE FROM quitado WHERE move_id=?", (i,))
+                else:
+                    c.execute("INSERT OR REPLACE INTO quitado VALUES (?,?,?,?)", (i, "", u, time.time()))
+        return {"ok": True}
 
     @app.post("/api/remesas/fechas")
     async def fechas(request: Request):
