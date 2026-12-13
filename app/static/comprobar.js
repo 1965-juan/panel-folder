@@ -4,6 +4,7 @@
    Mi tienda: lo que hay que contar. */
 const ACCOMP = new Map();   // clave de línea -> datos
 let COMP = { abiertas: [], revisados: {}, nombres: {} };
+const compNom = n => String(n || '').replace(/^\[[^\]]*\]\s*/, '');
 const compFecha = s => new Date(s * 1000).toLocaleDateString('es-ES', { day: '2-digit', month: '2-digit' });
 
 function acCompMarca(r, g, l, k) {
@@ -38,7 +39,7 @@ function acCompCaja() {
     <summary style="cursor:pointer;font-weight:700">🔍 Revisión de stock: ${A.filter(x => x.estado === 'por_validar').length} para validar · ${A.filter(x => x.estado === 'contando').length} contando
       <button class="lnk" id="ac-reg" style="margin-left:10px;font-weight:400">📋 Registro</button></summary>
     <table class="co-t" style="margin-top:6px;font-size:.9em"><thead><tr><th>Artículo</th>${T.map(t => `<th class="num">${escH(N[t] || t)}<br><small class="muted">sistema → contado</small></th>`).join('')}<th></th></tr></thead><tbody>
-    ${A.map(x => `<tr data-rv="${x.id}"><td><b>${escH(x.nombre)}</b><br><small class="muted">${escH(x.codigo || '')}${x.origen ? ' · ' + escH(x.origen) : ''} · ${compFecha(x.cuando)}</small></td>
+    ${A.map(x => `<tr data-rv="${x.id}"><td><b>${escH(compNom(x.nombre))}</b><br><small class="muted">${escH(x.codigo || '')}${x.origen ? ' · ' + escH(x.origen) : ''} · ${compFecha(x.cuando)}</small></td>
       ${T.map(t => { const c = x.tiendas[t] || {}; const dif = c.real != null && Math.abs(c.real - c.stock_sis) > 1e-6;
         return `<td class="num" style="white-space:nowrap">${+c.stock_sis || 0} → ${COMP.puede_validar ? `<input data-t="${t}" value="${c.real ?? ''}" placeholder="—" style="width:52px;${dif ? 'border-color:#e8590c;background:#fff4e6' : ''}">` : (c.real ?? '<span class="muted">sin contar</span>')}</td>`; }).join('')}
       <td style="white-space:nowrap">${COMP.puede_validar ? `<button class="ac-go" data-val="${x.id}" ${x.estado === 'contando' ? 'title="Aún falta alguna tienda por contar: solo se corrigen las que tengan número"' : ''}>✓ Validar</button>` : ''}
@@ -64,7 +65,7 @@ async function compRegistro(q) {
   M.innerHTML = `<div class="drawer-in" style="max-width:900px"><button class="x" id="cr-x">×</button><h3>📋 Registro de stock revisado</h3>
     <div style="display:flex;gap:8px;margin-bottom:8px"><input id="cr-q" placeholder="Buscar artículo o código…" value="${escH(q || '')}" style="flex:1"><label class="muted"><input type="checkbox" id="cr-c"> solo los que se corrigieron</label></div>
     <table class="co-t" style="font-size:.88em"><thead><tr><th>Fecha</th><th>Artículo</th>${T.map(t => `<th class="num">${escH(N[t] || t)}<br><small class="muted">sistema → real</small></th>`).join('')}<th>Validó</th></tr></thead><tbody>
-    ${d.items.map(x => `<tr class="cr-f" data-c="${(x.nota || '').startsWith('Corregido') ? 1 : 0}"><td>${compFecha(x.validado)}</td><td><b>${escH(x.nombre)}</b><br><small class="muted">${escH(x.codigo || '')}</small></td>
+    ${d.items.map(x => `<tr class="cr-f" data-c="${(x.nota || '').startsWith('Corregido') ? 1 : 0}"><td>${compFecha(x.validado)}</td><td><b>${escH(compNom(x.nombre))}</b><br><small class="muted">${escH(x.codigo || '')}</small></td>
       ${T.map(t => { const c = x.tiendas[t] || {}; const a = c.antes ?? c.stock_sis; const dif = c.real != null && Math.abs(c.real - a) > 1e-6;
         return `<td class="num" style="${dif ? 'color:#c92a2a;font-weight:600' : ''}">${c.real == null ? '<span class="muted">—</span>' : `${+a || 0} → ${+c.real}`}</td>`; }).join('')}
       <td><small>${escH(x.validado_por || '')}</small></td></tr>`).join('') || '<tr><td colspan="6" class="muted">Nada revisado todavía</td></tr>'}</tbody></table></div>`;
@@ -96,7 +97,7 @@ async function compOpen() {
   B.hidden = false;
   B.innerHTML = `<h3 style="margin:0 0 6px">🔍 Revisión de stock ${P.length ? `<span class="bdg b-warn">${P.length} por contar</span>` : ''}</h3>
     ${P.length ? `<p class="muted" style="margin:0 0 8px">Contad cuántas tenéis <b>de verdad</b> en la tienda y ponedlo. Si no hay ninguna, poned 0. Almacén lo revisa y corrige el stock.</p>
-    <table class="co-t ti-t"><tbody>${P.map(x => `<tr><td><b>${escH(x.nombre)}</b>${x.codigo ? `<br><small class="muted">${escH(x.codigo)}</small>` : ''}</td>
+    <table class="co-t ti-t"><tbody>${P.map(x => `<tr><td><b>${escH(compNom(x.nombre))}</b>${x.codigo ? `<br><small class="muted">${escH(x.codigo)}</small>` : ''}</td>
       <td style="white-space:nowrap"><input type="number" min="0" step="1" inputmode="numeric" data-r="${x.id}" placeholder="hay…" style="width:80px"> <button class="ac-go" data-ok="${x.id}">OK</button></td></tr>`).join('')}</tbody></table>` : ''}
     ${H.length ? `<details style="margin-top:6px"><summary class="muted">Ya contadas</summary>${H.map(x => `<div><small>${escH(x.nombre)}: <b>${+x.real}</b></small></div>`).join('')}</details>` : ''}`;
   B.querySelectorAll('[data-ok]').forEach(b => b.onclick = async () => {
