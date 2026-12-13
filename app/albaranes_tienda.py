@@ -333,8 +333,9 @@ th,td{{border-bottom:1px solid #ccc;padding:5px;text-align:left}} .n{{text-align
             for p in ps:
                 if p.get("property_account_income_id"):
                     _cache[("inc", cid, p["id"])] = p["property_account_income_id"][0]
-                else:
+                elif p.get("categ_id"):
                     cats.setdefault(p["categ_id"][0], []).append(p["id"])
+                # sin cuenta ni categoría (p. ej. «Material de Papelería»): se queda con la 700000 de abajo
             if cats:
                 for cg in odoo.search_read("product.category", [("id", "in", list(cats))], ["property_account_income_categ_id"], [cid]):
                     for pid in cats[cg["id"]]:
@@ -430,6 +431,11 @@ th,td{{border-bottom:1px solid #ccc;padding:5px;text-align:left}} .n{{text-align
         oo = {o["id"]: o for o in odoo.search_read("pos.order", [("id", "in", oids)], ["name", "account_move", "session_id", "amount_total", "partner_id"], [tc])} if oids else {}
         if any(o.get("account_move") for o in oo.values()):
             raise HTTPException(400, "Algún ticket ya tiene factura en Odoo: revísalo antes")
+        if als:
+            ya = odoo.search_read("account.move", [("move_type", "=", "out_invoice"), ("state", "!=", "cancel"),
+                                                   ("invoice_origin", "in", [a["numero"] for a in als])], ["name"], TODAS, limit=5)
+            if ya:
+                raise HTTPException(400, "Ya hay factura de ese albarán: " + ", ".join(x["name"] for x in ya) + ". Avisa a Claude para cerrarlo sin duplicar.")
         ls = odoo.search_read("pos.order.line", [("order_id", "in", oids)], ["order_id", "product_id", "full_product_name", "qty", "price_unit", "discount",
                                                                              "tax_ids", "price_subtotal", "price_subtotal_incl"], [tc], limit=5000) if oids else []
         nombres = {a["pos_order_id"]: a["numero"] for a in als}
