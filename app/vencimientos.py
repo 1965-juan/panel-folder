@@ -216,6 +216,8 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard):
             out = []
             for l in ls:
                 m = mv.get(l["move_id"][0], {})
+                if tipo == "cobros" and m.get("payment_state") == "in_payment":
+                    continue   # ya va en una remesa (o cobro en curso): la remesa sale como un solo cobro apuntado
                 imp = -l["amount_residual"] if tipo == "pagos" else l["amount_residual"]
                 f = l.get("date_maturity") or l.get("date")
                 mk = marcas.get(l["id"], {})
