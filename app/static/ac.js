@@ -127,7 +127,11 @@ function acLine(g, l, locs, i) {
       <span data-fill="${x.id}" class="stk ${s > 0 ? (x.read_only ? 'vp' : 'si can') : 'no'}" title="Stock en ${escH(x.name)}${s > 0 && !x.read_only ? ' · pulsa para coger' : ''}">${acNum(s)}</span>
       ${x.read_only ? '<span class="hueco"></span>' : `<input type="number" min="0" step="any" data-loc="${x.id}" value="${sel[x.id] || 0}" ${s > 0 ? '' : 'disabled'}>`}</td>`; }).join('')}
     <td class="acts"><button class="prv" title="Pedir a proveedor">Prov.</button><button class="del" title="Quitar la línea">🗑</button><button class="val">Validar</button></td>`;
-  r.querySelector('.art').textContent = l.product_name; r.querySelector('.art').title = l.product_name;
+  // nombre limpio (sin «[referencia]» delante) y la referencia / código de barras debajo, en pequeño
+  { const art = r.querySelector('.art'), ref = l.product_code || '', nm = String(l.product_name || '').replace(/^\[[^\]]*\]\s*/, '');
+    art.textContent = nm;
+    const sub = [ref, l.product_barcode && l.product_barcode !== ref ? l.product_barcode : ''].filter(Boolean).join(' · ');
+    if (sub) { const s = document.createElement('small'); s.style.cssText = 'display:block;color:#8a8a8a;font-size:.72em;line-height:1.1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap'; s.textContent = sub; art.appendChild(s); } }
   acCompMarca(r, g, l, k);
   r.querySelector('.art').title = l.product_name + (l.product_barcode ? ' · ' + l.product_barcode : '');
   // revisado: lo marcan compras y el administrador; los demás lo ven
