@@ -128,6 +128,7 @@ function acLine(g, l, locs, i) {
       ${x.read_only ? '<span class="hueco"></span>' : `<input type="number" min="0" step="any" data-loc="${x.id}" value="${sel[x.id] || 0}" ${s > 0 ? '' : 'disabled'}>`}</td>`; }).join('')}
     <td class="acts"><button class="prv" title="Pedir a proveedor">Prov.</button><button class="del" title="Quitar la línea">🗑</button><button class="val">Validar</button></td>`;
   r.querySelector('.art').textContent = l.product_name; r.querySelector('.art').title = l.product_name;
+  acCompMarca(r, g, l, k);
   r.querySelector('.art').title = l.product_name + (l.product_barcode ? ' · ' + l.product_barcode : '');
   // revisado: lo marcan compras y el administrador; los demás lo ven
   const rv = (AC.revisados || {})[k], esCompras = window.YO && (YO.usuario === 'compras' || (YO.admin && !YO.viendo_como));
