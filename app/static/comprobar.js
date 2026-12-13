@@ -17,7 +17,7 @@ function acCompMarca(r, g, l, k) {
     b.style.opacity = ACCOMP.has(k) ? '1' : '.35'; b.style.outline = ACCOMP.has(k) ? '2px solid #f39200' : ''; acCompBoton(); };
   art.prepend(b);
 }
-function acCompBoton() { const bt = document.getElementById('ac-comp'); if (!bt) return; bt.disabled = !ACCOMP.size; bt.textContent = `🔍 Comprobar stock (${ACCOMP.size})`; }
+function acCompBoton() { const bt = document.getElementById('ac-comp'); if (!bt) return; bt.disabled = !ACCOMP.size; bt.textContent = ACCOMP.size ? `🔍 Comprobar stock (${ACCOMP.size})` : '🔍 (0)'; }
 async function acCompPend() {
   try { const d = await api('/api/comprobar/lista'); const m = {};
     d.items.filter(x => x.estado === 'pendiente').forEach(x => (m[x.product_id] = m[x.product_id] || []).push(d.nombres[x.tienda] || x.tienda)); window.COMP_PEND = m; } catch (e) {}
