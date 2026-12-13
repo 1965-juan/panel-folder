@@ -179,10 +179,18 @@
       <button class="btn" id="ti-rec">↻ Recargar</button>
       <span class="muted" id="ti-info"></span>
     </div>
+    <div id="ti-alb" class="ti-llega" style="border:2px solid #0b6e4f"></div>
+    <div class="ti-cobros" style="border:2px solid #b45309;border-radius:12px;padding:10px 14px;margin:10px 0;background:#fffaf2">
+    <h3>💶 Servido, pendiente de cobrar (clientes de contado)</h3><p class="muted ti-ay">Encargos ya servidos por almacén. Los clientes con giro o pago a fin de mes no salen: se les sirve y ya está. No los «recuperes» en el TPV, que descuenta el material otra vez.</p>
+    <div id="ti-paso" class="ti-paso" hidden></div>
+    <div id="ti-cob"></div>
+    <h3>🔎 Cobrar otra factura o albarán</h3><p class="muted ti-ay">Cualquier factura pendiente o albarán servido de un cliente, aunque lo hiciera otra tienda o el almacén. <b>Todo lo que se cobre en la tienda, por aquí</b> (no con «Registrar pago» en Odoo): así el dinero entra en la caja de esta tienda y cuadra al cerrar.</p>
+    <div class="ti-bus"><input id="ti-bq" type="search" placeholder="Cliente, NIF, nº de factura o de pedido…" autocomplete="off"></div>
+    <div id="ti-bres"></div>
+    </div>
     <div id="ti-tras" class="ti-llega" hidden style="border:2px solid #4c1d70"></div>
     <div id="ti-llega" class="ti-llega" hidden></div>
     <div id="ti-comp" class="ti-llega" hidden style="border:2px solid #f39200"></div>
-    <div id="ti-alb" class="ti-llega" style="border:2px solid #0b6e4f"></div>
     <div class="ti-repo">
       <h3>🛒 Reposición en preparación</h3>
       <p class="muted ti-ay">Ve añadiendo lo que necesitáis del almacén central. Cuando tengáis bastante, pulsad <b>Lanzar reposición</b> y le llega al almacén (ya no hace falta hacerlo desde el TPV).</p>
@@ -193,12 +201,6 @@
       <div><h3>🚚 Reposiciones pedidas a almacén</h3><p class="muted ti-ay">Lo que habéis pedido con el botón «Reposición» del TPV. Desaparece cuando almacén lo sirve.</p><div id="ti-rep"></div></div>
       <div><h3>🔖 Encargos de clientes</h3><p class="muted ti-ay">Lo que habéis encargado para clientes con «Encargar». Desaparece cuando almacén saca el albarán.</p><div id="ti-enc"></div></div>
     </div>
-    <h3>💶 Servido, pendiente de cobrar (clientes de contado)</h3><p class="muted ti-ay">Encargos ya servidos por almacén. Los clientes con giro o pago a fin de mes no salen: se les sirve y ya está. No los «recuperes» en el TPV, que descuenta el material otra vez.</p>
-    <div id="ti-paso" class="ti-paso" hidden></div>
-    <div id="ti-cob"></div>
-    <h3>🔎 Cobrar otra factura o albarán</h3><p class="muted ti-ay">Cualquier factura pendiente o albarán servido de un cliente, aunque lo hiciera otra tienda o el almacén. <b>Todo lo que se cobre en la tienda, por aquí</b> (no con «Registrar pago» en Odoo): así el dinero entra en la caja de esta tienda y cuadra al cerrar.</p>
-    <div class="ti-bus"><input id="ti-bq" type="search" placeholder="Cliente, NIF, nº de factura o de pedido…" autocomplete="off"></div>
-    <div id="ti-bres"></div>
   </section>
 
   <section id="v-pe" hidden>
