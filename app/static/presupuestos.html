@@ -271,7 +271,10 @@ async function boot(){
     S.prods=all.map(p=>({i:p[0],r:p[1]||"",n:p[2]||"",pv:p[3]||0,tr:p[4]||null,t:p[5]||null,_k:((p[1]||"")+" "+(p[2]||"")).toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g,"")}));if(S.view==="editor"&&S.ui.picker&&!S.modalOpen)paintPicker()},err);
   db.collection("articulos").onSnapshot(s=>{S.arts=s.docs.map(d=>({id:d.id,...d.data()})).sort((a,b)=>String(a.nombre).localeCompare(String(b.nombre)));render(true)},err);
   db.collection("presupuestos").onSnapshot(s=>{S.quotes=s.docs.map(d=>({id:d.id,...d.data()})).sort((a,b)=>(b.seq||0)-(a.seq||0));
-    if(S.current&&!S.dirty){const fresh=S.quotes.find(q=>q.id===S.current.id);if(fresh)S.current=structuredClone(fresh)}
+    // solo se recarga el presupuesto abierto si lo ha cambiado otro (el asistente u otro ordenador), no por nuestro propio guardado:
+    // si se cambiaba por el nuestro, lo que se escribía después en las líneas iba a la copia vieja y se perdía
+    if(S.current&&!S.dirty){const fresh=S.quotes.find(q=>q.id===S.current.id);
+      if(fresh&&fresh.actualizado!==S.lastSave&&fresh.actualizado!==S.current.actualizado){S.current=structuredClone(fresh);if(S.view==="editor"&&$("#ed-root")){paintLineList();paintPreview()}}}
     S.ready=true;render(true)},err);
 }
 function err(e){console.error(e);toast("No se pudo leer la base de datos: "+(e.message||e.code))}
@@ -323,7 +326,7 @@ function openQuote(id){const q=S.quotes.find(x=>x.id===id);if(!q)return;S.curren
 let saveT=null;
 function touch(){S.dirty=true;setSaveState("Sin guardar…");clearTimeout(saveT);saveT=setTimeout(saveNow,900);paintPreview();paintTotbar()}
 async function saveNow(){clearTimeout(saveT);if(!S.current||!S.dirty)return;const {id,...data}=S.current;S.dirty=false;setSaveState("Guardando…");
-  try{data.actualizado=new Date().toISOString();delete data.ejemplo;S.current.ejemplo=undefined;await S.db.doc("presupuestos/"+id).set(JSON.parse(JSON.stringify(data)));setSaveState("Guardado")}catch(e){S.dirty=true;setSaveState("Error al guardar");toast("No se guardó: "+e.message)}}
+  try{data.actualizado=new Date().toISOString();S.lastSave=data.actualizado;S.current.actualizado=data.actualizado;delete data.ejemplo;S.current.ejemplo=undefined;await S.db.doc("presupuestos/"+id).set(JSON.parse(JSON.stringify(data)));setSaveState("Guardado")}catch(e){S.dirty=true;setSaveState("Error al guardar");toast("No se guardó: "+e.message)}}
 /* da de alta en Odoo un cliente escrito a mano (en la empresa del presupuesto) */
 async function altaCliente(q,auto){const c=q.cliente||{};if(!c.nombre)return toast("Pon al menos el nombre del cliente");
   if(!auto&&!confirm(`¿Dar de alta a «${c.nombre}» en Odoo (${q.marca==="ingraf"?"INGRAF":"Distriplus"})?`))return;
