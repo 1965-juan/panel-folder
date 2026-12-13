@@ -439,7 +439,7 @@ function paintLineList(soft){
     return `<div class="ln" data-i="${i}">
       ${isF?(l.art?.imagenes?.[0]?`<img class="thumb" src="${blob(l.art.imagenes[0])}" alt="">`:`<div class="thumb txt">FICHA</div>`):`<div class="thumb txt">LÍNEA</div>`}
       <div style="min-width:0">
-        ${isF?`<div class="ttl">${esc(l.art?.nombre)} ${origenChip(l.art||{})}</div><div class="muted" style="font-size:12px">REF. ${esc(l.art?.ref)} · ${esc(l.art?.subtitulo||"")}</div>`
+        ${isF?`<div class="ttl">${esc(l.art?.nombre)} ${origenChip(l.art||{})} <span class="muted" style="font-size:11px;font-weight:400">✎ editar ficha</span></div><div class="muted" style="font-size:12px">REF. ${esc(l.art?.ref)} · ${esc(l.art?.subtitulo||"")}</div>`
           :`<label class="f">Descripción<input data-k="descripcion" value="${esc(l.descripcion)}" placeholder="p. ej. Marcaje DTF 1 color"></label>
             <label class="f" style="margin-top:6px">Detalle (opcional)<input data-k="detalle" value="${esc(l.detalle)}" placeholder="p. ej. Logo en pecho, 8×8 cm"></label>`}
         <div class="ctl">
@@ -465,6 +465,9 @@ function paintLineList(soft){
       inp.addEventListener(inp.tagName==="SELECT"?"change":"input",h);
       if(k==="precio")inp.addEventListener("blur",()=>paintLineList());});
     row.querySelector("[data-auto]")?.addEventListener("click",()=>{l.precioAuto=true;touch();paintLineList()});
+    if(l.tipo==="ficha")row.querySelectorAll(".thumb,.ttl").forEach(x=>{x.style.cursor="pointer";x.title="Editar la ficha (fotos, descripción, tramos)";
+      x.onclick=()=>{const a=l.art||{};const guardado=a.id&&S.arts.find(y=>y.id===a.id);
+        openArtModal(guardado||null,s=>{l.art={...a,...s};touch();paintLineList()},guardado?undefined:a)}});
     row.querySelectorAll("[data-mv]").forEach(b=>b.onclick=()=>{const j=i+ +b.dataset.mv;if(j<0||j>=L.length)return;[L[i],L[j]]=[L[j],L[i]];touch();paintLineList()});
     row.querySelector("[data-rm]").onclick=()=>{L.splice(i,1);touch();paintLineList()};
   });
