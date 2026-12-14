@@ -66,6 +66,7 @@ def setup(app, *, odoo, current_user, guard, data_dir, es_admin, tienda_de, nomb
             if tel and fwa:
                 fwa(tel, texto, cfg("plantilla", "") or None)
         threading.Thread(target=run, daemon=True).start()
+    app.state.aviso_tienda = avisar   # lo usan otros módulos (p. ej. Mi tienda: encargos que han llegado)
 
     # ---------- mover el stock en Odoo ----------
     def validar_picking(pid, emp):

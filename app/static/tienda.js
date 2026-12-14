@@ -173,3 +173,38 @@ $('#ti-bq').oninput = () => {
   inp.oninput = () => { clearTimeout(tm); tm = setTimeout(() => busca(inp.value.trim()), 350); };
   inp.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); clearTimeout(tm); busca(inp.value.trim()); inp.select(); } };
 })();
+
+// 📦 encargos de clientes que ya han llegado a la tienda: avisar al cliente (email o WhatsApp) y marcar entregado
+let TI_LL = [];
+const tiFh = ts => new Date(ts * 1000).toLocaleString('es-ES', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+function tiLlPinta() {
+  const box = $('#ti-lleg'); if (!box) return;
+  box.hidden = !TI_LL.length;
+  if (!TI_LL.length) return;
+  const txt = x => `Hola, le escribimos de Folder ${TI.nombre}: su pedido ${x.ref}${x.ref_cliente ? ' (' + x.ref_cliente + ')' : ''} ${x.parcial ? 'ya está en parte' : 'ya está'} en la tienda. Puede pasar a recogerlo cuando le venga bien. Un saludo.`;
+  const wa = x => { let t = x.telefono.replace(/^\+/, ''); if (/^[6789]\d{8}$/.test(t)) t = '34' + t; return `https://wa.me/${t}?text=${encodeURIComponent(txt(x))}`; };
+  box.innerHTML = `<h3 style="margin:0 0 4px">📦 Ha llegado: avisar al cliente</h3>
+    <small class="muted">Encargos de clientes que el almacén ya ha servido a la tienda. Avisad al cliente y, cuando se lo lleve, pulsad «Entregado».</small>
+    <table class="co-t ti-t" style="margin-top:6px"><tbody>${TI_LL.map(x => `<tr>
+      <td><b>${escH(x.ref)}</b> ${escH(x.cliente)}${x.ref_cliente ? ` <small class="muted">${escH(x.ref_cliente)}</small>` : ''}<br>
+        <small>Llegó el ${coDate(x.llego.slice(0, 10))}${x.parcial ? ' · <b style="color:#b45309">falta parte</b>' : ''} · ${x.contado ? 'contado: cobrar al entregar' : escH(x.plazo) + ': solo entregar'}</small><br>
+        <small style="color:${x.avisos.length ? '#0b6e4f' : '#b00020'}">${x.avisos.length ? '✔ Avisado ' + x.avisos.length + ' vez/veces: ' + x.avisos.map(a => tiFh(a.cuando) + ' (' + (a.canal === 'email' ? '📧' : '💬') + ')').join(', ') : '⚠ Sin avisar todavía'}</small></td>
+      <td style="white-space:nowrap;text-align:right">
+        <button class="btn" data-av="email" data-id="${x.id}" ${x.email ? '' : 'disabled title="No tiene email en su ficha"'}>📧 Email</button>
+        ${x.telefono ? `<a class="btn" href="${wa(x)}" target="_blank" rel="noopener" data-av="whatsapp" data-id="${x.id}">💬 WhatsApp</a>` : '<button class="btn" disabled title="No tiene teléfono en su ficha">💬 WhatsApp</button>'}
+        <button class="ac-go" data-ent="${x.id}">✓ Entregado</button></td></tr>`).join('')}</tbody></table>`;
+  box.querySelectorAll('[data-av]').forEach(b => b.onclick = async ev => {
+    const canal = b.dataset.av, x = TI_LL.find(y => y.id === +b.dataset.id);
+    if (canal === 'email' && !confirm(`¿Mandar el aviso por email a ${x.cliente} (${x.email})?`)) { ev.preventDefault(); return; }
+    try { TI_LL = await jpost('/api/tienda/llegados/avisar', { t: TI.tienda, id: x.id, canal }); tiLlPinta(); if (canal === 'email') alertBox('Aviso enviado por email a ' + x.cliente); }
+    catch (e) { alertBox(e.message); }
+  });
+  box.querySelectorAll('[data-ent]').forEach(b => b.onclick = async () => {
+    const x = TI_LL.find(y => y.id === +b.dataset.ent);
+    if (!confirm(`¿${x.cliente} ya se ha llevado el pedido ${x.ref}?${x.contado ? '\n(Si es de contado, recordad cobrarlo.)' : ''}`)) return;
+    try { TI_LL = await jpost('/api/tienda/llegados/entregado', { t: TI.tienda, id: x.id }); tiLlPinta(); } catch (e) { alertBox(e.message); }
+  });
+}
+async function tiLlCarga() { try { TI_LL = await api('/api/tienda/llegados?t=' + encodeURIComponent(TI.tienda)); tiLlPinta(); } catch (e) { } }
+const _tiOpen0 = tiOpen;
+tiOpen = async function () { const r = await _tiOpen0.apply(this, arguments); if (TI && TI.tienda) tiLlCarga(); return r; };

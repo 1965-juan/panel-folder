@@ -598,3 +598,125 @@ def setup(app, *, odoo, current_user, scope, guard, odoo_url, tienda_de, data_di
                 c.execute("INSERT INTO repo_lanzadas (tienda, picking, lineas, usuario, cuando) VALUES (?,?,?,?,?)", (t, nombre, len(ls), u, time.time()))
             return {"ok": True, "picking": nombre, "lineas": len(ls)}
         return guard(run)
+
+    # ---------- encargos que ya han llegado a la tienda: avisar al cliente y entregar ----------
+    INICIO_LLEGADOS = "2026-12-14"   # solo lo servido desde que existe esto (lo anterior ya se entregó)
+    with con() as c:
+        c.execute("CREATE TABLE IF NOT EXISTS llegado_aviso (id INTEGER PRIMARY KEY AUTOINCREMENT, order_id INTEGER, tienda TEXT, canal TEXT, usuario TEXT, cuando REAL)")
+        c.execute("CREATE TABLE IF NOT EXISTS llegado_entregado (order_id INTEGER PRIMARY KEY, tienda TEXT, usuario TEXT, cuando REAL)")
+        c.execute("CREATE TABLE IF NOT EXISTS llegado_notificado (order_id INTEGER PRIMARY KEY, tienda TEXT, cuando REAL)")
+
+    def llegados(t):
+        T = TIENDAS[t]
+        if T.get("solo_cobro"):
+            return []
+        dom = [("state", "=", "sale"), ("delivery_status", "in", ["partial", "full"]), ("company_id", "=", T["empresa"]), ("date_order", ">=", "2026-09-01")]
+        dom += ([("user_id", "=", T["usuario_odoo"])] if T["usuario_odoo"] else [("warehouse_id", "=", T["almacen"])])
+        so = odoo.search_read("sale.order", dom, ["name", "partner_id", "date_order", "amount_total", "payment_term_id", "picking_ids", "delivery_status",
+                                                  "invoice_ids", "client_order_ref"], company_ids=[T["empresa"]], order="date_order desc", limit=300)
+        propias = {c["partner_id"][0] for c in odoo.search_read("res.company", [], ["partner_id"], company_ids=TODAS)}
+        so = [s for s in so if s["partner_id"][0] not in propias]
+        with con() as c:
+            fuera = {r[0] for r in c.execute("SELECT order_id FROM llegado_entregado WHERE tienda=?", (t,)).fetchall()}
+            avs = {}
+            for r in c.execute("SELECT order_id, canal, cuando FROM llegado_aviso WHERE tienda=? ORDER BY cuando", (t,)).fetchall():
+                avs.setdefault(r[0], []).append({"canal": r[1], "cuando": r[2]})
+        so = [s for s in so if s["id"] not in fuera]
+        pids = [p for s in so for p in s["picking_ids"]]
+        pk = odoo.search_read("stock.picking", [("id", "in", pids), ("state", "=", "done"), ("picking_type_code", "=", "outgoing"),
+                                                ("date_done", ">=", INICIO_LLEGADOS)], ["date_done", "sale_id"], company_ids=[T["empresa"]]) if pids else []
+        llego = {}
+        for p in pk:
+            if p.get("sale_id"):
+                llego[p["sale_id"][0]] = max(llego.get(p["sale_id"][0], ""), p["date_done"] or "")
+        so = [s for s in so if s["id"] in llego]
+        iids = [i for s in so for i in s["invoice_ids"]]
+        pag = {f["id"]: f["payment_state"] for f in odoo.search_read("account.move", [("id", "in", iids), ("state", "=", "posted")], ["payment_state"],
+                                                                      company_ids=[T["empresa"]])} if iids else {}
+        pts = {p["id"]: p for p in odoo.search_read("res.partner", [("id", "in", list({s["partner_id"][0] for s in so}))], ["email", "phone", "mobile"],
+                                                    company_ids=[T["empresa"]])} if so else {}
+        out = []
+        for s in so:
+            pl = plazo(s)
+            if pl["contado"] and s["invoice_ids"] and all(pag.get(i) in ("paid", "in_payment") for i in s["invoice_ids"] if i in pag) and any(i in pag for i in s["invoice_ids"]):
+                continue   # contado ya cobrado: el cliente ya se lo llevó
+            p = pts.get(s["partner_id"][0], {})
+            out.append({"id": s["id"], "ref": s["name"], "cliente": s["partner_id"][1], "ref_cliente": s.get("client_order_ref") or "",
+                        "llego": llego[s["id"]], "parcial": s["delivery_status"] == "partial", "total": s["amount_total"],
+                        "email": (p.get("email") or "").strip(), "telefono": re.sub(r"[^\d+]", "", p.get("mobile") or p.get("phone") or ""),
+                        "avisos": avs.get(s["id"], []), **pl})
+        return sorted(out, key=lambda x: x["llego"], reverse=True)
+
+    @app.get("/api/tienda/llegados")
+    def llegados_ver(request: Request, t: str = ""):
+        _u, t = ctx(request, t)
+        return guard(lambda: llegados(t))
+
+    @app.post("/api/tienda/llegados/avisar")
+    async def llegados_avisar(request: Request):
+        """{t, id, canal: email|whatsapp}: email → se lo manda el panel desde info@; whatsapp → la tienda lo envía (se abre WhatsApp) y aquí se apunta."""
+        b = await request.json()
+        u, t = ctx(request, b.get("t") or "")
+        T = TIENDAS[t]
+        oid, canal = int(b["id"]), b.get("canal")
+        if canal not in ("email", "whatsapp"):
+            raise HTTPException(400, "Canal no válido")
+
+        def run():
+            x = next((x for x in llegados(t) if x["id"] == oid), None)
+            if not x:
+                raise HTTPException(404, "Ese encargo no está en la lista de esta tienda")
+            if canal == "email":
+                if not x["email"]:
+                    raise HTTPException(400, f"{x['cliente']} no tiene email en su ficha")
+                import html as _h
+                body = (f'<div style="font-family:Arial,sans-serif;font-size:14px"><p>Hola:</p>'
+                        f'<p>Le informamos de que su pedido <b>{_h.escape(x["ref"])}</b>{" (" + _h.escape(x["ref_cliente"]) + ")" if x["ref_cliente"] else ""} '
+                        f'{"ya está en parte" if x["parcial"] else "ya está"} disponible en <b>Folder {_h.escape(T["nombre"])}</b>. Puede pasar a recogerlo cuando le venga bien.</p>'
+                        f'<p>Un saludo,<br><b>Folder Castellón</b></p></div>')
+                m = odoo.call("mail.mail", "create", [T["empresa"]], vals_list=[{
+                    "subject": f"Su pedido {x['ref']} ya está en Folder {T['nombre']}", "email_from": "Folder Castellón <info@foldercastellon.es>",
+                    "reply_to": "info@foldercastellon.es", "email_to": x["email"], "body_html": body, "auto_delete": False, "model": "sale.order", "res_id": oid}])
+                m = m[0] if isinstance(m, list) else m
+                odoo.call("mail.mail", "send", [T["empresa"]], ids=[m])
+            with lock, con() as c:
+                c.execute("INSERT INTO llegado_aviso (order_id, tienda, canal, usuario, cuando) VALUES (?,?,?,?,?)", (oid, t, canal, u, time.time()))
+            try:
+                odoo.call("sale.order", "message_post", [T["empresa"]], ids=[oid], body=f"Panel ({T['nombre']}): cliente avisado por {canal} de que su pedido ya está en la tienda")
+            except Exception:
+                pass
+            return llegados(t)
+        return guard(run)
+
+    @app.post("/api/tienda/llegados/entregado")
+    async def llegados_entregado(request: Request):
+        b = await request.json()
+        u, t = ctx(request, b.get("t") or "")
+        with lock, con() as c:
+            c.execute("INSERT OR REPLACE INTO llegado_entregado (order_id, tienda, usuario, cuando) VALUES (?,?,?,?)", (int(b["id"]), t, u, time.time()))
+        return guard(lambda: llegados(t))
+
+    def vigila_llegados():
+        """Cada 5 minutos: si a una tienda le ha llegado un encargo de cliente, se lo avisa por Telegram (una sola vez)."""
+        time.sleep(60)
+        while True:
+            try:
+                fav = getattr(app.state, "aviso_tienda", None)
+                for t in ("T1", "T2", "T3"):
+                    ls = llegados(t)
+                    with con() as c:
+                        ya = {r[0] for r in c.execute("SELECT order_id FROM llegado_notificado WHERE tienda=?", (t,)).fetchall()}
+                    nuevos = [x for x in ls if x["id"] not in ya]
+                    if not nuevos:
+                        continue
+                    with lock, con() as c:
+                        for x in nuevos:
+                            c.execute("INSERT OR IGNORE INTO llegado_notificado (order_id, tienda, cuando) VALUES (?,?,?)", (x["id"], t, time.time()))
+                    if fav:
+                        fav(t, f"📦 {TIENDAS[t]['nombre']}: ha llegado material de {len(nuevos)} encargo(s) de cliente:\n" +
+                            "\n".join(f"• {x['ref']} · {x['cliente']}{' (falta parte)' if x['parcial'] else ''}" for x in nuevos[:20]) +
+                            "\nAvisad al cliente desde el panel → Mi tienda → «Ha llegado: avisar al cliente».")
+            except Exception:
+                pass
+            time.sleep(300)
+    threading.Thread(target=vigila_llegados, daemon=True).start()
