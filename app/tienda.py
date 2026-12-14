@@ -633,7 +633,7 @@ def setup(app, *, odoo, current_user, scope, guard, odoo_url, tienda_de, data_di
         iids = [i for s in so for i in s["invoice_ids"]]
         pag = {f["id"]: f["payment_state"] for f in odoo.search_read("account.move", [("id", "in", iids), ("state", "=", "posted")], ["payment_state"],
                                                                       company_ids=[T["empresa"]])} if iids else {}
-        pts = {p["id"]: p for p in odoo.search_read("res.partner", [("id", "in", list({s["partner_id"][0] for s in so}))], ["email", "phone", "mobile"],
+        pts = {p["id"]: p for p in odoo.search_read("res.partner", [("id", "in", list({s["partner_id"][0] for s in so}))], ["email", "phone"],
                                                     company_ids=[T["empresa"]])} if so else {}
         out = []
         for s in so:
@@ -643,7 +643,7 @@ def setup(app, *, odoo, current_user, scope, guard, odoo_url, tienda_de, data_di
             p = pts.get(s["partner_id"][0], {})
             out.append({"id": s["id"], "ref": s["name"], "cliente": s["partner_id"][1], "ref_cliente": s.get("client_order_ref") or "",
                         "llego": llego[s["id"]], "parcial": s["delivery_status"] == "partial", "total": s["amount_total"],
-                        "email": (p.get("email") or "").strip(), "telefono": re.sub(r"[^\d+]", "", p.get("mobile") or p.get("phone") or ""),
+                        "email": (p.get("email") or "").strip(), "telefono": re.sub(r"[^\d+]", "", p.get("phone") or ""),
                         "avisos": avs.get(s["id"], []), **pl})
         return sorted(out, key=lambda x: x["llego"], reverse=True)
 
