@@ -210,30 +210,9 @@ async function acValidar(keys) {
         para: s.tipo === 'cliente' ? `${ord.order_name || ''} · ${ord.partner_name || 'Cliente'}` : `${ord.picking_name || ''} · ${ord.store_name || 'Tienda'}`,
         para_tienda: s.tipo === 'cliente' ? '' : acTienda(ord.store_name) }); });
   });
-  if (items.length) {
-    const dest = await acElegirDestino(items.length);
-    if (!dest) return;
-    let rp;
-    // directo a un cliente: el panel lo pasa al almacén y aquí se sirve JUNTO con el resto del pedido (un solo albarán)
-    try { rp = await jpost('/api/traspasos/pedir', { items, directo: dest === 'directo', servir: false }); }
-    catch (e) { alertBox(e.message); return; }
-    const esperan = new Set();   // pedidos de cliente que esperan material de una tienda
-    items.forEach(it => { const s = ACSEL[it.k]; if (!s) return;
-      delete s.t[String(it.loc)];
-      if (it.tipo === 'cliente') {
-        if (dest === 'directo' && cen) s.t[String(cen.id)] = (s.t[String(cen.id)] || 0) + it.qty;   // ya está en AC: se sirve ahora con lo demás
-        else esperan.add(it.para.split(' · ')[0]);
-      } });
-    let retenidas = 0;
-    if (esperan.size) keys.forEach(k => { const s = ACSEL[k]; if (!s || s.tipo !== 'cliente') return;
-      AC.orders.forEach(o => { if (esperan.has(o.order_name || '') && o.lines.some(l => l.line_id === s.id)) { delete ACSEL[k]; retenidas++; } }); });
-    keys.forEach(k => { const s = ACSEL[k]; if (s && !Object.values(s.t).some(v => v > 0)) delete ACSEL[k]; });
-    keys = keys.filter(k => ACSEL[k]);
-    const msgEsp = esperan.size ? ` El resto de ${[...esperan].join(', ')} se queda sin validar: cuando llegue lo de la tienda, validad el pedido entero y saldrá en un solo albarán.` : '';
-    if (!keys.length) { alertBox(`📦 Hecho: ${items.length} línea(s) pedidas a la tienda${dest === 'directo' ? ' y servidas' : ''}${(rp.documentos || []).length ? ' (' + rp.documentos.join(', ') + ')' : ''}. A la tienda le llega el aviso para prepararlo.${msgEsp}`); acLoad(); return; }
-    if (msgEsp) alertBox('📦 Pedido a la tienda.' + msgEsp);
-  }
-  const body = { lineas: [], reposicion: [], vp: 0, central: cen ? cen.id : 0 };
+  // como antes: todo se valida de una vez en Odoo (un solo albarán); a las tiendas solo les llega el aviso de preparar lo suyo para el repartidor
+  const vp = acLocs().find(x => x.vp);
+  const body = { lineas: [], reposicion: [], vp: vp ? vp.id : 0, central: cen ? cen.id : 0 };
   keys.forEach(k => { const s = ACSEL[k]; if (s) (s.tipo === 'cliente' ? body.lineas : body.reposicion).push({ id: s.id, transfers: s.t }); });
   if (!body.lineas.length && !body.reposicion.length) return;
   // lo que se va a servir, agrupado por destino (tienda o cliente), para la hoja de reparto
@@ -250,6 +229,7 @@ async function acValidar(keys) {
   if (wImp) wImp.document.write('<p style="font-family:Arial">Validando…</p>');
   try {
     const r = await jpost(`/api/ac/validar?company=${company}`, body);
+    if (items.length) jpost('/api/traspasos/pedir', { items, solo_aviso: true, docs: (r.picking_names || []) }).catch(e => alertBox('Validado, pero el aviso a la tienda falló: ' + e.message));
     // los albaranes nuevos no se quedan en «pendiente de imprimir»: se imprime (o no) la hoja de reparto y ya está
     if ((r.documents || []).length) acImpreso(r.documents.map(x => x.id)).catch(() => {});
     window._acHoja = hoja;

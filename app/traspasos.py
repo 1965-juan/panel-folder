@@ -142,6 +142,22 @@ def setup(app, *, odoo, current_user, guard, data_dir, es_admin, tienda_de, nomb
         if not filas_n:
             raise HTTPException(400, "No hay nada que pedir a las tiendas")
 
+        if b.get("solo_aviso"):   # como antes: el Panel AC ya lo ha validado en Odoo (un albarán); la tienda solo lo prepara para el repartidor
+            docs_v = ", ".join(str(x) for x in (b.get("docs") or []))[:200]
+            with lock, con() as c:
+                for r in filas_n:
+                    c.execute("""INSERT INTO pet (grupo, tienda, product_id, producto, ref, qty, qty_prep, destino, para, para_tipo, para_ref, para_tienda,
+                                 estado, creado, creado_por, picking) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                              (grupo, r["tienda"], r["product_id"], r["producto"], r["ref"], r["qty"], None, "repartidor",
+                               r["para"], r["para_tipo"], r["para_ref"], r["para_tienda"], "pendiente", time.time(), u, docs_v))
+            nuevas = {}
+            for r in filas_n:
+                nuevas.setdefault(r["tienda"], []).append(f"• {r['qty']:g} × {r['producto']}  ({r['para']})")
+            for t, ls in nuevas.items():
+                avisar(t, f"📦 {NOMBRE[t]}: preparad para el repartidor {len(ls)} artículo(s):\n" + "\n".join(ls[:25]) +
+                       "\nCuando esté apartado, pulsad «Listo para recoger» en el panel → Mi tienda.")
+            return {"ok": True, "peticiones": len(filas_n), "documentos": []}
+
         def run():
             # el almacén mueve el stock YA: de la tienda al almacén (y si es directo, del almacén a su destino)
             por_t = {}
@@ -220,7 +236,11 @@ def setup(app, *, odoo, current_user, guard, data_dir, es_admin, tienda_de, nomb
                     avisos.append(f"• {r['producto']}: no lo tienen (pedidas {r['qty']:g})")
                     continue
                 aviso = f"{NOMBRE[t]} solo tenía {q:g} de {r['qty']:g}" if q < r["qty"] else None
-                c.execute("UPDATE pet SET estado='preparado', qty_prep=?, preparado=?, preparado_por=?, aviso=? WHERE id=?", (q, time.time(), u, aviso, r["id"]))
+                if r["destino"] == "repartidor":   # ya validado en Odoo: con apartarlo para el repartidor queda cerrado
+                    c.execute("UPDATE pet SET estado='entregado', qty_prep=?, preparado=?, preparado_por=?, aviso=?, cerrado=?, cerrado_por=? WHERE id=?",
+                              (q, time.time(), u, aviso, time.time(), u, r["id"]))
+                else:
+                    c.execute("UPDATE pet SET estado='preparado', qty_prep=?, preparado=?, preparado_por=?, aviso=? WHERE id=?", (q, time.time(), u, aviso, r["id"]))
                 ok += 1
                 if aviso:
                     avisos.append(f"• {r['producto']}: solo había {q:g} de {r['qty']:g}")

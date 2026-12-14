@@ -2,7 +2,7 @@
 const TR_N = { T1: 'Tienda 1', T2: 'Tienda 2', T3: 'Tienda Logipaper' };
 const trH = h => h >= 24 ? `<b style="color:#b00020">⏰ hace ${Math.floor(h / 24)} día(s)</b>` : `<span class="muted">hace ${h < 1 ? 'menos de 1 h' : Math.round(h) + ' h'}</span>`;
 const trQ = n => (+n || 0).toLocaleString('es-ES', { maximumFractionDigits: 2 });
-const trPara = r => r.destino === 'directo' ? `🚚 directo a <b>${escH(r.para)}</b>` : `🏬 para el almacén · ${escH(r.para)}`;
+const trPara = r => r.destino === 'directo' ? `🚚 directo a <b>${escH(r.para)}</b>` : r.destino === 'repartidor' ? `🚚 lo recoge el repartidor · ${escH(r.para)}` : `🏬 para el almacén · ${escH(r.para)}`;
 
 async function trOpen() {
   const B = $('#tr-l');
@@ -114,7 +114,7 @@ async function tiTraspasos() {
     const w = window.open('', '_blank');
     w.document.write(`<html><head><title>Para el repartidor</title><style>body{font:14px Arial;margin:20px}td,th{border-bottom:1px solid #ccc;padding:6px;text-align:left}table{border-collapse:collapse;width:100%}h2{margin:0 0 4px}</style></head><body>
       <h2>📦 ${escH(TR_N[D.tienda] || D.tienda)} → recoger</h2><p>${new Date().toLocaleString('es-ES')}</p><table><tr><th>Ref.</th><th>Artículo</th><th>Cant.</th><th>Para</th></tr>
-      ${P.map(r => `<tr><td>${escH(r.ref || '')}</td><td>${escH(r.producto)}</td><td><b>${trQ(B.querySelector(`tr[data-id="${r.id}"] .tp-q`).value)}</b></td><td>${r.destino === 'directo' ? 'DIRECTO a ' + escH(r.para) : 'ALMACÉN'}</td></tr>`).join('')}</table>
+      ${P.map(r => `<tr><td>${escH(r.ref || '')}</td><td>${escH(r.producto)}</td><td><b>${trQ(B.querySelector(`tr[data-id="${r.id}"] .tp-q`).value)}</b></td><td>${r.destino === 'directo' ? 'DIRECTO a ' + escH(r.para) : r.destino === 'repartidor' ? 'REPARTIDOR · ' + escH(r.para) : 'ALMACÉN'}</td></tr>`).join('')}</table>
       <script>print()<\/script></body></html>`); w.document.close();
   };
   const tl = $('#tl-ok'); if (tl) tl.onclick = async () => {
