@@ -110,3 +110,43 @@ $('#et-lok').onclick = () => {
   if (!ids.length) return alertBox('Marca algún artículo');
   etTiendas({ productos: ids }, `${ids.length} artículo(s) marcados en la lista`);
 };
+
+/* --- 🧺 lista de etiquetas pendientes: se van escaneando (queda guardada) y se imprimen cuando se quiera --- */
+let ET_C = { lineas: [], etiquetas: 0 };
+function etCPinta(r, ult) {
+  ET_C = r; const n = r.etiquetas, hojas = Math.ceil(n / 27) || 0, falta = n % 27 ? 27 - n % 27 : 0;
+  $('#et-cn').textContent = n ? `· ${n} etiqueta(s) · ${hojas} hoja(s)${falta ? ` · caben ${falta} más en la última` : ' · hoja completa'}` : '';
+  $('#et-cl').innerHTML = r.lineas.length ? `<table class="co-t" style="margin-top:6px"><tbody>${r.lineas.map(l => `<tr${l.id === ult ? ' style="background:#fff1c7"' : ''}>
+      <td><b>${escH(l.nombre)}</b><br><small class="muted">${escH(l.ref)}${l.cod ? ' · ' + escH(l.cod) : ''}</small></td>
+      <td class="num">${etPr(l.precio)} €</td>
+      <td class="num"><input type="number" min="0" value="${l.cant}" data-f="${l.fila}" style="width:60px"> etiq.</td>
+      <td><button class="lnk del" data-x="${l.fila}" title="Quitar">✕</button></td></tr>`).join('')}</tbody></table>
+    <div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap">
+      <button class="ac-go" id="et-cimp">🖨 Imprimir / PDF (${n} etiquetas)</button>
+      <button class="btn" id="et-cvac">🗑 Vaciar la lista (ya impresas)</button></div>`
+    : '<p class="muted" style="margin:6px 0 0">Vacía. Id escaneando y se va guardando: hoy 3, mañana 3 más… y cuando queráis, a imprimir.</p>';
+  $('#et-cl').querySelectorAll('[data-f]').forEach(i => i.onchange = async () => {
+    try { etCPinta(await jpost('/api/etiquetas/cola/cant', { fila: +i.dataset.f, cant: +i.value || 0 })); } catch (e) { alertBox(e.message); } });
+  $('#et-cl').querySelectorAll('[data-x]').forEach(b => b.onclick = async () => {
+    try { etCPinta(await jpost('/api/etiquetas/cola/cant', { fila: +b.dataset.x, cant: 0 })); } catch (e) { alertBox(e.message); } });
+  const imp = $('#et-cimp'); if (imp) imp.onclick = () => {
+    const sin = ET_C.lineas.filter(l => !(l.precio > 0));
+    if (sin.length) alertBox('Sin precio de venta (salen a 0,00 €): ' + sin.map(l => l.nombre).join(', '));
+    etAlPrograma(ET_C.lineas, `Lista pendiente (${ET_C.etiquetas} etiquetas)`);
+  };
+  const vac = $('#et-cvac'); if (vac) vac.onclick = async () => {
+    if (!confirm('¿Ya están impresas? Se vacía la lista.')) return;
+    try { etCPinta(await jpost('/api/etiquetas/cola/vaciar', {})); } catch (e) { alertBox(e.message); }
+  };
+}
+async function etCCarga() { try { etCPinta(await api('/api/etiquetas/cola')); } catch (e) { } }
+$('#et-cq').onkeydown = async e => {
+  if (e.key !== 'Enter') return; e.preventDefault();
+  const q = $('#et-cq').value.trim(); if (!q) return;
+  $('#et-cq').value = '';
+  try { const r = await jpost('/api/etiquetas/cola/escanear', { codigo: q }); etCPinta(r, r.ultimo); }
+  catch (err) { alertBox(err.message); }
+  $('#et-cq').focus();
+};
+const _etOpen0 = etOpen;
+etOpen = async function () { etCCarga(); setTimeout(() => $('#et-cq').focus(), 200); return _etOpen0.apply(this, arguments); };

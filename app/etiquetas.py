@@ -412,3 +412,92 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard, tienda_de=la
                 msgs.append({"role": "user", "content": res})
             raise HTTPException(500, "No he terminado de buscar: prueba a concretar más")
         return guard(run)
+
+    # ---------- lista de etiquetas pendientes: cada tienda va escaneando y la imprime cuando quiere (se guarda) ----------
+    import sqlite3
+    import threading
+    import time
+    cola_db = data_dir / "etiquetas_cola.db"
+    cola_lock = threading.Lock()
+
+    def cola_con():
+        c = sqlite3.connect(cola_db)
+        c.row_factory = sqlite3.Row
+        c.execute("CREATE TABLE IF NOT EXISTS cola (id INTEGER PRIMARY KEY, dueno TEXT, product_id INTEGER, cant INTEGER, usuario TEXT, cuando REAL)")
+        return c
+
+    def dueno(u):
+        return tienda_de(u) or u
+
+    def cola_lista(d):
+        with cola_con() as c:
+            rs = [dict(r) for r in c.execute("SELECT * FROM cola WHERE dueno=? ORDER BY id", (d,)).fetchall()]
+        info = {x["id"]: x for x in datos_etiquetas([r["product_id"] for r in rs])} if rs else {}
+        out = []
+        for r in rs:
+            x = info.get(r["product_id"])
+            if x:
+                out.append({**x, "fila": r["id"], "cant": r["cant"]})
+        return {"lineas": out, "etiquetas": sum(x["cant"] for x in out)}
+
+    def buscar_codigo(q):
+        for dom in ([("barcode", "=", q)], [("default_code", "=ilike", q)]):
+            ps = odoo.search_read("product.product", dom, ["id"], company_ids=TODAS, limit=2)
+            if ps:
+                return ps[0]["id"]
+        try:
+            bs = odoo.search_read("product.barcode", [("name", "=", q)], ["product_id"], company_ids=TODAS, limit=1)
+            if bs and bs[0].get("product_id"):
+                return bs[0]["product_id"][0]
+        except Exception:
+            pass
+        return None
+
+    @app.get("/api/etiquetas/cola")
+    def cola_ver(request: Request):
+        u, _ = ctx(request)
+        return guard(lambda: cola_lista(dueno(u)))
+
+    @app.post("/api/etiquetas/cola/escanear")
+    async def cola_escanear(request: Request):
+        """{codigo} (código de barras o referencia) o {id} → suma 1 etiqueta de ese artículo a la lista guardada."""
+        u, _ = ctx(request)
+        b = await request.json()
+        d = dueno(u)
+
+        def run():
+            pid = int(b["id"]) if str(b.get("id") or "").isdigit() else buscar_codigo((b.get("codigo") or "").strip())
+            if not pid:
+                raise HTTPException(404, f"No encuentro el código {b.get('codigo')!r} en Odoo")
+            n = max(1, int(b.get("cant") or 1))
+            with cola_lock, cola_con() as c:
+                r = c.execute("SELECT id FROM cola WHERE dueno=? AND product_id=?", (d, pid)).fetchone()
+                if r:
+                    c.execute("UPDATE cola SET cant=cant+?, cuando=? WHERE id=?", (n, time.time(), r["id"]))
+                else:
+                    c.execute("INSERT INTO cola (dueno, product_id, cant, usuario, cuando) VALUES (?,?,?,?,?)", (d, pid, n, u, time.time()))
+            res = cola_lista(d)
+            res["ultimo"] = pid
+            return res
+        return guard(run)
+
+    @app.post("/api/etiquetas/cola/cant")
+    async def cola_cant(request: Request):
+        """{fila, cant}: cambia cuántas etiquetas de ese artículo (0 lo quita)."""
+        u, _ = ctx(request)
+        b = await request.json()
+        d = dueno(u)
+        n = max(0, int(b.get("cant") or 0))
+        with cola_lock, cola_con() as c:
+            if n:
+                c.execute("UPDATE cola SET cant=? WHERE id=? AND dueno=?", (n, int(b["fila"]), d))
+            else:
+                c.execute("DELETE FROM cola WHERE id=? AND dueno=?", (int(b["fila"]), d))
+        return guard(lambda: cola_lista(d))
+
+    @app.post("/api/etiquetas/cola/vaciar")
+    def cola_vaciar(request: Request):
+        u, _ = ctx(request)
+        with cola_lock, cola_con() as c:
+            c.execute("DELETE FROM cola WHERE dueno=?", (dueno(u),))
+        return {"lineas": [], "etiquetas": 0}
