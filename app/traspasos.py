@@ -81,7 +81,7 @@ def setup(app, *, odoo, current_user, guard, data_dir, es_admin, tienda_de, nomb
         loc, emp = TIENDA_LOC[t]
         if emp == DIS:
             vals = {"picking_type_id": TRASLADO_AC, "location_id": loc, "location_dest_id": AC_LOC, "company_id": DIS, "move_type": "direct", "origin": origen,
-                    "move_ids": [[0, 0, {"product_id": p, "product_uom_qty": q, "location_id": loc, "location_dest_id": AC_LOC, "name": origen,
+                    "move_ids": [[0, 0, {"product_id": p, "product_uom_qty": q, "location_id": loc, "location_dest_id": AC_LOC,
                                          "company_id": DIS}] for p, q in lineas]}
             pid = odoo.call("stock.picking", "create", [DIS], vals_list=[vals])
             pid = pid[0] if isinstance(pid, list) else pid

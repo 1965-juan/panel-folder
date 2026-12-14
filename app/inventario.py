@@ -916,7 +916,7 @@ def setup(app, *, odoo, current_user, guard, es_admin, data_dir, nombre_usuario)
                 dest = UBIC[k]["loc"]
                 pid_ = odoo.call("stock.picking", "create", [1], vals_list=[{
                     "picking_type_id": tipo[0]["id"], "location_id": L, "location_dest_id": dest, "origin": "Reparto lote provisional",
-                    "move_ids": [(0, 0, {"product_id": p, "product_uom_qty": q, "location_id": L, "location_dest_id": dest, "name": "Reparto lote"}) for p, q in ls]}])
+                    "move_ids": [(0, 0, {"product_id": p, "product_uom_qty": q, "location_id": L, "location_dest_id": dest}) for p, q in ls]}])
                 pk = pid_[0] if isinstance(pid_, list) else pid_
                 odoo.call("stock.picking", "action_confirm", [1], ids=[pk])
                 odoo.call("stock.picking", "action_assign", [1], ids=[pk])
