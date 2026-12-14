@@ -926,8 +926,9 @@ def ventas_datos(u, company="all", q=""):
             pass
         cids, cd = scope(u, company)
         # cliente o dirección de entrega (FACSA SEGORBE, FACSA ONDA…) o nº de pedido / referencia del cliente
-        cli = ["|", "|", "|", ("partner_id", "ilike", q), ("partner_shipping_id", "ilike", q), ("name", "ilike", q),
-               ("client_order_ref", "ilike", q)] if q else []
+        # (también por población: la del cliente o la de la dirección de entrega)
+        cli = ["|", "|", "|", "|", "|", ("partner_id", "ilike", q), ("partner_shipping_id", "ilike", q), ("name", "ilike", q),
+               ("client_order_ref", "ilike", q), ("partner_id.city", "ilike", q), ("partner_shipping_id.city", "ilike", q)] if q else []
         today = dt.date.today().isoformat()
         so = odoo.search_read("sale.order", cd + cli + [("state", "in", ["draft", "sent", "sale"])],
                               SO_FIELDS, cids, limit=600, order="date_order desc")
@@ -969,7 +970,8 @@ def ventas_datos(u, company="all", q=""):
             except Exception:
                 alb_fact = set()
         for r in so:
-            if r["state"] == "sale" and (r.get("invoice_status") == "invoiced" or cobrado_tpv.get(r["id"], 0) >= (r.get("amount_total") or 0) - 0.05):
+            # (un pedido a 0 € —precio sin poner— no es «cobrado en el TPV»: antes se escondía)
+            if r["state"] == "sale" and (r.get("invoice_status") == "invoiced" or (r["id"] in cobrado_tpv and cobrado_tpv[r["id"]] >= (r.get("amount_total") or 0) - 0.05)):
                 continue
             if r["id"] in alb_fact:
                 continue
@@ -995,7 +997,8 @@ def ventas_datos(u, company="all", q=""):
                     pedidos.append(so_card(r, "pedido"))
         inv = odoo.search_read(
             "account.move",
-            cd + (["|", ("partner_id", "ilike", q), ("partner_shipping_id", "ilike", q)] if q else []) + [("move_type", "=", "out_invoice"), ("state", "=", "posted"),
+            cd + (["|", "|", "|", "|", ("partner_id", "ilike", q), ("partner_shipping_id", "ilike", q), ("name", "ilike", q), ("invoice_origin", "ilike", q),
+                   ("partner_id.city", "ilike", q)] if q else []) + [("move_type", "=", "out_invoice"), ("state", "=", "posted"),
                                                           ("payment_state", "in", ["not_paid", "partial"]), ("amount_residual", ">", 0)],
             ["name", "partner_id", "invoice_date", "invoice_date_due", "amount_total", "amount_residual",
              "payment_state", "company_id", "invoice_origin", "is_move_sent", "ref", "partner_shipping_id"], cids, limit=300, order="invoice_date desc")
