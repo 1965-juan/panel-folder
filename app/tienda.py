@@ -107,17 +107,28 @@ def setup(app, *, odoo, current_user, scope, guard, odoo_url, tienda_de, data_di
             ems = {p["id"]: p.get("email") or "" for p in odoo.search_read("res.partner", [("id", "in", list({x["partner_id"][0] for x in sv}))], ["email"],
                                                                             company_ids=TODAS)} if sv else {}
             iids = [i for x in sv for i in x["invoice_ids"]]
-            invs = {i["id"]: i for i in odoo.search_read("account.move", [("id", "in", iids)], ["name", "state", "payment_state", "amount_residual", "move_type"],
+            invs = {i["id"]: i for i in odoo.search_read("account.move", [("id", "in", iids)], ["name", "state", "payment_state", "amount_residual", "move_type", "invoice_payment_term_id"],
                                                            company_ids=[T["empresa"]])} if iids else {}
-            cobrar = []
+            # plazo del cliente en esta empresa (el pedido a veces no lo lleva y la factura sí: giro / fin de mes → la tienda no cobra)
+            pterm = {p["id"]: p.get("property_payment_term_id") for p in odoo.search_read("res.partner", [("id", "in", list({x["partner_id"][0] for x in sv}))],
+                                                                                           ["property_payment_term_id"], company_ids=[T["empresa"]])} if sv else {}
+            cobrar, vistas = [], set()
             for x in sv:
                 fs = [invs[i] for i in x["invoice_ids"] if i in invs and invs[i]["state"] != "cancel" and invs[i]["move_type"] == "out_invoice"]
                 pend = sum(f["amount_residual"] for f in fs if f["state"] == "posted" and f["payment_state"] not in ("paid", "in_payment", "reversed"))
                 sin_fact = x["invoice_status"] == "to invoice"
-                if sin_fact or pend > 0.009:
-                    cobrar.append({"id": x["id"], "ref": x["name"], "cliente": x["partner_id"][1], "fecha": (x.get("date_order") or "")[:10],
-                                   "importe": round(pend if fs and not sin_fact else x["amount_total"], 2), "factura": ", ".join(f["name"] for f in fs if f["name"] != "/"),
-                                   "ref_cliente": x.get("client_order_ref") or "", "email": ems.get(x["partner_id"][0], ""), **plazo(x)})
+                if not (sin_fact or pend > 0.009):
+                    continue
+                term = x.get("payment_term_id") or next((f["invoice_payment_term_id"] for f in fs if f.get("invoice_payment_term_id")), None) or pterm.get(x["partner_id"][0])
+                pl = plazo({"payment_term_id": term})
+                if fs and not sin_fact:   # una factura que agrupa varios pedidos sale una sola vez
+                    k = tuple(sorted(f["id"] for f in fs))
+                    if k in vistas:
+                        continue
+                    vistas.add(k)
+                cobrar.append({"id": x["id"], "ref": x["name"], "cliente": x["partner_id"][1], "fecha": (x.get("date_order") or "")[:10],
+                               "importe": round(pend if fs and not sin_fact else x["amount_total"], 2), "factura": ", ".join(f["name"] for f in fs if f["name"] != "/"),
+                               "ref_cliente": x.get("client_order_ref") or "", "email": ems.get(x["partner_id"][0], ""), **pl})
             return {"tienda": t, "nombre": T["nombre"], "por_cobrar": cobrar, "fija": bool(propia_de(u)), "solo_cobro": bool(T.get("solo_cobro")), "tpv": f"{odoo_url}/pos/ui?config_id={T['pos']}",
                     "reposiciones": rep, "encargos": enc, "tiendas": [{"codigo": k, "nombre": v["nombre"]} for k, v in TIENDAS.items()]}
         return guard(run)
@@ -172,6 +183,16 @@ def setup(app, *, odoo, current_user, scope, guard, odoo_url, tienda_de, data_di
         so = so[0]
         if de_la_tienda and ((T["usuario_odoo"] and (so.get("user_id") or [0])[0] != T["usuario_odoo"]) or (not T["usuario_odoo"] and (so.get("warehouse_id") or [0])[0] != T["almacen"])):
             raise HTTPException(403, "Ese pedido no es de esta tienda")
+        if de_la_tienda:   # giro / fin de mes: la tienda solo sirve, no cobra (aunque el pedido no lleve el plazo, la factura o el cliente sí)
+            x = odoo.search_read("sale.order", [("id", "=", so_id)], ["payment_term_id", "invoice_ids"], company_ids=[E])[0]
+            term = x.get("payment_term_id")
+            if not term and x.get("invoice_ids"):
+                term = next((f["invoice_payment_term_id"] for f in odoo.search_read("account.move", [("id", "in", x["invoice_ids"])], ["invoice_payment_term_id"], company_ids=[E])
+                             if f.get("invoice_payment_term_id")), None)
+            if not term:
+                term = (odoo.search_read("res.partner", [("id", "=", so["partner_id"][0])], ["property_payment_term_id"], company_ids=[E]) or [{}])[0].get("property_payment_term_id")
+            if not plazo({"payment_term_id": term})["contado"]:
+                raise HTTPException(400, f"{so['partner_id'][1]} paga con {term[1]}: en la tienda solo se sirve, no se cobra.")
         ctx_so = {"active_model": "sale.order", "active_ids": [so_id], "active_id": so_id}
         if so["invoice_status"] == "to invoice":
             w = odoo.call("sale.advance.payment.inv", "create", [E], vals_list=[{"advance_payment_method": "delivered", "sale_order_ids": [[6, 0, [so_id]]]}], context=ctx_so)
