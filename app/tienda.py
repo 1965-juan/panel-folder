@@ -121,6 +121,8 @@ def setup(app, *, odoo, current_user, scope, guard, odoo_url, tienda_de, data_di
                     continue
                 term = x.get("payment_term_id") or next((f["invoice_payment_term_id"] for f in fs if f.get("invoice_payment_term_id")), None) or pterm.get(x["partner_id"][0])
                 pl = plazo({"payment_term_id": term})
+                if not pl["contado"]:   # giro / fin de mes: a la tienda ni le sale (se cobra por banco)
+                    continue
                 if fs and not sin_fact:   # una factura que agrupa varios pedidos sale una sola vez
                     k = tuple(sorted(f["id"] for f in fs))
                     if k in vistas:
