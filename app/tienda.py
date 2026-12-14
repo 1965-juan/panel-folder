@@ -535,7 +535,7 @@ def setup(app, *, odoo, current_user, scope, guard, odoo_url, tienda_de, data_di
                     vals = {"picking_type_id": TRASLADO_AC, "location_id": desde, "location_dest_id": hacia, "company_id": T["empresa"], "move_type": "direct",
                             "origin": f"Panel: ajuste recepción {r['picking']} ({txt})",
                             "move_ids": [[0, 0, {"product_id": l["product_id"], "product_uom_qty": q, "location_id": desde, "location_dest_id": hacia,
-                                                 "name": f"Ajuste recepción {r['picking']}", "company_id": T["empresa"]}] for l, q in lista]}
+                                                 "company_id": T["empresa"]}] for l, q in lista]}
                     nid = odoo.call("stock.picking", "create", [T["empresa"]], vals_list=[vals])
                     nid = nid[0] if isinstance(nid, list) else nid
                     odoo.call("stock.picking", "action_confirm", [T["empresa"]], ids=[nid])
@@ -586,7 +586,7 @@ def setup(app, *, odoo, current_user, scope, guard, odoo_url, tienda_de, data_di
             vals = {"picking_type_id": TRASLADO_AC, "location_id": AC_STOCK, "location_dest_id": T["destino"], "origin": f"Reposicion TPV - {T['nombre']}",
                     "company_id": 1, "move_type": "direct",
                     "move_ids": [[0, 0, {"product_id": l["product_id"], "product_uom_qty": l["cant"], "location_id": AC_STOCK, "location_dest_id": T["destino"],
-                                         "name": l["nombre"][:200] or "Reposición", "company_id": 1}] for l in ls]}
+                                         "company_id": 1}] for l in ls]}
             if T.get("usuario_odoo"):
                 vals["user_id"] = T["usuario_odoo"]
             pid = odoo.call("stock.picking", "create", [1], vals_list=[vals])

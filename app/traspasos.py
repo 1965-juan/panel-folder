@@ -375,7 +375,7 @@ def setup(app, *, odoo, current_user, guard, data_dir, es_admin, tienda_de, nomb
             vals = {"picking_type_id": TRASLADO_AC, "location_id": AC_LOC, "location_dest_id": loc, "company_id": DIS, "move_type": "direct",
                     "origin": f"Panel: anulado lo pedido a {NOMBRE[r['tienda']]}",
                     "move_ids": [[0, 0, {"product_id": r["product_id"], "product_uom_qty": r["qty"], "location_id": AC_LOC, "location_dest_id": loc,
-                                         "name": "Anulación petición a tienda", "company_id": DIS}]]}
+                                         "company_id": DIS}]]}
             pid = odoo.call("stock.picking", "create", [DIS], vals_list=[vals])
             pid = pid[0] if isinstance(pid, list) else pid
             odoo.call("stock.picking", "action_confirm", [DIS], ids=[pid])
