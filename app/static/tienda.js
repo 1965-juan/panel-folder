@@ -153,3 +153,23 @@ $('#ti-bq').oninput = () => {
     } catch (e) { box.innerHTML = `<p class="err">${escH(e.message)}</p>`; }
   }, 350);
 };
+
+// comprobar stock: lo que hay de un artículo en el almacén y en todas las tiendas
+(() => {
+  const inp = $('#ti-stq'), box = $('#ti-str'); if (!inp) return; let tm, ult = '';
+  const n = v => { v = +v || 0; return v > 0 ? `<b>${+v.toFixed(2)}</b>` : '<span class="muted">0</span>'; };
+  const busca = async q => {
+    if (q.length < 2) { box.innerHTML = ''; return; }
+    ult = q; box.innerHTML = '<p class="muted">Buscando…</p>';
+    try {
+      const r = await api('/api/tienda/stock?q=' + encodeURIComponent(q)); if (q !== ult) return;
+      box.innerHTML = r.length ? `<table class="co-t ti-t" style="margin-top:6px"><thead><tr><th>Artículo</th><th class="num">Almacén</th><th class="num">Tienda 1</th><th class="num">Tienda 2</th><th class="num">Logipaper</th><th class="num">Total</th></tr></thead><tbody>
+        ${r.map(p => `<tr><td><b>${escH(p.nombre)}</b><br><small class="muted">${escH(p.ref)}${p.ean ? ' · ' + escH(p.ean) : ''}</small></td>
+          <td class="num">${n(p.AC)}</td><td class="num">${n(p.T1)}</td><td class="num">${n(p.T2)}</td><td class="num">${n(p.T3)}</td><td class="num">${n(p.total)}</td></tr>`).join('')}</tbody></table>
+        <small class="muted">Unidades disponibles (lo ya apartado para pedidos no cuenta).</small>`
+        : '<p class="muted">No encuentro ese artículo.</p>';
+    } catch (e) { box.innerHTML = `<p class="err">${escH(e.message)}</p>`; }
+  };
+  inp.oninput = () => { clearTimeout(tm); tm = setTimeout(() => busca(inp.value.trim()), 350); };
+  inp.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); clearTimeout(tm); busca(inp.value.trim()); inp.select(); } };
+})();

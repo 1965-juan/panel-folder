@@ -364,6 +364,36 @@ def setup(app, *, odoo, current_user, scope, guard, odoo_url, tienda_de, data_di
                     for p in ps]
         return guard(run)
 
+    @app.get("/api/tienda/stock")
+    def stock_todas(request: Request, q: str = ""):
+        """Comprobar stock: un artículo (código de barras, referencia o nombre) con lo disponible en almacén y en cada tienda."""
+        current_user(request)
+        q = q.strip()
+        if len(q) < 2:
+            return []
+
+        def run():
+            ps = odoo.search_read("product.product", [("barcode", "=", q)], ["display_name", "default_code", "barcode"], company_ids=TODAS, limit=5) or \
+                 odoo.search_read("product.product", [("default_code", "=ilike", q)], ["display_name", "default_code", "barcode"], company_ids=TODAS, limit=5) or \
+                 odoo.search_read("product.product", [("sale_ok", "=", True), "|", ("name", "ilike", q), ("default_code", "ilike", q)],
+                                  ["display_name", "default_code", "barcode"], company_ids=TODAS, limit=25)
+            if not ps:   # códigos de barras secundarios
+                try:
+                    bs = odoo.search_read("product.barcode", [("name", "=", q)], ["product_id"], company_ids=TODAS, limit=5)
+                except Exception:
+                    bs = []
+                ids = [b["product_id"][0] for b in bs if b.get("product_id")]
+                ps = odoo.search_read("product.product", [("id", "in", ids)], ["display_name", "default_code", "barcode"], company_ids=TODAS) if ids else []
+            LOCS = {"AC": AC_STOCK, "T1": 34, "T2": 40, "T3": 46}
+            st = stock_de([p["id"] for p in ps], list(LOCS.values()))
+            out = []
+            for p in ps:
+                s = st.get(p["id"], {})
+                d = {k: round(max(0, s.get(v, 0)), 2) for k, v in LOCS.items()}
+                out.append({"id": p["id"], "nombre": p["display_name"], "ref": p.get("default_code") or "", "ean": p.get("barcode") or "", **d, "total": round(sum(d.values()), 2)})
+            return out
+        return guard(run)
+
     @app.post("/api/tienda/repo")
     async def repo_cambiar(request: Request):
         """{t, accion: anadir|cantidad|quitar|vaciar, product_id, nombre, ref, cant, id}"""
