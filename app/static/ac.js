@@ -190,8 +190,8 @@ function acElegirDestino(n) {
     d.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.35);z-index:9999;display:flex;align-items:center;justify-content:center';
     d.innerHTML = `<div style="background:#fff;border-radius:14px;padding:18px 20px;max-width:440px;font-size:15px">
       <b>📦 ${n} línea(s) se cogen de tiendas</b><p style="margin:8px 0 12px">Sale <b>ya</b> del stock de la tienda y entra en el almacén; a la tienda le llega el aviso para que lo prepare. ¿Cómo llega?</p>
-      <div style="display:grid;gap:8px"><button class="btn" data-d="almacen">🏬 Pasa por el almacén (lo normal): queda en el stock del almacén para servirlo</button>
-      <button class="btn ghost" data-d="directo">🚚 Directo: el repartidor lo lleva de la tienda al cliente o a la otra tienda (se sirve ya)</button>
+      <div style="display:grid;gap:8px"><button class="btn" data-d="almacen">🏬 Pasa por el almacén (lo normal): el resto del pedido espera y, cuando llegue, sale todo en un albarán</button>
+      <button class="btn ghost" data-d="directo">🚚 Directo: el repartidor lo recoge en la tienda; se sirve ya junto con el resto, en un albarán</button>
       <button class="lnk" data-d="">Cancelar</button></div></div>`;
     d.querySelectorAll('[data-d]').forEach(b => b.onclick = () => { d.remove(); res(b.dataset.d || null); });
     document.body.appendChild(d);
@@ -214,12 +214,24 @@ async function acValidar(keys) {
     const dest = await acElegirDestino(items.length);
     if (!dest) return;
     let rp;
-    try { rp = await jpost('/api/traspasos/pedir', { items, directo: dest === 'directo' }); }
+    // directo a un cliente: el panel lo pasa al almacén y aquí se sirve JUNTO con el resto del pedido (un solo albarán)
+    try { rp = await jpost('/api/traspasos/pedir', { items, directo: dest === 'directo', servir: false }); }
     catch (e) { alertBox(e.message); return; }
-    items.forEach(it => { const s = ACSEL[it.k]; if (s) delete s.t[String(it.loc)]; });
+    const esperan = new Set();   // pedidos de cliente que esperan material de una tienda
+    items.forEach(it => { const s = ACSEL[it.k]; if (!s) return;
+      delete s.t[String(it.loc)];
+      if (it.tipo === 'cliente') {
+        if (dest === 'directo' && cen) s.t[String(cen.id)] = (s.t[String(cen.id)] || 0) + it.qty;   // ya está en AC: se sirve ahora con lo demás
+        else esperan.add(it.para.split(' · ')[0]);
+      } });
+    let retenidas = 0;
+    if (esperan.size) keys.forEach(k => { const s = ACSEL[k]; if (!s || s.tipo !== 'cliente') return;
+      AC.orders.forEach(o => { if (esperan.has(o.order_name || '') && o.lines.some(l => l.line_id === s.id)) { delete ACSEL[k]; retenidas++; } }); });
     keys.forEach(k => { const s = ACSEL[k]; if (s && !Object.values(s.t).some(v => v > 0)) delete ACSEL[k]; });
     keys = keys.filter(k => ACSEL[k]);
-    if (!keys.length) { alertBox(`📦 Hecho: ${items.length} línea(s) ya han salido del stock de la tienda${dest === 'directo' ? ' y se han servido a su destino' : ' y están en el stock del almacén'}${(rp.documentos || []).length ? ' (' + rp.documentos.join(', ') + ')' : ''}. A la tienda le llega el aviso para prepararlo.`); acLoad(); return; }
+    const msgEsp = esperan.size ? ` El resto de ${[...esperan].join(', ')} se queda sin validar: cuando llegue lo de la tienda, validad el pedido entero y saldrá en un solo albarán.` : '';
+    if (!keys.length) { alertBox(`📦 Hecho: ${items.length} línea(s) pedidas a la tienda${dest === 'directo' ? ' y servidas' : ''}${(rp.documentos || []).length ? ' (' + rp.documentos.join(', ') + ')' : ''}. A la tienda le llega el aviso para prepararlo.${msgEsp}`); acLoad(); return; }
+    if (msgEsp) alertBox('📦 Pedido a la tienda.' + msgEsp);
   }
   const body = { lineas: [], reposicion: [], vp: 0, central: cen ? cen.id : 0 };
   keys.forEach(k => { const s = ACSEL[k]; if (s) (s.tipo === 'cliente' ? body.lineas : body.reposicion).push({ id: s.id, transfers: s.t }); });

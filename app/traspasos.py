@@ -126,6 +126,7 @@ def setup(app, *, odoo, current_user, guard, data_dir, es_admin, tienda_de, nomb
             raise HTTPException(403, "Solo almacén o compras pueden pedir material a las tiendas")
         b = await request.json()
         directo = bool(b.get("directo"))
+        servir = b.get("servir", True) is not False
         grupo = time.strftime("%Y%m%d%H%M%S")
         filas_n = []
         for it in b.get("items") or []:
@@ -152,7 +153,7 @@ def setup(app, *, odoo, current_user, guard, data_dir, es_admin, tienda_de, nomb
                               f"Panel: {'traspaso directo desde' if directo else 'material pedido a'} {NOMBRE[t]}")
                 for r in grupo_t:
                     r["docs"] = [d]
-                    if directo:
+                    if directo and (servir or r["para_tipo"] != "cliente"):   # a un cliente, el Panel AC lo sirve con el resto del pedido (un albarán)
                         r["docs"] += servir_desde_almacen(r, r["qty"])
                         if r["para_tipo"] == "reposicion" and r["para_tienda"] and getattr(app.state, "tienda_marcar_recibida", None):
                             try:   # la tienda destino lo confirma en «Os llega directo»: que no se le pida otra vez en «Os ha llegado de almacén»
