@@ -187,6 +187,8 @@ function tiLlPinta() {
     <small class="muted">Encargos de clientes que el almacén ya ha servido a la tienda. Avisad al cliente y, cuando se lo lleve, pulsad «Entregado».</small>
     <table class="co-t ti-t" style="margin-top:6px"><tbody>${TI_LL.map(x => `<tr>
       <td><b>${escH(x.ref)}</b> ${escH(x.cliente)}${x.ref_cliente ? ` <small class="muted">${escH(x.ref_cliente)}</small>` : ''}<br>
+        <small>📞 ${x.telefono_ver ? `<b>${escH(x.telefono_ver)}</b>` : '<span class="muted">sin teléfono</span>'} · ✉️ ${x.email ? escH(x.email) : '<span class="muted">sin email</span>'}${x.direccion ? ' · 📍 ' + escH(x.direccion) : ''}</small>
+        ${(x.contactos || []).length ? `<br><small class="muted">Contactos: ${x.contactos.map(c => escH(c.nombre) + (c.telefono ? ' ' + escH(c.telefono) : '') + (c.email ? ' ' + escH(c.email) : '')).join(' · ')}</small>` : ''}<br>
         <small>Llegó el ${coDate(x.llego.slice(0, 10))}${x.parcial ? ' · <b style="color:#b45309">falta parte</b>' : ''} · ${x.contado ? 'contado: cobrar al entregar' : escH(x.plazo) + ': solo entregar'}</small><br>
         <small style="color:${x.avisos.length ? '#0b6e4f' : '#b00020'}">${x.avisos.length ? '✔ Avisado ' + x.avisos.length + ' vez/veces: ' + x.avisos.map(a => tiFh(a.cuando) + ' (' + (a.canal === 'email' ? '📧' : '💬') + ')').join(', ') : '⚠ Sin avisar todavía'}</small></td>
       <td style="white-space:nowrap;text-align:right">

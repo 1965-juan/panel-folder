@@ -630,11 +630,25 @@ def setup(app, *, odoo, current_user, scope, guard, odoo_url, tienda_de, data_di
             if p.get("sale_id"):
                 llego[p["sale_id"][0]] = max(llego.get(p["sale_id"][0], ""), p["date_done"] or "")
         so = [s for s in so if s["id"] in llego]
+        if so:   # «Tipo de entrega: Envío directo al cliente» lo lleva el repartidor: no hay que avisar para recoger
+            directo = {l["order_id"][0] for l in odoo.search_read("sale.order.line", [("order_id", "in", [s["id"] for s in so]),
+                                                                                    ("name", "=ilike", "Tipo de entrega: Envío directo%")], ["order_id"], company_ids=[T["empresa"]])}
+            so = [s for s in so if s["id"] not in directo]
         iids = [i for s in so for i in s["invoice_ids"]]
         pag = {f["id"]: f["payment_state"] for f in odoo.search_read("account.move", [("id", "in", iids), ("state", "=", "posted")], ["payment_state"],
                                                                       company_ids=[T["empresa"]])} if iids else {}
-        pts = {p["id"]: p for p in odoo.search_read("res.partner", [("id", "in", list({s["partner_id"][0] for s in so}))], ["email", "phone"],
-                                                    company_ids=[T["empresa"]])} if so else {}
+        pts = {p["id"]: p for p in odoo.search_read("res.partner", [("id", "in", list({s["partner_id"][0] for s in so}))],
+                                                    ["email", "phone", "street", "city", "child_ids", "parent_id"], company_ids=[T["empresa"]])} if so else {}
+        # si la ficha no tiene teléfono / email, se miran sus contactos (persona de la empresa)
+        hijos = [h for p in pts.values() for h in p.get("child_ids") or []]
+        hs = odoo.search_read("res.partner", [("id", "in", hijos)], ["name", "email", "phone", "parent_id"], company_ids=[T["empresa"]]) if hijos else []
+        for p in pts.values():
+            cs = [h for h in hs if h.get("parent_id") and h["parent_id"][0] == p["id"]]
+            p["contactos"] = [{"nombre": h["name"], "telefono": h.get("phone") or "", "email": h.get("email") or ""} for h in cs if h.get("phone") or h.get("email")][:3]
+            if not p.get("phone"):
+                p["phone"] = next((h["phone"] for h in cs if h.get("phone")), "")
+            if not p.get("email"):
+                p["email"] = next((h["email"] for h in cs if h.get("email")), "")
         out = []
         for s in so:
             pl = plazo(s)
@@ -644,6 +658,8 @@ def setup(app, *, odoo, current_user, scope, guard, odoo_url, tienda_de, data_di
             out.append({"id": s["id"], "ref": s["name"], "cliente": s["partner_id"][1], "ref_cliente": s.get("client_order_ref") or "",
                         "llego": llego[s["id"]], "parcial": s["delivery_status"] == "partial", "total": s["amount_total"],
                         "email": (p.get("email") or "").strip(), "telefono": re.sub(r"[^\d+]", "", p.get("phone") or ""),
+                        "telefono_ver": p.get("phone") or "", "direccion": ", ".join(x for x in [p.get("street") or "", p.get("city") or ""] if x),
+                        "contactos": p.get("contactos") or [],
                         "avisos": avs.get(s["id"], []), **pl})
         return sorted(out, key=lambda x: x["llego"], reverse=True)
 
