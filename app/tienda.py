@@ -672,12 +672,20 @@ def setup(app, *, odoo, current_user, scope, guard, odoo_url, tienda_de, data_di
         if not ls:
             raise HTTPException(400, "La reposición está vacía")
 
+        def precio_grupo(pid):
+            """Venta entre empresas: coste + 5 %. Coste = precio de la última compra a proveedor (no a nuestras empresas); si no hay, el coste de la ficha."""
+            pl = odoo.search_read("purchase.order.line", [("product_id", "=", pid), ("order_id.state", "in", ["purchase", "done"]),
+                                                          ("partner_id", "not in", [1, LOGI_PARTNER]), ("price_unit", ">", 0)],
+                                  ["price_unit", "product_qty", "product_uom_id"], company_ids=TODAS, order="id desc", limit=1)
+            c = pl[0]["price_unit"] if pl else (odoo.search_read("product.product", [("id", "=", pid)], ["standard_price"], company_ids=[1])[0]["standard_price"] or 0)
+            return round(c * 1.05, 4)
+
         def run_venta():
             # Logipaper: pedido de venta de Distriplus (almacén central) a Logipaper. En el Panel AC sale en TL como una tienda más;
             # Odoo crea solo la compra en Logipaper y su entrada VP/IN, que se valida al servir el almacén.
             vals = {"partner_id": LOGI_PARTNER, "company_id": 1, "warehouse_id": 1, "origin": f"Reposicion TPV - {T['nombre']}",
                     "client_order_ref": f"Reposición {T['nombre']}",
-                    "order_line": [[0, 0, {"product_id": l["product_id"], "product_uom_qty": l["cant"]}] for l in ls]}
+                    "order_line": [[0, 0, {"product_id": l["product_id"], "product_uom_qty": l["cant"], "price_unit": precio_grupo(l["product_id"]), "discount": 0}] for l in ls]}
             sid = odoo.call("sale.order", "create", [1], vals_list=[vals])
             sid = sid[0] if isinstance(sid, list) else sid
             odoo.call("sale.order", "action_confirm", [1], ids=[sid])
