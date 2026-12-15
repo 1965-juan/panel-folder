@@ -5,6 +5,7 @@ const trQ = n => (+n || 0).toLocaleString('es-ES', { maximumFractionDigits: 2 })
 const trPara = r => r.destino === 'directo' ? `🚚 directo a <b>${escH(r.para)}</b>` : r.destino === 'repartidor' ? `🚚 lo recoge el repartidor · ${escH(r.para)}` : `🏬 para el almacén · ${escH(r.para)}`;
 
 async function trOpen() {
+  if (typeof acCompCarga === 'function') acCompCarga();   // revisión de stock de las tiendas (antes en el Panel AC)
   const B = $('#tr-l');
   B.innerHTML = '<p class="muted">Cargando…</p>';
   let D; try { D = await api('/api/traspasos/almacen'); } catch (e) { B.innerHTML = `<p class="err">${escH(e.message)}</p>`; return; }

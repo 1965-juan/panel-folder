@@ -736,3 +736,51 @@ def setup(app, *, odoo, current_user, scope, guard, odoo_url, tienda_de, data_di
                 pass
             time.sleep(300)
     threading.Thread(target=vigila_llegados, daemon=True).start()
+
+    # ---------- Panel AC: consulta por correo al cliente sobre su pedido ----------
+    def _pedido_cliente(request, oid):
+        u = current_user(request)
+        if propia_de(u):
+            raise HTTPException(403, "Desde la tienda no")
+        so = odoo.search_read("sale.order", [("id", "=", int(oid))], ["name", "partner_id", "company_id", "client_order_ref"], company_ids=TODAS)
+        if not so:
+            raise HTTPException(404, "Pedido no encontrado")
+        return u, so[0]
+
+    @app.get("/api/ac/correo_cliente")
+    def correo_cliente_ver(request: Request, order_id: int):
+        def run():
+            _u, so = _pedido_cliente(request, order_id)
+            p = odoo.search_read("res.partner", [("id", "=", so["partner_id"][0])], ["email", "child_ids", "commercial_partner_id"], company_ids=TODAS)[0]
+            ids = list(set((p.get("child_ids") or []) + [p["commercial_partner_id"][0]]))
+            otros = [x["email"].strip() for x in odoo.search_read("res.partner", [("id", "in", ids), ("email", "!=", False)], ["email"], company_ids=TODAS)]
+            em = (p.get("email") or "").strip()
+            return {"email": em or (otros[0] if otros else ""), "otros": sorted({o for o in otros if o and o != em})[:6]}
+        return guard(run)
+
+    @app.post("/api/ac/correo_cliente")
+    async def correo_cliente_enviar(request: Request):
+        b = await request.json()
+
+        def run():
+            u, so = _pedido_cliente(request, b.get("order_id"))
+            to, txt = (b.get("email") or "").strip(), (b.get("mensaje") or "").strip()
+            if "@" not in to or not txt:
+                raise HTTPException(400, "Falta el email o el mensaje")
+            import html as _h
+            cuerpo = "<br>".join(_h.escape(x) for x in txt.split("\n"))
+            body = (f'<div style="font-family:Arial,sans-serif;font-size:14px"><p>Hola:</p><p>{cuerpo}</p>'
+                    f'<p style="color:#666;font-size:12px">Pedido {_h.escape(so["name"])}{" · " + _h.escape(so["client_order_ref"]) if so.get("client_order_ref") else ""}</p>'
+                    f'<p>Un saludo,<br><b>Folder Castellón</b><br>Tel. 964 27 04 31 · info@foldercastellon.es</p></div>')
+            cid = so["company_id"][0]
+            m = odoo.call("mail.mail", "create", [cid], vals_list=[{
+                "subject": (b.get("asunto") or f"Consulta sobre su pedido {so['name']}")[:200], "email_from": "Folder Castellón <info@foldercastellon.es>",
+                "reply_to": "info@foldercastellon.es", "email_to": to, "body_html": body, "auto_delete": False, "model": "sale.order", "res_id": so["id"]}])
+            m = m[0] if isinstance(m, list) else m
+            odoo.call("mail.mail", "send", [cid], ids=[m])
+            try:
+                odoo.call("sale.order", "message_post", [cid], ids=[so["id"]], body=f"Consulta enviada al cliente desde el Panel AC por {u} ({to}): {txt[:500]}")
+            except Exception:
+                pass
+            return {"ok": True}
+        return guard(run)

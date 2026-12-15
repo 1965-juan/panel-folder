@@ -81,8 +81,9 @@ function acRender() {
     h.innerHTML = `<td colspan="${ncol}"><div class="ordin"><b>${escH(g.ref)}</b><span class="nm">${escH(g.nombre)}</span><span class="muted">${escH(g.fecha)}</span>${tags}
       <span class="muted">${g.lines.length} línea${g.lines.length > 1 ? 's' : ''}</span>
       ${acDocsDe(g).length ? `<span class="ac-pr">${acDocsDe(g).map(x => `<a class="lnk" data-pr="${x.id}" target="_blank" rel="noopener" href="${ODOO}/report/pdf/${encodeURIComponent(x.report_name)}/${x.id}">🖨 ${escH(x.name)}</a>`).join(' ')}<button class="lnk" data-oc title="Quitar del panel sin imprimir">✓ Ya impreso</button></span>` : ''}
-      <span class="sp"><button class="lnk" data-add>+ Añadir artículo</button><button class="lnk" data-auto>Rellenar desde stock</button><a class="lnk" target="_blank" rel="noopener" href="${odooHref}">Abrir en Odoo</a></span></div></td>`;
+      <span class="sp">${g.tipo === 'cliente' ? '<button class="lnk" data-mail title="Mandar un correo al cliente con una consulta sobre este pedido">✉️ Correo al cliente</button>' : ''}<button class="lnk" data-add>+ Añadir artículo</button><button class="lnk" data-auto>Rellenar desde stock</button><a class="lnk" target="_blank" rel="noopener" href="${odooHref}">Abrir en Odoo</a></span></div></td>`;
     h.querySelector('[data-add]').onclick = () => acAddOpen(g);
+    { const bm = h.querySelector('[data-mail]'); if (bm) bm.onclick = () => acCorreoCliente(g); }
     h.querySelectorAll('[data-pr]').forEach(a => a.addEventListener('click', () => setTimeout(() => acImpreso([+a.dataset.pr]), 300)));
     const oc = h.querySelector('[data-oc]'); if (oc) oc.onclick = () => acImpreso(acDocsDe(g).map(x => x.id));
     h.querySelector('[data-auto]').onclick = () => { lines.forEach(l => acAuto(g, l)); acRender(); };
@@ -131,7 +132,7 @@ function acLine(g, l, locs, i) {
   { const art = r.querySelector('.art'), ref = l.product_code || '', nm = String(l.product_name || '').replace(/^\[[^\]]*\]\s*/, '');
     art.textContent = nm;
     const sub = [ref, l.product_barcode && l.product_barcode !== ref ? l.product_barcode : ''].filter(Boolean).join(' · ');
-    if (sub) { const s = document.createElement('small'); s.style.cssText = 'display:block;color:#8a8a8a;font-size:.72em;line-height:1.1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap'; s.textContent = sub; art.appendChild(s); } }
+    if (sub) { const s = document.createElement('small'); s.style.cssText = 'display:block;color:#3b3b3b;font-size:.9em;font-weight:600;line-height:1.2;overflow:hidden;text-overflow:ellipsis;white-space:nowrap'; s.textContent = sub; art.appendChild(s); } }
   acCompMarca(r, g, l, k);
   r.querySelector('.art').title = l.product_name + (l.product_barcode ? ' · ' + l.product_barcode : '');
   // revisado: lo marcan compras y el administrador; los demás lo ven
@@ -364,4 +365,29 @@ function acHojaReparto(hoja, traspasos, wYa) {
     .t{font-size:12px;margin-top:6px}.f{margin-top:28px;font-size:12px}</style></head><body>${pag}
     <script>window.onafterprint=()=>close();window.onload=()=>setTimeout(()=>print(),300)<\/script></body></html>`);
   w.document.close();
+}
+
+
+// ✉️ consulta al cliente sobre su pedido (sale desde info@ y queda anotado en el pedido de Odoo)
+async function acCorreoCliente(g) {
+  let info; try { info = await api('/api/ac/correo_cliente?order_id=' + g.id); } catch (e) { alertBox(e.message); return; }
+  const M = document.createElement('div'); M.className = 'drawer';
+  M.innerHTML = `<div class="drawer-in" style="max-width:620px"><button class="x">×</button><h3>✉️ Correo a ${escH(g.nombre)} · ${escH(g.ref)}</h3>
+    <label>Para <input id="cc-to" value="${escH(info.email || '')}" style="width:100%" placeholder="email del cliente"></label>
+    ${(info.otros || []).length ? `<small class="muted">Otros emails de la ficha: ${info.otros.map(e => `<a href="#" class="lnk cc-o">${escH(e)}</a>`).join(' · ')}</small>` : ''}
+    <label style="display:block;margin-top:8px">Asunto <input id="cc-as" value="Consulta sobre su pedido ${escH(g.ref)}${g.o.ref_cliente ? ' (' + escH(g.o.ref_cliente) + ')' : ''}" style="width:100%"></label>
+    <label style="display:block;margin-top:8px">Mensaje <textarea id="cc-tx" rows="7" style="width:100%" placeholder="Ej.: del artículo X no tenemos el color azul, ¿le enviamos el negro?"></textarea></label>
+    <small class="muted">Sale desde info@foldercastellon.es con la firma de Folder Castellón. La respuesta del cliente llega a info@.</small>
+    <div style="margin-top:10px;display:flex;gap:8px"><button class="ac-go" id="cc-go">Enviar</button><button class="btn" id="cc-no">Cancelar</button></div></div>`;
+  document.body.appendChild(M);
+  const fuera = () => M.remove(); M.querySelector('.x').onclick = fuera; M.querySelector('#cc-no').onclick = fuera;
+  M.querySelectorAll('.cc-o').forEach(a => a.onclick = ev => { ev.preventDefault(); M.querySelector('#cc-to').value = a.textContent; });
+  M.querySelector('#cc-tx').focus();
+  M.querySelector('#cc-go').onclick = async () => {
+    const to = M.querySelector('#cc-to').value.trim(), tx = M.querySelector('#cc-tx').value.trim();
+    if (!to || !tx) { alertBox('Falta el email o el mensaje'); return; }
+    try { await jpost('/api/ac/correo_cliente', { order_id: g.id, email: to, asunto: M.querySelector('#cc-as').value.trim(), mensaje: tx });
+      fuera(); alertBox('✅ Correo enviado a ' + to + '. Queda anotado en el pedido.'); }
+    catch (e) { alertBox(e.message); }
+  };
 }

@@ -31,8 +31,9 @@ async function acCompCarga() {
 }
 // recuadro en el Panel AC: revisiones abiertas (almacén cuadra y valida) + enlace al registro
 function acCompCaja() {
-  const list = document.getElementById('ac-list'); if (!list) return;
-  let B = document.getElementById('ac-rev'); if (!B) { B = document.createElement('div'); B.id = 'ac-rev'; list.parentNode.insertBefore(B, list); }
+  // ya no va en el Panel AC (molestaba para preparar pedidos): va arriba en «Traspasos tiendas»
+  const cont = document.getElementById('v-tr'); if (!cont) return;
+  let B = document.getElementById('ac-rev'); if (!B) { B = document.createElement('div'); B.id = 'ac-rev'; cont.insertBefore(B, cont.firstChild); }
   const A = COMP.abiertas || [], T = ['T1', 'T2', 'T3'], N = COMP.nombres || {};
   if (!A.length) { B.innerHTML = `<div style="margin:0 0 8px;font-size:.85em"><button class="lnk" id="ac-reg">📋 Registro de stock revisado</button></div>`; }
   else B.innerHTML = `<details open style="margin:0 0 10px;padding:8px 12px;border-radius:10px;background:#fff8ec;border-left:4px solid #f39200">
