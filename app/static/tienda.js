@@ -98,15 +98,34 @@ async function tiRepo() {
   };
 }
 (() => {
-  const inp = $('#ti-q'), box = $('#ti-sug'); let tm;
+  // lector: código + Intro → se añade 1 al momento (sin ventanita) y SIEMPRE el artículo de ese código, nunca el de una búsqueda anterior
+  const inp = $('#ti-q'), box = $('#ti-sug'); let tm, seq = 0;
+  const busca = async q => { const n = ++seq; const r = await api(`/api/tienda/buscar?t=${TI.tienda}&q=${encodeURIComponent(q)}`); return n === seq ? r : null; };
+  const anade = async p => {
+    box.hidden = true; inp.value = '';
+    try { await jpost('/api/tienda/repo', { t: TI.tienda, accion: 'anadir', product_id: p.id, nombre: p.nombre, ref: p.ref, cant: 1 }); }
+    catch (er) { alertBox(er.message); }
+    await tiRepo(); inp.focus();
+    const fila = [...$('#ti-borr').querySelectorAll('tr')].find(tr => tr.textContent.includes(p.nombre));
+    if (fila) { fila.style.background = '#fff1c7'; setTimeout(() => fila.style.background = '', 1500); }
+  };
   const pinta = r => { box.hidden = false; box.innerHTML = r.length ? r.map(p => `<a href="#" data-id="${p.id}"><b>${escH(p.nombre)}</b> <small class="muted">${escH(p.ean)} · almacén ${+p.stock_ac} · tienda ${+p.stock_tienda}</small></a>`).join('') : '<small class="muted">Nada</small>';
-    box.querySelectorAll('a').forEach(a => a.onclick = async e => { e.preventDefault(); const p = r.find(x => x.id === +a.dataset.id);
-      const q = prompt(`¿Cuántas unidades de ${p.nombre}?`, '1'); if (q === null) return;
-      box.hidden = true; inp.value = '';
-      await jpost('/api/tienda/repo', { t: TI.tienda, accion: 'anadir', product_id: p.id, nombre: p.nombre, ref: p.ref, cant: q }).catch(er => alertBox(er.message)); tiRepo(); inp.focus(); }); };
+    box.querySelectorAll('a').forEach(a => a.onclick = e => { e.preventDefault(); anade(r.find(x => x.id === +a.dataset.id)); }); };
   inp.oninput = () => { clearTimeout(tm); tm = setTimeout(async () => { const q = inp.value.trim(); if (q.length < 2) { box.hidden = true; return; }
-    try { pinta(await api(`/api/tienda/buscar?t=${TI.tienda}&q=${encodeURIComponent(q)}`)); } catch (e) { } }, 300); };
-  inp.onkeydown = e => { if (e.key === 'Enter') { const a = box.querySelector('a'); if (a) a.click(); } if (e.key === 'Escape') box.hidden = true; };
+    try { const r = await busca(q); if (r) pinta(r); } catch (e) { } }, 300); };
+  inp.onkeydown = async e => {
+    if (e.key === 'Escape') { box.hidden = true; return; }
+    if (e.key !== 'Enter') return;
+    e.preventDefault(); clearTimeout(tm);
+    const q = inp.value.trim(); if (q.length < 2) return;
+    let r; try { r = await busca(q); } catch (er) { alertBox(er.message); return; }
+    if (!r) return;
+    const ql = q.toLowerCase(), exacto = r.filter(p => p.ean === q || (p.ref || '').toLowerCase() === ql);
+    if (exacto.length === 1) return anade(exacto[0]);
+    if (r.length === 1) return anade(r[0]);
+    if (!r.length) { inp.select(); alertBox('No encuentro «' + q + '»'); return; }
+    pinta(exacto.length ? exacto : r);   // varios posibles: que elijan
+  };
 })();
 $('#ti-sel').onchange = () => tiOpen();
 $('#ti-rec').onclick = () => tiOpen();
