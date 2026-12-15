@@ -1355,6 +1355,10 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard):
                 "AND clase IN ('pedido','presupuesto','consulta','llamada') ORDER BY recibido").fetchall()]
         if not ms:
             return []
+        try:
+            propias_ya = {c["partner_id"][0] for c in odoo.search_read("res.company", [], ["partner_id"], company_ids=[1, 2, 3, 4, 5])}
+        except Exception:
+            propias_ya = {1, 11149}
         cli = {}   # email -> ids de cliente
         for m in ms:
             ids = [m["partner_id"]] if m.get("partner_id") else []
@@ -1372,7 +1376,7 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard):
                         except Exception:
                             cli[k] = []
                 ids = cli[k]
-            m["clientes"] = ids
+            m["clientes"] = [i for i in ids if i not in propias_ya]   # correos de nuestras empresas (Logipaper…): no se cruzan con sus pedidos
         todos = sorted({i for m in ms for i in m["clientes"]})
         if not todos:
             return []
