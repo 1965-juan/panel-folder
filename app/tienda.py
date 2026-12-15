@@ -676,8 +676,10 @@ def setup(app, *, odoo, current_user, scope, guard, odoo_url, tienda_de, data_di
             """Venta entre empresas: coste + 5 %. Coste = precio de la última compra a proveedor (no a nuestras empresas); si no hay, el coste de la ficha."""
             pl = odoo.search_read("purchase.order.line", [("product_id", "=", pid), ("order_id.state", "in", ["purchase", "done"]),
                                                           ("partner_id", "not in", [1, LOGI_PARTNER]), ("price_unit", ">", 0)],
-                                  ["price_unit", "product_qty", "product_uom_id"], company_ids=TODAS, order="id desc", limit=1)
-            c = pl[0]["price_unit"] if pl else (odoo.search_read("product.product", [("id", "=", pid)], ["standard_price"], company_ids=[1])[0]["standard_price"] or 0)
+                                  ["price_unit", "discount", "product_qty", "product_uom_id", "price_subtotal"], company_ids=TODAS, order="id desc", limit=1)
+            ud = odoo.search_read("product.product", [("id", "=", pid)], ["uom_id"], company_ids=[1])[0]["uom_id"][0]
+            pl = [x for x in pl if (x.get("product_uom_id") or [0])[0] == ud]   # comprado en cajas u otra unidad: se usa el coste de la ficha
+            c = pl[0]["price_unit"] * (1 - (pl[0].get("discount") or 0) / 100) if pl else (odoo.search_read("product.product", [("id", "=", pid)], ["standard_price"], company_ids=[1])[0]["standard_price"] or 0)
             return round(c * 1.05, 4)
 
         def run_venta():
