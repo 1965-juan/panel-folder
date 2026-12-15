@@ -90,7 +90,36 @@ class Odoo:
         res = r.json()
         if method in TRAZAR:
             self._trazar(model, method, params.get("ids"), company_ids)
+        if method in ("action_confirm", "button_validate", "validate_panel_selection"):
+            self._comentarios_al_albaran(model, params.get("ids"), company_ids, res)
         return res
+
+    def _comentarios_al_albaran(self, model, ids, company_ids=None, res=None):
+        """Lo escrito en la línea del pedido (p. ej. la relación de médicos de un sello) sale también en el albarán:
+        Odoo solo pone el nombre del artículo en el movimiento, así que se copia la descripción completa de la línea."""
+        try:
+            dom = None
+            if model == "sale.order" and ids:
+                dom = [("sale_line_id.order_id", "in", [int(i) for i in (ids if isinstance(ids, list) else [ids])])]
+            elif model == "stock.picking" and ids:
+                dom = [("picking_id", "in", [int(i) for i in (ids if isinstance(ids, list) else [ids])])]
+            elif isinstance(res, dict) and res.get("picking_names"):
+                dom = [("picking_id.name", "in", res["picking_names"])]
+            if not dom:
+                return
+            mv = self.search_read("stock.move", dom + [("sale_line_id", "!=", False)], ["description_picking", "sale_line_id", "product_id"],
+                                  company_ids=company_ids, limit=500)
+            if not mv:
+                return
+            sl = {l["id"]: (l.get("name") or "") for l in self.search_read("sale.order.line", [("id", "in", list({m["sale_line_id"][0] for m in mv}))],
+                                                                             ["name"], company_ids=company_ids)}
+            for m in mv:
+                txt = sl.get(m["sale_line_id"][0], "").strip()
+                prod = (m.get("product_id") or [0, ""])[1] or ""
+                if txt and txt != prod and "\n" in txt and (m.get("description_picking") or "").strip() != txt:
+                    self.call("stock.move", "write", company_ids, ids=[m["id"]], vals={"description_picking": txt})
+        except Exception as e:
+            print("[albarán] comentarios de línea:", e, flush=True)
 
     def _trazar(self, model, method, ids, company_ids=None):
         """Deja escrito en el historial del documento en Odoo qué usuario del panel lo ha hecho."""
