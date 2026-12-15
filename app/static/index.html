@@ -31,6 +31,7 @@
     <a href="#remesas" data-v="remesas" data-m="facturacion">🏦 Remesas</a>
     <a href="#cruce" data-v="cruce" data-m="facturacion">Cruce de facturas <span class="nb" id="nb-cr" hidden></span></a>
     <a href="#cuadre" data-v="cuadre" data-m="facturacion">Cuadre imprenta</a>
+    <a href="#factoria" data-v="factoria" data-m="admin">🎨 Factoría Creativa</a>
     <a href="#tienda" data-v="tienda" data-m="tienda">Mi tienda <span class="nb" id="nb-ti" hidden></span></a>
     <a href="#etiquetas" data-v="etiquetas" data-m="etiquetas">Etiquetas</a>
     <a href="#correo" data-v="correo" data-m="correo">Correo <span class="nb" id="nb-ma" hidden></span></a>
@@ -249,6 +250,19 @@
     </div>
   </section>
 
+  <section id="v-fc" hidden>
+    <style>
+      .fc-wrap{display:grid;grid-template-columns:280px 1fr;gap:14px}@media(max-width:900px){.fc-wrap{grid-template-columns:1fr}}
+      #fc-cl{max-height:70vh;overflow:auto;border:1px solid #e5e5e5;border-radius:8px;background:#fff}
+      .fc-c{padding:8px 10px;border-bottom:1px solid #f0f0f0;cursor:pointer}.fc-c.on{background:#fdf0f7}
+      .fc-t td{vertical-align:top}.fc-m img{width:90px;display:block;margin-bottom:4px;border:1px solid #eee}
+      .fc-n{width:100%;padding:5px}.fc-tr{width:200px;padding:5px}.fc-oc{opacity:.45}
+      #fc-act{margin-top:16px;font-size:13px;line-height:1.6}
+    </style>
+    <p class="muted" style="margin:0 0 10px">Área de clientes de imprenta (INGRAF). Cada cliente ve los artículos que le hemos facturado, con su muestra y su precio, y pide desde <a href="/fc" target="_blank">/fc</a>. Los pedidos entran como presupuesto de INGRAF y te avisan por Telegram.</p>
+    <div class="fc-wrap"><div><input id="fc-q" type="search" placeholder="Buscar cliente…" style="width:100%;margin-bottom:8px" oninput="fcPintaClientes()"><div id="fc-cl"></div></div>
+      <div><div id="fc-ar"><p class="muted">Elige un cliente.</p></div><div id="fc-act"></div></div></div>
+  </section>
   <section id="v-tr" hidden>
     <p class="muted" style="margin:0 0 10px">Material que el almacén pide a las tiendas desde el Panel AC. La tienda lo prepara; al llegar, el usuario almacén lo da por recibido y el stock pasa de la tienda al almacén. Lo que lleva más de un día parado sale en rojo.</p>
     <div id="tr-l"></div>
@@ -476,6 +490,7 @@
 <script src="/static/tablero.js"></script>
 <script src="/static/duplicados.js"></script>
 <script src="/static/traspasos.js"></script>
+<script src="/static/factoria_adm.js"></script>
 <script src="/static/albt.js"></script>
 <script src="/static/clientes.js"></script>
 <script src="/static/caja.js"></script>

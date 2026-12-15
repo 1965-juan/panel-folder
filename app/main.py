@@ -93,7 +93,7 @@ app.add_middleware(SessionMiddleware, secret_key=SECRET_FILE.read_text(), max_ag
 
 # Permisos en el servidor (no solo en la pantalla): aunque a alguien le aparezca un menú que no es suyo,
 # los datos de administración y de contabilidad no se le sirven.
-SOLO_ADMIN = ("/api/seg", "/api/dashboard", "/api/odoo_estado", "/api/odoo_pausa", "/api/admin", "/api/actualizar", "/api/diag")
+SOLO_ADMIN = ("/api/seg", "/api/dashboard", "/api/odoo_estado", "/api/odoo_pausa", "/api/admin", "/api/actualizar", "/api/diag", "/api/fc/")
 POR_MODULO = {"/api/bancos": "facturacion", "/api/entre_empresas": "facturacion", "/api/facturar": "facturacion",
               "/api/vencimientos": "vencimientos", "/api/correo": "correo"}
 
@@ -3302,6 +3302,11 @@ _alta.setup(app, data_dir=DATA, odoo=odoo, current_user=current_user, es_admin=e
 from . import zona_vip as _vip  # noqa: E402
 
 _vip.setup(app, odoo=odoo, data_dir=DATA, current_user=current_user, es_admin=es_admin)
+
+# ---------- Factoría Creativa: área de clientes de imprenta (INGRAF), público solo /fc ----------
+from . import factoria as _fc  # noqa: E402
+
+_fc.setup(app, odoo=odoo, data_dir=DATA, current_user=current_user, es_admin=es_admin)
 
 # GestProv (portal de proveedores de INGRAF en Netlify) unido a presupuestos, compras y coste
 from . import gestprov as _gp  # noqa: E402

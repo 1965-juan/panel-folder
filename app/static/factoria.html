@@ -1,0 +1,209 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Factoría Creativa · Área de clientes</title>
+<meta name="robots" content="noindex">
+<style>
+:root{--papel:#f6f3ee;--tinta:#16151a;--gris:#6d6a73;--linea:#e2ddd4;--c:#00a6d6;--m:#e4007c;--y:#ffd400;--k:#16151a;--acento:#e4572e;--ok:#1f8a4c}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--papel);color:var(--tinta);font:15px/1.45 "Helvetica Neue",Helvetica,Arial,sans-serif}
+button,input,select,textarea{font:inherit}
+.cmyk{display:inline-flex;gap:3px;vertical-align:middle}
+.cmyk i{width:9px;height:9px;border-radius:50%;display:block}
+.cmyk i:nth-child(1){background:var(--c)}.cmyk i:nth-child(2){background:var(--m)}.cmyk i:nth-child(3){background:var(--y)}.cmyk i:nth-child(4){background:var(--k)}
+header{position:sticky;top:0;z-index:5;background:var(--tinta);color:#fff}
+.hd{max-width:1100px;margin:auto;padding:12px 16px;display:flex;align-items:center;gap:12px}
+.marca{font-weight:800;letter-spacing:.5px;font-size:18px;display:flex;align-items:center;gap:10px;white-space:nowrap}
+.marca small{font-weight:400;opacity:.6;letter-spacing:0;font-size:12px}
+.hd .emp{margin-left:auto;text-align:right;font-size:13px;opacity:.85;overflow:hidden;text-overflow:ellipsis}
+.hd button{background:none;border:1px solid #ffffff44;color:#fff;border-radius:6px;padding:5px 10px;cursor:pointer}
+nav.tabs{max-width:1100px;margin:auto;display:flex;gap:4px;padding:0 12px}
+nav.tabs button{background:none;border:0;color:#ffffffaa;padding:10px 12px;border-bottom:3px solid transparent;cursor:pointer;font-weight:600}
+nav.tabs button.on{color:#fff;border-color:var(--m)}
+nav.tabs .n{background:var(--m);color:#fff;border-radius:10px;padding:0 7px;font-size:12px;margin-left:4px}
+main{max-width:1100px;margin:auto;padding:16px}
+.prueba{background:var(--y);color:#000;text-align:center;padding:6px;font-size:13px;font-weight:600}
+/* entrada */
+.login{max-width:420px;margin:8vh auto;background:#fff;border:1px solid var(--linea);border-radius:14px;padding:28px;box-shadow:0 10px 30px #0000000d}
+.login h1{font-size:24px;margin:10px 0 4px}
+.login p{color:var(--gris);margin:0 0 18px}
+.fld{display:block;margin:0 0 12px}
+.fld span{display:block;font-size:13px;color:var(--gris);margin-bottom:4px}
+.fld input,.fld select,.fld textarea{width:100%;padding:11px 12px;border:1px solid #cfc9bf;border-radius:8px;background:#fff}
+.btn{background:var(--tinta);color:#fff;border:0;border-radius:8px;padding:11px 16px;font-weight:700;cursor:pointer}
+.btn.ac{background:var(--acento)}
+.btn.lt{background:#fff;color:var(--tinta);border:1px solid #cfc9bf}
+.btn:disabled{opacity:.5}
+.err{color:#b42318;font-size:14px;min-height:20px;margin-top:8px}
+/* artículos */
+.barra{display:flex;gap:10px;align-items:center;margin-bottom:14px;flex-wrap:wrap}
+.barra input{flex:1;min-width:200px;padding:11px 12px;border:1px solid #cfc9bf;border-radius:8px;background:#fff}
+.muted{color:var(--gris);font-size:13px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:14px}
+.card{background:#fff;border:1px solid var(--linea);border-radius:12px;overflow:hidden;display:flex;flex-direction:column}
+.th{aspect-ratio:4/3;background:#efebe4;display:flex;align-items:center;justify-content:center;cursor:zoom-in;position:relative;overflow:hidden}
+.th img{width:100%;height:100%;object-fit:contain;background:#fff}
+.th.sin{cursor:default;background:repeating-linear-gradient(45deg,#efebe4 0 10px,#e9e4dc 10px 20px)}
+.th.sin span{font-size:12px;color:var(--gris);background:#fffc;padding:4px 8px;border-radius:6px}
+.cb{padding:12px;display:flex;flex-direction:column;gap:6px;flex:1}
+.cb h3{font-size:15px;margin:0;line-height:1.3}
+.cb .d{font-size:12.5px;color:var(--gris);white-space:pre-line;max-height:3.9em;overflow:hidden}
+.pr{display:flex;flex-wrap:wrap;gap:4px;font-size:12.5px}
+.pr span{background:#f3efe8;border-radius:5px;padding:2px 6px}
+.pr b{color:var(--acento)}
+.add{display:flex;gap:6px;margin-top:auto;padding-top:6px}
+.add input{width:90px;padding:8px;border:1px solid #cfc9bf;border-radius:7px}
+.add .btn{flex:1;padding:8px}
+.en{outline:2px solid var(--ok)}
+/* pedido */
+table.t{width:100%;border-collapse:collapse;background:#fff;border:1px solid var(--linea);border-radius:10px;overflow:hidden}
+.t th,.t td{padding:9px 10px;border-bottom:1px solid #eee8de;text-align:left;vertical-align:top}
+.t th{font-size:12px;color:var(--gris);font-weight:600;background:#faf8f4}
+.t td.n,.t th.n{text-align:right;white-space:nowrap}
+.t input{width:80px;padding:6px;border:1px solid #cfc9bf;border-radius:6px}
+.tot{font-size:17px;font-weight:800;text-align:right;margin:10px 0}
+.cols{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-top:14px}
+@media(max-width:700px){.cols{grid-template-columns:1fr}.marca small{display:none}.t .hide-m{display:none}}
+.vacio{text-align:center;color:var(--gris);padding:40px 10px}
+.est{font-size:12px;border-radius:10px;padding:2px 8px;background:#eef6ff;color:#175cd3;white-space:nowrap}
+.est.ok{background:#eafaf0;color:var(--ok)}
+.lb{position:fixed;inset:0;background:#000c;display:flex;align-items:center;justify-content:center;z-index:20;padding:20px;cursor:zoom-out}
+.lb img{max-width:100%;max-height:100%;background:#fff;border-radius:6px}
+.toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:var(--tinta);color:#fff;padding:10px 16px;border-radius:8px;z-index:30;font-size:14px}
+footer{max-width:1100px;margin:30px auto;padding:0 16px;color:var(--gris);font-size:12px;display:flex;gap:8px;align-items:center}
+</style>
+</head>
+<body>
+<div id="app"></div>
+<script>
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const eur = n => (Math.round(n * 10000) / 10000).toLocaleString('es-ES', { minimumFractionDigits: 2, maximumFractionDigits: 4 }) + ' €';
+const num = n => (+n).toLocaleString('es-ES', { maximumFractionDigits: 2 });
+async function api(u, b) {
+  const r = await fetch(u, b === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) });
+  let j = null; try { j = await r.json(); } catch (e) {}
+  if (!r.ok) { const e = new Error((j && j.detail) || 'Algo ha fallado'); e.status = r.status; throw e; }
+  return j;
+}
+function toast(t) { const d = document.createElement('div'); d.className = 'toast'; d.textContent = t; document.body.appendChild(d); setTimeout(() => d.remove(), 2600); }
+const MARCA = '<span class="cmyk"><i></i><i></i><i></i><i></i></span> FACTORÍA CREATIVA';
+let S = { yo: null, arts: [], cesta: JSON.parse(localStorage.getItem('fc_cesta') || '{}'), tab: 'arts', dirs: null };
+const guardaCesta = () => { try { localStorage.setItem('fc_cesta', JSON.stringify(S.cesta)); } catch (e) {} };
+const precio = (a, q) => { let p = a.precios[0][1]; a.precios.forEach(([d, pr]) => { if (q >= d) p = pr; }); return p; };
+
+// ---------- entrada ----------
+function pintaLogin(paso, email) {
+  $('#app').innerHTML = `<div class="login"><div class="marca" style="color:var(--tinta)">${MARCA}</div>
+    <h1>Área de clientes</h1><p>${paso === 2 ? `Te hemos enviado un código a <b>${esc(email)}</b>. Escríbelo aquí.` : 'Entra con el email que tienes con nosotros: te mandamos un código, sin contraseñas.'}</p>
+    ${paso === 2 ? `<label class="fld"><span>Código de 6 cifras</span><input id="cod" inputmode="numeric" autocomplete="one-time-code" maxlength="6"></label>
+      <button class="btn ac" id="go" style="width:100%">Entrar</button><p class="muted" style="margin-top:12px"><a href="#" id="otro">Usar otro email o pedir otro código</a></p>`
+    : `<label class="fld"><span>Tu email</span><input id="em" type="email" autocomplete="email" placeholder="nombre@empresa.com"></label>
+      <button class="btn ac" id="go" style="width:100%">Recibir código</button>`}
+    <div class="err" id="err"></div></div>`;
+  const go = $('#go');
+  if (paso === 2) {
+    $('#cod').focus(); $('#otro').onclick = e => { e.preventDefault(); pintaLogin(1); };
+    const enviar = async () => { go.disabled = true; $('#err').textContent = '';
+      try { await api('/fc/api/entrar', { email, codigo: $('#cod').value }); arrancar(); } catch (e) { $('#err').textContent = e.message; go.disabled = false; } };
+    go.onclick = enviar; $('#cod').onkeydown = e => { if (e.key === 'Enter') enviar(); };
+  } else {
+    $('#em').focus();
+    const pedir = async () => { const em = $('#em').value.trim(); if (!/^\S+@\S+\.\S+$/.test(em)) { $('#err').textContent = 'Escribe un email válido'; return; }
+      go.disabled = true; try { await api('/fc/api/codigo', { email: em }); pintaLogin(2, em); } catch (e) { $('#err').textContent = e.message; go.disabled = false; } };
+    go.onclick = pedir; $('#em').onkeydown = e => { if (e.key === 'Enter') pedir(); };
+  }
+}
+
+// ---------- área ----------
+function marco() {
+  const n = Object.keys(S.cesta).length;
+  $('#app').innerHTML = `${S.yo.prueba ? '<div class="prueba">Vista de prueba (administrador): los pedidos no se envían</div>' : ''}
+  <header><div class="hd"><div class="marca">${MARCA} <small>Área de clientes</small></div>
+    <div class="emp"><b>${esc(S.yo.empresa)}</b><br>${esc(S.yo.nombre)}</div><button id="salir">Salir</button></div>
+    <nav class="tabs"><button data-t="arts">Mis trabajos</button><button data-t="cesta">Pedido${n ? `<span class="n">${n}</span>` : ''}</button><button data-t="peds">Mis pedidos</button></nav></header>
+  <main id="m"></main>
+  <footer>${MARCA.replace(' FACTORÍA CREATIVA', '')} Factoría Creativa · Imprenta, rotulación y merchandising · Castellón · Precios sin IVA</footer>`;
+  document.querySelectorAll('nav.tabs button').forEach(b => { b.classList.toggle('on', b.dataset.t === S.tab); b.onclick = () => { S.tab = b.dataset.t; marco(); }; });
+  $('#salir').onclick = async () => { await api('/fc/api/salir', {}); location.reload(); };
+  ({ arts: pintaArts, cesta: pintaCesta, peds: pintaPeds })[S.tab]();
+}
+function tramosTxt(a) {
+  if (a.precios.length === 1) return `<span>${eur(a.precios[0][1])} / ${esc(a.ud)}</span>`;
+  return a.precios.map(([d, p]) => `<span>desde ${num(d)}: <b>${eur(p)}</b></span>`).join('');
+}
+function pintaArts() {
+  $('#m').innerHTML = `<div class="barra"><input id="q" type="search" placeholder="Buscar en mis trabajos…"><span class="muted">${S.arts.length} trabajos</span></div><div class="grid" id="g"></div>`;
+  const dibuja = () => {
+    const q = $('#q').value.trim().toLowerCase();
+    const ls = S.arts.filter(a => !q || [a.nombre, a.desc, a.ref].join(' ').toLowerCase().includes(q));
+    $('#g').innerHTML = ls.length ? ls.map(a => `<div class="card ${S.cesta[a.id] ? 'en' : ''}">
+      <div class="th ${a.muestra ? '' : 'sin'}" data-z="${a.muestra ? a.id : ''}">${a.muestra ? `<img loading="lazy" src="/fc/api/muestra/${a.id}.jpg?v=${a.muestra}" alt="">` : '<span>Muestra próximamente</span>'}</div>
+      <div class="cb"><h3>${esc(a.nombre)}</h3>${a.desc ? `<div class="d">${esc(a.desc)}</div>` : ''}
+        <div class="muted">${a.ref ? esc(a.ref) + ' · ' : ''}último: ${num(a.ult_cant)} ${esc(a.ud)} el ${new Date(a.ult_fecha).toLocaleDateString('es-ES')}</div>
+        <div class="pr">${tramosTxt(a)}</div>
+        <div class="add"><input type="number" min="1" step="any" value="${S.cesta[a.id] ? S.cesta[a.id].q : a.ult_cant || 1}" data-q="${a.id}"><button class="btn" data-a="${a.id}">${S.cesta[a.id] ? '✓ En el pedido' : 'Añadir'}</button></div></div></div>`).join('')
+      : '<div class="vacio">No hay trabajos que coincidan.</div>';
+    $('#g').querySelectorAll('[data-a]').forEach(b => b.onclick = () => { const id = b.dataset.a, q = parseFloat($(`[data-q="${id}"]`).value) || 0;
+      if (q <= 0) return toast('Pon una cantidad'); S.cesta[id] = { q }; guardaCesta(); toast('Añadido al pedido'); marcoTabs(); dibuja(); });
+    $('#g').querySelectorAll('[data-z]').forEach(d => d.onclick = () => { if (!d.dataset.z) return; const l = document.createElement('div'); l.className = 'lb';
+      l.innerHTML = `<img src="/fc/api/muestra/${d.dataset.z}.jpg">`; l.onclick = () => l.remove(); document.body.appendChild(l); });
+  };
+  $('#q').oninput = dibuja; dibuja();
+}
+function marcoTabs() { const n = Object.keys(S.cesta).length; const b = document.querySelector('[data-t="cesta"]'); if (b) b.innerHTML = 'Pedido' + (n ? `<span class="n">${n}</span>` : ''); }
+async function pintaCesta() {
+  const ids = Object.keys(S.cesta).filter(id => S.arts.some(a => a.id == id));
+  if (!ids.length) { $('#m').innerHTML = '<div class="vacio">Tu pedido está vacío.<br><br><button class="btn" id="ir">Ver mis trabajos</button></div>'; $('#ir').onclick = () => { S.tab = 'arts'; marco(); }; return; }
+  if (!S.dirs) { $('#m').innerHTML = '<p class="muted">Cargando…</p>'; try { S.dirs = await api('/fc/api/direcciones'); } catch (e) { S.dirs = []; } }
+  const A = id => S.arts.find(a => a.id == id);
+  const filas = () => ids.map(id => { const a = A(id), q = S.cesta[id].q, p = precio(a, q);
+    return `<tr><td><b>${esc(a.nombre)}</b>${a.desc ? `<div class="muted">${esc(a.desc).slice(0, 140)}</div>` : ''}<input placeholder="Nota para este trabajo (opcional)" data-nota="${id}" value="${esc(S.cesta[id].nota || '')}" style="width:100%;margin-top:6px"></td>
+      <td class="n"><input type="number" min="0" step="any" value="${q}" data-c="${id}"></td><td class="n hide-m">${eur(p)}</td><td class="n"><b>${eur(p * q)}</b></td>
+      <td><button class="btn lt" data-x="${id}" title="Quitar">✕</button></td></tr>`; }).join('');
+  const total = () => ids.reduce((s, id) => s + precio(A(id), S.cesta[id].q) * S.cesta[id].q, 0);
+  $('#m').innerHTML = `<table class="t"><thead><tr><th>Trabajo</th><th class="n">Cantidad</th><th class="n hide-m">Precio</th><th class="n">Importe</th><th></th></tr></thead><tbody id="tb">${filas()}</tbody></table>
+    <div class="tot" id="tot">Total: ${eur(total())} <span class="muted">+ IVA</span></div>
+    <div class="cols"><div>
+      <label class="fld"><span>Dirección de entrega</span><select id="dir">${S.dirs.map(d => `<option value="${d.id}">${esc(d.nombre)}${d.dir ? ' — ' + esc(d.dir) : ''}</option>`).join('')}</select></label>
+      <label class="fld"><span>Vuestra referencia / nº de pedido (ORD)</span><input id="ref" maxlength="60" placeholder="Ej. ORD-…"></label></div>
+      <div><label class="fld"><span>Comentarios</span><textarea id="com" rows="4" placeholder="Plazos, cambios, persona de contacto…"></textarea></label></div></div>
+    <button class="btn ac" id="env" style="width:100%;padding:14px;font-size:16px">Enviar pedido</button>
+    <p class="muted" style="text-align:center">Lo revisamos y te confirmamos plazo por email.</p><div class="err" id="err"></div>`;
+  const rec = () => { $('#tb').innerHTML = filas(); enlaza(); $('#tot').innerHTML = `Total: ${eur(total())} <span class="muted">+ IVA</span>`; };
+  const enlaza = () => {
+    $('#tb').querySelectorAll('[data-c]').forEach(i => i.onchange = () => { const q = parseFloat(i.value) || 0; if (q <= 0) { delete S.cesta[i.dataset.c]; guardaCesta(); return marco(); } S.cesta[i.dataset.c].q = q; guardaCesta(); rec(); });
+    $('#tb').querySelectorAll('[data-nota]').forEach(i => i.onchange = () => { S.cesta[i.dataset.nota].nota = i.value; guardaCesta(); });
+    $('#tb').querySelectorAll('[data-x]').forEach(b => b.onclick = () => { delete S.cesta[b.dataset.x]; guardaCesta(); marco(); });
+  };
+  enlaza();
+  $('#env').onclick = async () => {
+    const b = $('#env'); b.disabled = true; $('#err').textContent = '';
+    try {
+      const r = await api('/fc/api/pedido', { lineas: ids.map(id => ({ id: +id, cantidad: S.cesta[id].q, nota: S.cesta[id].nota || '' })), direccion: +$('#dir').value, referencia: $('#ref').value, comentario: $('#com').value });
+      if (!r.prueba) { S.cesta = {}; guardaCesta(); }
+      $('#m').innerHTML = `<div class="vacio"><div style="font-size:40px">✅</div><h2>Pedido enviado</h2><p>Referencia <b>${esc(r.pedido)}</b>. Te llegará un email de confirmación y te avisaremos con el plazo.</p><button class="btn" id="ok">Volver a mis trabajos</button></div>`;
+      marcoTabs(); $('#ok').onclick = () => { S.tab = 'arts'; marco(); };
+    } catch (e) { $('#err').textContent = e.message; b.disabled = false; }
+  };
+}
+async function pintaPeds() {
+  $('#m').innerHTML = '<p class="muted">Cargando…</p>';
+  try {
+    const ps = await api('/fc/api/pedidos');
+    $('#m').innerHTML = ps.length ? `<table class="t"><thead><tr><th>Pedido</th><th>Fecha</th><th class="hide-m">Vuestra ref.</th><th class="n">Base</th><th>Estado</th></tr></thead><tbody>${ps.map(p => `<tr><td><b>${esc(p.ref)}</b></td><td>${new Date(p.fecha).toLocaleDateString('es-ES')}</td><td class="hide-m">${esc(p.su_ref)}</td><td class="n">${eur(p.base)}</td><td><span class="est ${p.estado === 'entregado' ? 'ok' : ''}">${esc(p.estado)}</span></td></tr>`).join('')}</tbody></table>`
+      : '<div class="vacio">Todavía no hay pedidos.</div>';
+  } catch (e) { $('#m').innerHTML = `<div class="vacio">${esc(e.message)}</div>`; }
+}
+async function arrancar() {
+  try { S.yo = await api('/fc/api/yo'); } catch (e) { return pintaLogin(1); }
+  $('#app').innerHTML = '<p class="muted" style="text-align:center;margin-top:20vh">Cargando tus trabajos…</p>';
+  try { S.arts = await api('/fc/api/articulos'); } catch (e) { S.arts = []; }
+  marco();
+}
+arrancar();
+</script>
+</body>
+</html>
