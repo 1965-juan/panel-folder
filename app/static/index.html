@@ -184,6 +184,12 @@
       <input id="ti-stq" type="search" placeholder="Pasa el lector o escribe referencia / nombre del artículo" autocomplete="off" style="width:100%;font-size:1.05em;padding:8px">
       <div id="ti-str"></div>
     </div>
+    <details id="ti-tk" style="border:2px solid #0e7490;border-radius:12px;padding:8px 14px;margin:10px 0;background:#f0fbfd">
+      <summary style="cursor:pointer;font-weight:700">🧾 Tickets de la tienda (cómo se pagaron)</summary>
+      <div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap"><input id="ti-tkq" type="search" placeholder="Nº de ticket o importe (vacío = todos)" style="flex:1;min-width:220px;padding:6px">
+        <select id="ti-tkd"><option value="1">Hoy y ayer</option><option value="3" selected>Últimos 3 días</option><option value="7">Últimos 7 días</option><option value="31">Último mes</option></select></div>
+      <div id="ti-tkr"></div>
+    </details>
     <div id="ti-alb" class="ti-llega" style="border:2px solid #0b6e4f"></div>
     <div id="ti-lleg" hidden style="border:2px solid #1d4ed8;border-radius:12px;padding:10px 14px;margin:10px 0;background:#f3f7ff"></div>
     <div class="ti-cobros" style="border:2px solid #b45309;border-radius:12px;padding:10px 14px;margin:10px 0;background:#fffaf2">

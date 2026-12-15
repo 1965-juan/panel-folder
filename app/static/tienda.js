@@ -210,3 +210,22 @@ function tiLlPinta() {
 async function tiLlCarga() { try { TI_LL = await api('/api/tienda/llegados?t=' + encodeURIComponent(TI.tienda)); tiLlPinta(); } catch (e) { } }
 const _tiOpen0 = tiOpen;
 tiOpen = async function () { const r = await _tiOpen0.apply(this, arguments); if (TI && TI.tienda) tiLlCarga(); return r; };
+
+// 🧾 tickets de la tienda con su forma de pago (efectivo / tarjeta / a cuenta)
+(() => {
+  const det = $('#ti-tk'); if (!det) return; let tm;
+  const carga = async () => {
+    const box = $('#ti-tkr'); box.innerHTML = '<p class="muted">Cargando…</p>';
+    try {
+      const r = await api(`/api/albt/tickets?t=${encodeURIComponent(TI.tienda)}&todos=1&dias=${$('#ti-tkd').value}&q=${encodeURIComponent($('#ti-tkq').value.trim())}`);
+      const fp = x => { const f = (x.formas || '').toLowerCase(); return x.cuenta ? '<b style="color:#7c3aed">📒 A su cuenta</b>' : /tarj|card|dat/.test(f) && /efect|cash/.test(f) ? '💶+💳 Mixto' : /tarj|card|dat/.test(f) ? '<b style="color:#1d4ed8">💳 Tarjeta</b>' : /efect|cash/.test(f) ? '<b style="color:#0b6e4f">💶 Efectivo</b>' : escH(x.formas || '—'); };
+      box.innerHTML = r.length ? `<table class="co-t ti-t" style="margin-top:6px"><thead><tr><th>Ticket</th><th>Fecha</th><th>Cliente</th><th class="num">Importe</th><th>Pago</th></tr></thead><tbody>${r.map(x => `<tr>
+        <td><b>${escH(x.ticket)}</b></td><td>${escH(new Date(x.fecha.replace(' ', 'T') + 'Z').toLocaleString('es-ES', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }))}</td>
+        <td>${escH(x.cliente || '')}</td><td class="num">${x.importe.toFixed(2).replace('.', ',')} €</td><td>${fp(x)}${x.formas && !x.cuenta ? `<br><small class="muted">${escH(x.formas)}</small>` : ''}</td></tr>`).join('')}</tbody></table>`
+        : '<p class="muted">No hay tickets con esa búsqueda.</p>';
+    } catch (e) { box.innerHTML = `<p class="err">${escH(e.message)}</p>`; }
+  };
+  det.addEventListener('toggle', () => { if (det.open) carga(); });
+  $('#ti-tkd').onchange = carga;
+  $('#ti-tkq').oninput = () => { clearTimeout(tm); tm = setTimeout(carga, 400); };
+})();

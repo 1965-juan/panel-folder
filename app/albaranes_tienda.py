@@ -110,14 +110,14 @@ def setup(app, *, odoo, current_user, guard, data_dir, es_admin, tienda_de, nomb
 
     # ---------- tienda ----------
     @app.get("/api/albt/tickets")
-    def tickets(request: Request, t: str = "", q: str = "", dias: int = 3):
+    def tickets(request: Request, t: str = "", q: str = "", dias: int = 3, todos: int = 0):
         """Tickets recientes de la tienda para pasarlos a albarán (sin factura)."""
         u, t = ctx(request, t)
         T = TIENDAS[t]
 
         def run():
             desde = (dt.datetime.utcnow() - dt.timedelta(days=max(1, min(dias, 31)))).strftime("%Y-%m-%d %H:%M:%S")
-            dom = [("config_id", "=", T["pos"]), ("date_order", ">=", desde), ("state", "in", ["paid", "done"]), ("account_move", "=", False)]
+            dom = [("config_id", "=", T["pos"]), ("date_order", ">=", desde), ("state", "in", ["paid", "done", "invoiced"])] + ([] if todos else [("account_move", "=", False)])
             qq = (q or "").strip().replace(",", ".")
             if qq:
                 try:
@@ -125,7 +125,7 @@ def setup(app, *, odoo, current_user, guard, data_dir, es_admin, tienda_de, nomb
                     dom += [("amount_total", ">=", v - 0.005), ("amount_total", "<=", v + 0.005)]
                 except ValueError:
                     dom += [("name", "ilike", qq)]
-            oo = odoo.search_read("pos.order", dom, ["name", "date_order", "amount_total", "partner_id", "lines"], company_ids=[T["empresa"]], order="date_order desc", limit=60)
+            oo = odoo.search_read("pos.order", dom, ["name", "date_order", "amount_total", "partner_id", "lines"], company_ids=[T["empresa"]], order="date_order desc", limit=150 if todos else 60)
             with con() as c:
                 ya = {r["pos_order_id"]: r["numero"] for r in c.execute("SELECT pos_order_id, numero FROM alb WHERE tienda=?", (t,))}
             pg = pagos_de([o["id"] for o in oo])
