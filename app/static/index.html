@@ -32,6 +32,7 @@
     <a href="#cruce" data-v="cruce" data-m="facturacion">Cruce de facturas <span class="nb" id="nb-cr" hidden></span></a>
     <a href="#cuadre" data-v="cuadre" data-m="facturacion">Cuadre imprenta</a>
     <a href="#factoria" data-v="factoria" data-m="admin">🎨 Factoría Creativa</a>
+    <a href="#imprenta" data-v="imprenta" data-m="admin">🖨 Artículos imprenta</a>
     <a href="#tienda" data-v="tienda" data-m="tienda">Mi tienda <span class="nb" id="nb-ti" hidden></span></a>
     <a href="#etiquetas" data-v="etiquetas" data-m="etiquetas">Etiquetas</a>
     <a href="#correo" data-v="correo" data-m="correo">Correo <span class="nb" id="nb-ma" hidden></span></a>
@@ -262,6 +263,27 @@
     <p class="muted" style="margin:0 0 10px">Área de clientes de imprenta (INGRAF). Cada cliente ve los artículos que le hemos facturado, con su muestra y su precio, y pide desde <a href="/fc" target="_blank">/fc</a>. Los pedidos entran como presupuesto de INGRAF y te avisan por Telegram.</p>
     <div class="fc-wrap"><div><input id="fc-q" type="search" placeholder="Buscar cliente…" style="width:100%;margin-bottom:8px" oninput="fcPintaClientes()"><div id="fc-cl"></div></div>
       <div><div id="fc-ar"><p class="muted">Elige un cliente.</p></div><div id="fc-act"></div></div></div>
+  </section>
+  <section id="v-ia" hidden>
+    <style>
+      .ia-t td{vertical-align:top;font-size:13px}.ia-t th{font-size:12px;white-space:nowrap}.ia-t select{max-width:150px}
+      .ia-dest{width:220px;margin-top:4px}.ia-p{width:70px}.ia-pv{width:110px;margin-top:3px;display:block}.ia-n{width:140px}
+      tr.ia-mantener{background:#f0fbf4}tr.ia-eliminar{background:#fdf1f1;opacity:.75}tr.ia-unificar{background:#f2f6ff}tr.ia-revisar{background:#fffaeb}
+      .ia-par{font-size:11px;background:#fdf0f7;border-radius:8px;padding:0 6px;color:#a3005a;text-decoration:none}
+    </style>
+    <p class="muted" style="margin:0 0 10px">Todos los artículos de imprenta: referencia IMPT, lo que INGRAF ha vendido o comprado y lo que es solo de INGRAF. Marca qué hacer con cada uno (se guarda al momento). Aquí no se cambia nada en Odoo: cuando acabes, dímelo y lo aplico (unificar, archivar y precios).</p>
+    <div class="tb-barra" style="gap:8px;flex-wrap:wrap;align-items:center">
+      <input id="ia-q" type="search" placeholder="Buscar ref., nombre, proveedor, cliente…" oninput="iaPinta()" style="min-width:260px">
+      <select id="ia-g" onchange="iaPinta()"><option value="">Todos</option><option>IMPT</option><option>Sin ref.</option><option>Otra ref.</option></select>
+      <select id="ia-a" onchange="iaPinta()"><option value="">Cualquier marca</option><option value="sin">Sin marcar</option><option value="mantener">Mantener</option><option value="unificar">Unificar</option><option value="eliminar">Eliminar</option><option value="revisar">Revisar</option></select>
+      <label class="muted"><input type="checkbox" id="ia-sv" onchange="iaPinta()"> Sin ventas</label>
+      <span class="muted">| Seleccionados: <b id="ia-nsel">0</b></span>
+      <select id="ia-lote"><option value="x">Marcar seleccionados como…</option><option value="mantener">✅ Mantener</option><option value="eliminar">🗑 Eliminar</option><option value="revisar">❓ Revisar</option><option value="">— quitar marca</option></select>
+      <button class="btn" onclick="iaLote()">Aplicar</button>
+      <button class="btn ghost" onclick="iaOpen(1)">↻ Recargar de Odoo</button>
+    </div>
+    <p id="ia-res" class="muted"></p><datalist id="ia-dl"></datalist>
+    <div id="ia-t" style="overflow:auto"></div>
   </section>
   <section id="v-tr" hidden>
     <p class="muted" style="margin:0 0 10px">Material que el almacén pide a las tiendas desde el Panel AC. La tienda lo prepara; al llegar, el usuario almacén lo da por recibido y el stock pasa de la tienda al almacén. Lo que lleva más de un día parado sale en rojo.</p>

@@ -76,3 +76,53 @@ async function fcActividad() {
     $('#fc-act').innerHTML = a.length ? '<b>Actividad (30 días)</b>' + a.slice(0, 40).map(r => `<div><small>${new Date(r.cuando * 1000).toLocaleString('es-ES')}</small> · ${r.tipo === 'pedido' ? '🛒' : '🔑'} ${escH(r.empresa)} · ${escH(r.persona)} ${escH(r.detalle)}</div>`).join('') : '<span class="muted">Todavía no ha entrado ningún cliente.</span>';
   } catch (e) {}
 }
+
+// ---------- Artículos imprenta: limpiar y unificar el catálogo (solo apunta; los cambios en Odoo los hace Claude cuando Juan lo diga) ----------
+let IA = { rows: [], sel: new Set(), ord: 'imp', asc: false };
+const IA_ACC = { '': '—', mantener: '✅ Mantener', unificar: '🔗 Unificar con…', eliminar: '🗑 Eliminar', revisar: '❓ Revisar' };
+async function iaOpen(recargar) {
+  $('#ia-t').innerHTML = '<p class="muted">Cargando artículos de imprenta de Odoo… (tarda unos segundos)</p>';
+  try { IA.rows = await api('/api/fc/imprenta' + (recargar ? '?recargar=1' : '')); } catch (e) { $('#ia-t').innerHTML = escH(e.message); return; }
+  $('#ia-dl').innerHTML = IA.rows.map(r => `<option value="${escH((r.ref ? '[' + r.ref + '] ' : '') + r.nombre)} #${r.id}">`).join('');
+  iaPinta();
+}
+function iaNorm(s) { return (s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9 ]/g, ' ').split(/\s+/).filter(w => w.length > 2).slice(0, 2).join(' '); }
+function iaPinta() {
+  const q = ($('#ia-q').value || '').trim().toLowerCase(), g = $('#ia-g').value, a = $('#ia-a').value, sv = $('#ia-sv').checked;
+  const par = {}; IA.rows.forEach(r => { const k = iaNorm(r.nombre); par[k] = (par[k] || 0) + 1; });
+  let ls = IA.rows.filter(r => (!q || [r.ref, r.nombre, r.proveedores, r.clientes].join(' ').toLowerCase().includes(q)) && (!g || r.grupo === g)
+    && (!a || (a === 'sin' ? !(r.marca && r.marca.accion) : r.marca && r.marca.accion === a)) && (!sv || !r.veces));
+  const k = IA.ord; ls.sort((x, y) => { const vx = x[k] ?? '', vy = y[k] ?? ''; const c = typeof vx === 'number' && typeof vy === 'number' ? vx - vy : String(vx).localeCompare(String(vy)); return IA.asc ? c : -c; });
+  const n = acc => IA.rows.filter(r => r.marca && r.marca.accion === acc).length;
+  $('#ia-res').innerHTML = `${ls.length} de ${IA.rows.length} artículos · ✅ ${n('mantener')} · 🔗 ${n('unificar')} · 🗑 ${n('eliminar')} · ❓ ${n('revisar')} · sin marcar ${IA.rows.filter(r => !(r.marca && r.marca.accion)).length}`;
+  const nom = id => { const r = IA.rows.find(x => x.id === id); return r ? (r.ref ? '[' + r.ref + '] ' : '') + r.nombre : '#' + id; };
+  const th = (c, t) => `<th data-o="${c}" style="cursor:pointer">${t}${IA.ord === c ? (IA.asc ? ' ▲' : ' ▼') : ''}</th>`;
+  $('#ia-t').innerHTML = `<table class="act ia-t"><thead><tr><th><input type="checkbox" id="ia-all"></th>${th('ref', 'Ref')}${th('nombre', 'Artículo')}<th>Proveedor / última compra</th>${th('coste', 'Coste')}${th('veces', 'Ventas')}${th('imp', 'Vendido €')}${th('ult_venta', 'Última venta')}<th>Clientes</th><th>Qué hacer</th><th>Precio prov. nuevo</th><th>Nota</th></tr></thead><tbody>
+  ${ls.slice(0, 600).map(r => { const m = r.marca || {}, dup = par[iaNorm(r.nombre)] > 1;
+    return `<tr data-id="${r.id}" class="ia-${m.accion || 'no'}"><td><input type="checkbox" data-s="${r.id}" ${IA.sel.has(r.id) ? 'checked' : ''}></td>
+    <td><small>${escH(r.ref) || '<span class="muted">—</span>'}</small><br><small class="muted">${escH(r.grupo)}</small></td>
+    <td class="l"><b>${escH(r.nombre)}</b>${dup ? ` <a href="#" class="ia-par" data-par="${escH(iaNorm(r.nombre))}" title="Ver los que se llaman parecido">parecidos ${par[iaNorm(r.nombre)]}</a>` : ''}<br><small class="muted">${escH(r.ud)}${r.activo ? '' : ' · ARCHIVADO'}${r.solo_ingraf ? ' · solo Ingraf' : ''}</small></td>
+    <td class="l"><small>${escH(r.proveedores) || '<span class="muted">sin proveedor</span>'}${r.ult_compra ? '<br>🛒 ' + escH(r.ult_compra) : ''}</small></td>
+    <td>${acNum(r.coste)}</td><td>${r.veces}<br><small class="muted">${acNum(r.uds)} ${escH(r.ud)}</small></td><td><b>${acNum(r.imp)}</b>${r.ult_precio !== '' ? `<br><small class="muted">últ. ${acNum(r.ult_precio)}</small>` : ''}</td>
+    <td><small>${escH(r.ult_venta)}</small></td><td class="l"><small>${r.ncli ? r.ncli + ': ' + escH(r.clientes) : '<span class="muted">—</span>'}</small></td>
+    <td class="l"><select data-a="${r.id}">${Object.entries(IA_ACC).map(([v, t]) => `<option value="${v}" ${(m.accion || '') === v ? 'selected' : ''}>${t}</option>`).join('')}</select>
+      ${m.accion === 'unificar' ? `<input list="ia-dl" class="ia-dest" data-d="${r.id}" placeholder="buscar el artículo bueno…" value="${m.destino ? escH(nom(m.destino)) + ' #' + m.destino : ''}">` : ''}</td>
+    <td><input class="ia-p" data-p="${r.id}" value="${m.precio_prov ?? ''}" placeholder="€"><input class="ia-pv" data-pv="${r.id}" value="${escH(m.proveedor || '')}" placeholder="proveedor"></td>
+    <td><input class="ia-n" data-n="${r.id}" value="${escH(m.nota || '')}"></td></tr>`; }).join('')}</tbody></table>${ls.length > 600 ? '<p class="muted">Se muestran 600: filtra para ver el resto.</p>' : ''}`;
+  const T = $('#ia-t'), guarda = async (id, v) => { const r = IA.rows.find(x => x.id === id); try { await jpost('/api/fc/imprenta/marcar', { product_id: id, ...v }); r.marca = Object.assign({}, r.marca || {}, v); } catch (e) { alertBox(e.message); } };
+  T.querySelectorAll('[data-o]').forEach(h => h.onclick = () => { IA.asc = IA.ord === h.dataset.o ? !IA.asc : false; IA.ord = h.dataset.o; iaPinta(); });
+  T.querySelectorAll('[data-a]').forEach(s => s.onchange = async () => { await guarda(+s.dataset.a, { accion: s.value }); iaPinta(); });
+  T.querySelectorAll('[data-d]').forEach(i => i.onchange = () => { const m = i.value.match(/#(\d+)\s*$/); if (!m) return alertBox('Elige el artículo de la lista'); if (+m[1] === +i.dataset.d) return alertBox('No puede unificarse consigo mismo'); guarda(+i.dataset.d, { accion: 'unificar', destino: +m[1] }); });
+  T.querySelectorAll('[data-p]').forEach(i => i.onchange = () => guarda(+i.dataset.p, { precio_prov: i.value.trim() ? parseFloat(i.value.replace(',', '.')) : null }));
+  T.querySelectorAll('[data-pv]').forEach(i => i.onchange = () => guarda(+i.dataset.pv, { proveedor: i.value.trim() }));
+  T.querySelectorAll('[data-n]').forEach(i => i.onchange = () => guarda(+i.dataset.n, { nota: i.value.trim() }));
+  T.querySelectorAll('[data-s]').forEach(c => c.onchange = () => { c.checked ? IA.sel.add(+c.dataset.s) : IA.sel.delete(+c.dataset.s); $('#ia-nsel').textContent = IA.sel.size; });
+  T.querySelectorAll('.ia-par').forEach(x => x.onclick = e => { e.preventDefault(); $('#ia-q').value = x.dataset.par; iaPinta(); });
+  $('#ia-all').onchange = e => { ls.slice(0, 600).forEach(r => e.target.checked ? IA.sel.add(r.id) : IA.sel.delete(r.id)); iaPinta(); };
+  $('#ia-nsel').textContent = IA.sel.size;
+}
+async function iaLote() {
+  const acc = $('#ia-lote').value; if (!IA.sel.size || acc === 'x') return alertBox('Marca artículos con la casilla y elige qué hacer');
+  await jpost('/api/fc/imprenta/marcar', { ids: [...IA.sel], accion: acc });
+  IA.rows.forEach(r => { if (IA.sel.has(r.id)) r.marca = Object.assign({}, r.marca || {}, { accion: acc || null }); }); IA.sel.clear(); iaPinta();
+}

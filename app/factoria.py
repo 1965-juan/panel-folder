@@ -409,6 +409,95 @@ def setup(app, *, odoo, data_dir, current_user, es_admin):
                                  "t": time.time(), "prueba": True}
         return {"ok": True}
 
+    # ---------------- limpieza del catálogo de imprenta (pantalla «Artículos imprenta») ----------------
+    def con_ia():
+        c = con()
+        c.execute("CREATE TABLE IF NOT EXISTS ia_marca (product_id INTEGER PRIMARY KEY, accion TEXT, destino INTEGER, precio_prov REAL, proveedor TEXT, nota TEXT, cuando REAL)")
+        return c
+
+    def catalogo_imprenta():
+        """Artículos de imprenta: referencia IMPT…, más todo lo que INGRAF ha vendido o comprado y lo que es solo de INGRAF."""
+        def load():
+            imp = odoo.search_read("product.product", [("default_code", "=ilike", "IMPT%")], ["id"], T, limit=5000)
+            ls = odoo.search_read("account.move.line", [("company_id", "=", INGRAF), ("move_id.move_type", "in", ["out_invoice", "out_refund"]),
+                                                        ("move_id.state", "=", "posted"), ("display_type", "=", "product"), ("product_id", "!=", False)],
+                                  ["product_id", "quantity", "price_subtotal", "date", "move_id"], [INGRAF], limit=50000)
+            fac = {f["id"]: (f.get("commercial_partner_id") or [0, "?"])[1] for f in odoo.search_read(
+                "account.move", [("id", "in", list({l["move_id"][0] for l in ls}))], ["commercial_partner_id"], [INGRAF], limit=50000)} if ls else {}
+            pl = odoo.search_read("purchase.order.line", [("company_id", "=", INGRAF), ("order_id.state", "in", ["purchase", "done"]), ("product_id", "!=", False)],
+                                  ["product_id", "price_unit", "discount", "date_order", "partner_id"], [INGRAF], limit=50000, order="date_order desc")
+            c5 = odoo.search_read("product.product", [("company_id", "=", INGRAF)], ["id"], T, limit=5000)
+            ids = list({p["id"] for p in imp} | {l["product_id"][0] for l in ls} | {l["product_id"][0] for l in pl} | {p["id"] for p in c5})
+            ps = odoo.search_read("product.product", [("id", "in", ids)], ["default_code", "name", "standard_price", "lst_price", "uom_id", "product_tmpl_id",
+                                                                         "company_id", "active", "categ_id"], T, limit=5000) if ids else []
+            sup = odoo.search_read("product.supplierinfo", [("product_tmpl_id", "in", list({p["product_tmpl_id"][0] for p in ps}))],
+                                   ["product_tmpl_id", "partner_id", "price", "product_code"], T, limit=20000, order="sequence, id") if ps else []
+            ven, com_, ult = {}, {}, {}
+            for l in ls:
+                pid = l["product_id"][0]
+                v = ven.setdefault(pid, {"veces": 0, "uds": 0.0, "imp": 0.0})
+                v["veces"] += 1
+                v["uds"] += l["quantity"] or 0
+                v["imp"] += l["price_subtotal"] or 0
+                cl = fac.get(l["move_id"][0], "?")
+                com_.setdefault(pid, {})[cl] = com_.setdefault(pid, {}).get(cl, 0) + (l["price_subtotal"] or 0)
+                if (l["quantity"] or 0) > 0 and (pid not in ult or l["date"] > ult[pid][0]):
+                    ult[pid] = (l["date"], round((l["price_subtotal"] or 0) / l["quantity"], 4))
+            ucomp = {}
+            for l in pl:
+                ucomp.setdefault(l["product_id"][0], f'{l["partner_id"][1]} · {l["price_unit"] * (1 - (l["discount"] or 0) / 100):.4f} ({(l["date_order"] or "")[:10]})')
+            sp = {}
+            for s in sup:
+                sp.setdefault(s["product_tmpl_id"][0], []).append(s["partner_id"][1] + (f' {s["price"]:g}' if s["price"] else ""))
+            out = []
+            for p in ps:
+                v, ref = ven.get(p["id"], {"veces": 0, "uds": 0, "imp": 0}), p.get("default_code") or ""
+                cs = sorted(com_.get(p["id"], {}).items(), key=lambda x: -x[1])
+                out.append({"id": p["id"], "ref": ref, "nombre": p["name"], "ud": (p.get("uom_id") or [0, ""])[1],
+                            "grupo": "IMPT" if ref.upper().startswith("IMPT") else ("Sin ref." if not ref else "Otra ref."),
+                            "coste": round(p["standard_price"] or 0, 4), "pvp": round(p["lst_price"] or 0, 4),
+                            "proveedores": " | ".join(sp.get(p["product_tmpl_id"][0], [])[:3]), "ult_compra": ucomp.get(p["id"], ""),
+                            "veces": v["veces"], "uds": round(v["uds"], 2), "imp": round(v["imp"], 2),
+                            "ult_venta": ult.get(p["id"], ("", ""))[0], "ult_precio": ult.get(p["id"], ("", ""))[1],
+                            "ncli": len(cs), "clientes": " | ".join(c for c, _ in cs[:3]), "activo": p["active"],
+                            "solo_ingraf": bool(p.get("company_id") and p["company_id"][0] == INGRAF)})
+            return sorted(out, key=lambda x: -x["imp"])
+        return cacheado("cat_imprenta", 600, load)
+
+    @app.get("/api/fc/imprenta")
+    def adm_imprenta(request: Request, recargar: int = 0):
+        solo_admin(request)
+        if recargar:
+            cache.pop("cat_imprenta", None)
+        rows = catalogo_imprenta()
+        with con_ia() as c:
+            m = {r["product_id"]: dict(r) for r in c.execute("SELECT * FROM ia_marca").fetchall()}
+        for r in rows:
+            r["marca"] = m.get(r["id"])
+        return rows
+
+    @app.post("/api/fc/imprenta/marcar")
+    async def adm_imprenta_marcar(request: Request):
+        """{ids: [..], accion: mantener|unificar|eliminar|revisar|'' , destino?, precio_prov?, proveedor?, nota?} — solo apunta, no toca Odoo."""
+        solo_admin(request)
+        b = await request.json()
+        ids = [int(i) for i in (b.get("ids") or [b.get("product_id")]) if i]
+        with lock, con_ia() as c:
+            for pid in ids:
+                old = c.execute("SELECT * FROM ia_marca WHERE product_id=?", (pid,)).fetchone()
+                d = dict(old) if old else {"product_id": pid, "accion": None, "destino": None, "precio_prov": None, "proveedor": None, "nota": None}
+                for k in ("accion", "destino", "precio_prov", "proveedor", "nota"):
+                    if k in b:
+                        d[k] = b[k] if b[k] not in ("", None) else None
+                if d["accion"] != "unificar":
+                    d["destino"] = None
+                if not any(d[k] for k in ("accion", "precio_prov", "proveedor", "nota")):
+                    c.execute("DELETE FROM ia_marca WHERE product_id=?", (pid,))
+                else:
+                    c.execute("INSERT OR REPLACE INTO ia_marca (product_id, accion, destino, precio_prov, proveedor, nota, cuando) VALUES (?,?,?,?,?,?,?)",
+                              (pid, d["accion"], d["destino"], d["precio_prov"], d["proveedor"], d["nota"], time.time()))
+        return {"ok": True, "n": len(ids)}
+
     @app.get("/api/fc/actividad")
     def adm_actividad(request: Request, dias: int = 30):
         solo_admin(request)
