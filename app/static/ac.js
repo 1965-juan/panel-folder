@@ -271,9 +271,10 @@ async function acLoad() {
     acRender(); } catch (e) { showErr(e.message); }
   // reposiciones que una tienda ha confirmado con diferencias (últimos 7 días)
   try {
-    const D = await api('/api/tienda/recepciones/diferencias?dias=7'), bx = $('#ac-difrec');
+    // solo lo que falta revisar: lo ya revisado no se enseña (molestaba y no aporta)
+    const D = (await api('/api/tienda/recepciones/diferencias?dias=7')).filter(r => !r.revisado), bx = $('#ac-difrec');
     bx.hidden = !D.length;
-    const pend = D.filter(r => !r.revisado);
+    const pend = D;
     bx.innerHTML = D.length ? `<b>⚠️ Las tiendas han recibido distinto de lo enviado</b> ${pend.length ? `(${pend.length} por revisar)` : '(últimos 7 días)'}. El stock no se ha tocado: si la tienda tiene razón, pulsa <b>Ajustar stock</b>; si no, <b>Cerrar sin tocar</b>.` +
       D.map(r => `<div style="margin-top:6px"><b>${escH(r.picking)}</b> · ${escH(r.tienda)} · ${new Date(r.cuando * 1000).toLocaleDateString('es-ES')}<br><small>${escH(r.diferencias).replace(/\n/g, '<br>')}</small>
         ${r.revisado ? `<br><small class="muted">✓ revisado: ${escH(r.ajuste || '')}</small>` : `<br><button class="btn" data-dr="${r.picking_id}" data-aj="1">Ajustar stock</button> <button class="lnk" data-dr="${r.picking_id}" data-aj="">Cerrar sin tocar</button>`}</div>`).join('') : '';
