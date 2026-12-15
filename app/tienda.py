@@ -640,8 +640,8 @@ def setup(app, *, odoo, current_user, scope, guard, odoo_url, tienda_de, data_di
         if so:   # «Tipo de entrega: Envío directo al cliente» lo lleva el repartidor: no hay que avisar para recoger
             directo = {l["order_id"][0] for l in odoo.search_read("sale.order.line", [("order_id", "in", [s["id"] for s in so]),
                                                                                     ("name", "=ilike", "Tipo de entrega: Envío directo%")], ["order_id"], company_ids=[T["empresa"]])}
-            for s in so:
-                s["_directo"] = s["id"] in directo
+            # «Envío directo al cliente»: lo entrega el almacén con su albarán → a la tienda no le sale
+            so = [s for s in so if s["id"] not in directo]
         iids = [i for s in so for i in s["invoice_ids"]]
         pag = {f["id"]: f["payment_state"] for f in odoo.search_read("account.move", [("id", "in", iids), ("state", "=", "posted")], ["payment_state"],
                                                                       company_ids=[T["empresa"]])} if iids else {}
