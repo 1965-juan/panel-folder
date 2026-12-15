@@ -183,9 +183,17 @@ function tiLlPinta() {
   if (!TI_LL.length) return;
   const txt = x => `Hola, le escribimos de Folder ${TI.nombre}: su pedido ${x.ref}${x.ref_cliente ? ' (' + x.ref_cliente + ')' : ''} ${x.parcial ? 'ya está en parte' : 'ya está'} en la tienda. Puede pasar a recogerlo cuando le venga bien. Un saludo.`;
   const wa = x => { let t = x.telefono.replace(/^\+/, ''); if (/^[6789]\d{8}$/.test(t)) t = '34' + t; return `https://wa.me/${t}?text=${encodeURIComponent(txt(x))}`; };
-  box.innerHTML = `<h3 style="margin:0 0 4px">📦 Ha llegado: avisar al cliente</h3>
+  const rec = TI_LL.filter(x => !x.directo), rep = TI_LL.filter(x => x.directo);
+  const fila = x => x.directo ? `<tr>
+      <td><b>${escH(x.ref)}</b> ${escH(x.cliente)}${x.ref_cliente ? ` <small class="muted">${escH(x.ref_cliente)}</small>` : ''}<br>
+        <small>📞 ${x.telefono_ver ? `<b>${escH(x.telefono_ver)}</b>` : '<span class="muted">sin teléfono</span>'}${x.direccion ? ' · 📍 ' + escH(x.direccion) : ''}</small><br>
+        <small>🚚 Salió del almacén el ${coDate(x.llego.slice(0, 10))}${x.parcial ? ' · <b style="color:#b45309">falta parte</b>' : ''} · <b style="color:#b00020">sin albarán firmado</b></small></td>
+      <td style="white-space:nowrap;text-align:right">
+        <label class="btn" style="cursor:pointer">📷 Albarán firmado<input type="file" accept="image/*,application/pdf" data-fir="${x.id}" hidden></label>
+        <button class="ac-go" data-ent="${x.id}">✓ Entregado</button></td></tr>` : null;
+  box.innerHTML = (rec.length ? `<h3 style="margin:0 0 4px">📦 Ha llegado: avisar al cliente</h3>
     <small class="muted">Encargos de clientes que el almacén ya ha servido a la tienda. Avisad al cliente y, cuando se lo lleve, pulsad «Entregado».</small>
-    <table class="co-t ti-t" style="margin-top:6px"><tbody>${TI_LL.map(x => `<tr>
+    <table class="co-t ti-t" style="margin-top:6px"><tbody>${rec.map(x => `<tr>
       <td><b>${escH(x.ref)}</b> ${escH(x.cliente)}${x.ref_cliente ? ` <small class="muted">${escH(x.ref_cliente)}</small>` : ''}<br>
         <small>📞 ${x.telefono_ver ? `<b>${escH(x.telefono_ver)}</b>` : '<span class="muted">sin teléfono</span>'} · ✉️ ${x.email ? escH(x.email) : '<span class="muted">sin email</span>'}${x.direccion ? ' · 📍 ' + escH(x.direccion) : ''}</small>
         ${(x.contactos || []).length ? `<br><small class="muted">Contactos: ${x.contactos.map(c => escH(c.nombre) + (c.telefono ? ' ' + escH(c.telefono) : '') + (c.email ? ' ' + escH(c.email) : '')).join(' · ')}</small>` : ''}<br>
@@ -194,7 +202,18 @@ function tiLlPinta() {
       <td style="white-space:nowrap;text-align:right">
         <button class="btn" data-av="email" data-id="${x.id}" ${x.email ? '' : 'disabled title="No tiene email en su ficha"'}>📧 Email</button>
         ${x.telefono ? `<a class="btn" href="${wa(x)}" target="_blank" rel="noopener" data-av="whatsapp" data-id="${x.id}">💬 WhatsApp</a>` : '<button class="btn" disabled title="No tiene teléfono en su ficha">💬 WhatsApp</button>'}
-        <button class="ac-go" data-ent="${x.id}">✓ Entregado</button></td></tr>`).join('')}</tbody></table>`;
+        <button class="ac-go" data-ent="${x.id}">✓ Entregado</button></td></tr>`).join('')}</tbody></table>` : '')
+    + (rep.length ? `<h3 style="margin:${rec.length ? '14px' : '0'} 0 4px">🚚 En reparto: pendiente del albarán firmado</h3>
+    <small class="muted">Encargos que el repartidor lleva al cliente. Siguen aquí hasta que subáis el albarán firmado (foto o PDF) o pulséis «Entregado».</small>
+    <table class="co-t ti-t" style="margin-top:6px"><tbody>${rep.map(fila).join('')}</tbody></table>` : '');
+  box.querySelectorAll('[data-fir]').forEach(inp => inp.onchange = async () => {
+    const f = inp.files[0]; if (!f) return; const x = TI_LL.find(y => y.id === +inp.dataset.fir);
+    const fd = new FormData(); fd.append('t', TI.tienda); fd.append('id', x.id); fd.append('fichero', f);
+    try { const r = await fetch('/api/tienda/llegados/firmado', { method: 'POST', body: fd, credentials: 'same-origin' });
+      const j = await r.json(); if (!r.ok) throw new Error(j.detail || 'Error al subir');
+      TI_LL = j; tiLlPinta(); alertBox(`✅ Albarán firmado de ${x.ref} guardado en Odoo. Pedido entregado.`); }
+    catch (e) { alertBox(e.message); }
+  });
   box.querySelectorAll('[data-av]').forEach(b => b.onclick = async ev => {
     const canal = b.dataset.av, x = TI_LL.find(y => y.id === +b.dataset.id);
     if (canal === 'email' && !confirm(`¿Mandar el aviso por email a ${x.cliente} (${x.email})?`)) { ev.preventDefault(); return; }

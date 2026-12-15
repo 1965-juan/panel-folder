@@ -633,7 +633,8 @@ def setup(app, *, odoo, current_user, scope, guard, odoo_url, tienda_de, data_di
         if so:   # «Tipo de entrega: Envío directo al cliente» lo lleva el repartidor: no hay que avisar para recoger
             directo = {l["order_id"][0] for l in odoo.search_read("sale.order.line", [("order_id", "in", [s["id"] for s in so]),
                                                                                     ("name", "=ilike", "Tipo de entrega: Envío directo%")], ["order_id"], company_ids=[T["empresa"]])}
-            so = [s for s in so if s["id"] not in directo]
+            for s in so:
+                s["_directo"] = s["id"] in directo
         iids = [i for s in so for i in s["invoice_ids"]]
         pag = {f["id"]: f["payment_state"] for f in odoo.search_read("account.move", [("id", "in", iids), ("state", "=", "posted")], ["payment_state"],
                                                                       company_ids=[T["empresa"]])} if iids else {}
@@ -660,7 +661,7 @@ def setup(app, *, odoo, current_user, scope, guard, odoo_url, tienda_de, data_di
                         "email": (p.get("email") or "").strip(), "telefono": re.sub(r"[^\d+]", "", p.get("phone") or ""),
                         "telefono_ver": p.get("phone") or "", "direccion": ", ".join(x for x in [p.get("street") or "", p.get("city") or ""] if x),
                         "contactos": p.get("contactos") or [],
-                        "avisos": avs.get(s["id"], []), **pl})
+                        "avisos": avs.get(s["id"], []), "directo": bool(s.get("_directo")), **pl})
         return sorted(out, key=lambda x: x["llego"], reverse=True)
 
     @app.get("/api/tienda/llegados")
@@ -722,7 +723,7 @@ def setup(app, *, odoo, current_user, scope, guard, odoo_url, tienda_de, data_di
                     ls = llegados(t)
                     with con() as c:
                         ya = {r[0] for r in c.execute("SELECT order_id FROM llegado_notificado WHERE tienda=?", (t,)).fetchall()}
-                    nuevos = [x for x in ls if x["id"] not in ya]
+                    nuevos = [x for x in ls if x["id"] not in ya and not x.get("directo")]
                     if not nuevos:
                         continue
                     with lock, con() as c:
@@ -783,4 +784,38 @@ def setup(app, *, odoo, current_user, scope, guard, odoo_url, tienda_de, data_di
             except Exception:
                 pass
             return {"ok": True}
+        return guard(run)
+
+
+    @app.post("/api/tienda/llegados/firmado")
+    async def llegados_firmado(request: Request):
+        """Albarán firmado (foto o PDF) de un encargo: se adjunta al albarán de Odoo y el encargo queda entregado."""
+        import base64
+        form = await request.form()
+        u, t = ctx(request, form.get("t") or "")
+        oid = int(form.get("id") or 0)
+        f = form.get("fichero")
+        if not f or not oid:
+            raise HTTPException(400, "Falta el fichero")
+        data = await f.read()
+        if len(data) > 15 * 1024 * 1024:
+            raise HTTPException(400, "El fichero es demasiado grande (máx. 15 MB)")
+        T = TIENDAS[t]
+
+        def run():
+            pk = odoo.search_read("stock.picking", [("sale_id", "=", oid), ("picking_type_code", "=", "outgoing"), ("state", "=", "done")],
+                                  ["name"], company_ids=[T["empresa"]], order="date_done desc", limit=1)
+            if not pk:
+                raise HTTPException(404, "Ese pedido no tiene albarán de salida hecho")
+            nombre = f"Albarán firmado {pk[0]['name'].replace('/', '-')}" + (("." + f.filename.rsplit(".", 1)[-1].lower()) if "." in (f.filename or "") else "")
+            odoo.call("ir.attachment", "create", [T["empresa"]], vals_list=[{"name": nombre, "datas": base64.b64encode(data).decode(), "res_model": "stock.picking",
+                                                                             "res_id": pk[0]["id"], "mimetype": f.content_type or "application/octet-stream"}])
+            for model, rid in (("stock.picking", pk[0]["id"]), ("sale.order", oid)):
+                try:
+                    odoo.call(model, "message_post", [T["empresa"]], ids=[rid], body=f"Albarán firmado subido desde el panel ({T['nombre']}, {u}): entregado al cliente")
+                except Exception:
+                    pass
+            with lock, con() as c:
+                c.execute("INSERT OR REPLACE INTO llegado_entregado (order_id, tienda, usuario, cuando) VALUES (?,?,?,?)", (oid, t, u, time.time()))
+            return llegados(t)
         return guard(run)
