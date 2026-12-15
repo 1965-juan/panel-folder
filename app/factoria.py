@@ -125,7 +125,11 @@ def setup(app, *, odoo, data_dir, current_user, es_admin):
             if a.get("oculto") and not todos:
                 continue
             nombre = a.get("nombre") or p.get("nombre_odoo") or p["articulo"]
-            out.append({"id": pid, "ref": p.get("ref", ""), "nombre": nombre, "desc": p["desc"] if p["desc"] != nombre else "",
+            # la descripción de la factura sin repetir el nombre ni la referencia
+            n0 = (p.get("nombre_odoo") or "").strip().lower()
+            desc = "\n".join(x for x in (p["desc"] or "").splitlines()
+                             if x.strip() and not x.strip().startswith("[") and x.strip().lower() not in (n0, nombre.strip().lower()))
+            out.append({"id": pid, "ref": p.get("ref", ""), "nombre": nombre, "desc": desc,
                         "ud": p.get("ud", "ud."), "ult_fecha": p["fecha"], "ult_cant": p["ult_cant"], "veces": p["veces"],
                         "precios": tr.get(pid) or [[1, p["precio"]]], "escalado": bool(tr.get(pid)), "ult_precio": p["precio"],
                         "muestra": int(mu[pid]) if pid in mu else 0, "oculto": bool(a.get("oculto"))})
