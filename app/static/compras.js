@@ -368,6 +368,12 @@ async function coRecibirDe(refs, did, pedido) {   // abrir la recepción de un p
   } catch (e) { alertBox(e.message); }
 }
 function coRecibirOpen(r) {
+  // el albarán elegido antes (de otra recepción) no se arrastra: si está cuadrado con OTRO pedido, fuera
+  if (CO_ALB) {
+    let cp = CO_ALB.compra; try { if (typeof cp === 'string') cp = JSON.parse(cp); } catch (e) { cp = null; }
+    const ped = (r.pedido || '').split(' ')[0];
+    if ((cp && cp.pedido && ped && cp.pedido !== ped) || (r.doc && CO_ALB.id !== r.doc.id)) CO_ALB = null;
+  }
   if (!CO_ALB && r.doc) CO_ALB = r.doc;
   const db = $('#co-db');
   db.innerHTML = `<h3>${escH(r.ref)} · ${escH(r.proveedor)}</h3><p class="muted">${escH(r.pedido || r.origen)} · ${escH(r.empresa)}${CO_ALB ? ` · albarán: <a target="_blank" rel="noopener" href="/api/compras/pdf/${CO_ALB.id}">${escH(CO_ALB.nombre)}</a>` : ''}</p>
