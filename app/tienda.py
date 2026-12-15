@@ -605,6 +605,7 @@ def setup(app, *, odoo, current_user, scope, guard, odoo_url, tienda_de, data_di
         c.execute("CREATE TABLE IF NOT EXISTS llegado_aviso (id INTEGER PRIMARY KEY AUTOINCREMENT, order_id INTEGER, tienda TEXT, canal TEXT, usuario TEXT, cuando REAL)")
         c.execute("CREATE TABLE IF NOT EXISTS llegado_entregado (order_id INTEGER PRIMARY KEY, tienda TEXT, usuario TEXT, cuando REAL)")
         c.execute("CREATE TABLE IF NOT EXISTS llegado_notificado (order_id INTEGER PRIMARY KEY, tienda TEXT, cuando REAL)")
+        c.execute("CREATE TABLE IF NOT EXISTS llegado_incluir (order_id INTEGER PRIMARY KEY, tienda TEXT, usuario TEXT, cuando REAL)")
 
     def llegados(t):
         T = TIENDAS[t]
@@ -618,13 +619,19 @@ def setup(app, *, odoo, current_user, scope, guard, odoo_url, tienda_de, data_di
         so = [s for s in so if s["partner_id"][0] not in propias]
         with con() as c:
             fuera = {r[0] for r in c.execute("SELECT order_id FROM llegado_entregado WHERE tienda=?", (t,)).fetchall()}
+            incl = [r[0] for r in c.execute("SELECT order_id FROM llegado_incluir WHERE tienda=?", (t,)).fetchall()]
             avs = {}
             for r in c.execute("SELECT order_id, canal, cuando FROM llegado_aviso WHERE tienda=? ORDER BY cuando", (t,)).fetchall():
                 avs.setdefault(r[0], []).append({"canal": r[1], "cuando": r[2]})
+        if incl:   # pedidos anteriores que la tienda ha añadido a mano por su número
+            ya = {s["id"] for s in so}
+            so += [x for x in odoo.search_read("sale.order", [("id", "in", [i for i in incl if i not in ya])], ["name", "partner_id", "date_order", "amount_total",
+                   "payment_term_id", "picking_ids", "delivery_status", "invoice_ids", "client_order_ref"], company_ids=[T["empresa"]])]
         so = [s for s in so if s["id"] not in fuera]
         pids = [p for s in so for p in s["picking_ids"]]
         pk = odoo.search_read("stock.picking", [("id", "in", pids), ("state", "=", "done"), ("picking_type_code", "=", "outgoing"),
-                                                ("date_done", ">=", INICIO_LLEGADOS)], ["date_done", "sale_id"], company_ids=[T["empresa"]]) if pids else []
+                                                "|", ("date_done", ">=", INICIO_LLEGADOS), ("sale_id", "in", incl or [0])], ["date_done", "sale_id"],
+                                 company_ids=[T["empresa"]]) if pids else []
         llego = {}
         for p in pk:
             if p.get("sale_id"):
@@ -818,4 +825,44 @@ def setup(app, *, odoo, current_user, scope, guard, odoo_url, tienda_de, data_di
             with lock, con() as c:
                 c.execute("INSERT OR REPLACE INTO llegado_entregado (order_id, tienda, usuario, cuando) VALUES (?,?,?,?)", (oid, t, u, time.time()))
             return llegados(t)
+        return guard(run)
+
+
+    @app.post("/api/tienda/llegados/anadir")
+    async def llegados_anadir(request: Request):
+        """{t, ref}: la tienda añade un encargo anterior (por su número S0…) para tenerlo a la vista hasta entregarlo."""
+        b = await request.json()
+        u, t = ctx(request, b.get("t") or "")
+        T = TIENDAS[t]
+        ref = (b.get("ref") or "").strip().upper()
+        if ref.isdigit():
+            ref = "S" + ref.zfill(5)
+
+        def run():
+            so = odoo.search_read("sale.order", [("name", "=", ref), ("company_id", "=", T["empresa"])], ["state", "delivery_status", "picking_ids"], company_ids=[T["empresa"]])
+            if not so:
+                raise HTTPException(404, f"No encuentro el pedido {ref} en {T['nombre']}")
+            if so[0]["state"] != "sale":
+                raise HTTPException(400, f"{ref} no está confirmado")
+            if so[0]["delivery_status"] not in ("partial", "full"):
+                raise HTTPException(400, f"{ref} todavía no ha salido del almacén: está en «Encargos de clientes»")
+            with lock, con() as c:
+                c.execute("INSERT OR REPLACE INTO llegado_incluir (order_id, tienda, usuario, cuando) VALUES (?,?,?,?)", (so[0]["id"], t, u, time.time()))
+                c.execute("DELETE FROM llegado_entregado WHERE order_id=?", (so[0]["id"],))
+            return llegados(t)
+        return guard(run)
+
+    @app.get("/api/tienda/llegados_todos")
+    def llegados_todos(request: Request):
+        """Para almacén y administración: encargos de las tiendas servidos y todavía sin entregar al cliente."""
+        u = current_user(request)
+        if propia_de(u):
+            raise HTTPException(403, "Desde la tienda no")
+
+        def run():
+            out = []
+            for t in ("T1", "T2", "T3"):
+                for x in llegados(t):
+                    out.append({**x, "tienda": t, "tienda_nombre": TIENDAS[t]["nombre"]})
+            return sorted(out, key=lambda x: x["llego"])
         return guard(run)

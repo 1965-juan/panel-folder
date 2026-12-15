@@ -6,6 +6,7 @@ const trPara = r => r.destino === 'directo' ? `🚚 directo a <b>${escH(r.para)}
 
 async function trOpen() {
   if (typeof acCompCarga === 'function') acCompCarga();   // revisión de stock de las tiendas (antes en el Panel AC)
+  trEncargos();
   const B = $('#tr-l');
   B.innerHTML = '<p class="muted">Cargando…</p>';
   let D; try { D = await api('/api/traspasos/almacen'); } catch (e) { B.innerHTML = `<p class="err">${escH(e.message)}</p>`; return; }
@@ -133,3 +134,20 @@ async function trContador() {
     ['nb-tr', 'nb-ti'].forEach(id => { const b = $('#' + id); if (b) { b.textContent = r.n; b.hidden = !r.n; } }); } catch (e) { }
 }
 setTimeout(trContador, 3000); setInterval(trContador, 120000);
+
+
+// 📦 encargos de las tiendas ya servidos y sin entregar al cliente (para almacén y para facturar)
+async function trEncargos() {
+  const cont = document.getElementById('v-tr'); if (!cont) return;
+  let B = document.getElementById('tr-enc');
+  if (!B) { B = document.createElement('div'); B.id = 'tr-enc'; const rev = document.getElementById('ac-rev'); cont.insertBefore(B, rev ? rev.nextSibling : cont.firstChild); }
+  let L; try { L = await api('/api/tienda/llegados_todos'); } catch (e) { B.innerHTML = ''; return; }
+  B.innerHTML = L.length ? `<details open style="margin:0 0 12px;padding:8px 12px;border-radius:10px;background:#f3f7ff;border-left:4px solid #1d4ed8">
+    <summary style="cursor:pointer;font-weight:700">📦 Encargos de tiendas servidos y sin entregar al cliente (${L.length})</summary>
+    <small class="muted">Hasta que la tienda los marca entregados o sube el albarán firmado. Ojo al facturar: el cliente aún no lo tiene.</small>
+    <table class="co-t" style="margin-top:6px"><thead><tr><th>Tienda</th><th>Pedido</th><th>Cliente</th><th>Cómo</th><th>Salió</th><th>Avisos</th></tr></thead><tbody>
+    ${L.map(x => `<tr><td>${escH(x.tienda_nombre)}</td><td><b>${escH(x.ref)}</b></td><td>${escH(x.cliente)}</td>
+      <td>${x.directo ? '🚚 reparto · <b style="color:#b00020">sin albarán firmado</b>' : '🏬 recoger en tienda'}</td>
+      <td>${coDate(x.llego.slice(0, 10))}</td><td>${x.directo ? '—' : x.avisos.length ? '✔ ' + x.avisos.length : '<span style="color:#b00020">sin avisar</span>'}</td></tr>`).join('')}
+    </tbody></table></details>` : '';
+}

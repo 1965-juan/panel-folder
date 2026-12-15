@@ -179,8 +179,7 @@ let TI_LL = [];
 const tiFh = ts => new Date(ts * 1000).toLocaleString('es-ES', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
 function tiLlPinta() {
   const box = $('#ti-lleg'); if (!box) return;
-  box.hidden = !TI_LL.length;
-  if (!TI_LL.length) return;
+  box.hidden = false;
   const txt = x => `Hola, le escribimos de Folder ${TI.nombre}: su pedido ${x.ref}${x.ref_cliente ? ' (' + x.ref_cliente + ')' : ''} ${x.parcial ? 'ya está en parte' : 'ya está'} en la tienda. Puede pasar a recogerlo cuando le venga bien. Un saludo.`;
   const wa = x => { let t = x.telefono.replace(/^\+/, ''); if (/^[6789]\d{8}$/.test(t)) t = '34' + t; return `https://wa.me/${t}?text=${encodeURIComponent(txt(x))}`; };
   const rec = TI_LL.filter(x => !x.directo), rep = TI_LL.filter(x => x.directo);
@@ -205,7 +204,13 @@ function tiLlPinta() {
         <button class="ac-go" data-ent="${x.id}">✓ Entregado</button></td></tr>`).join('')}</tbody></table>` : '')
     + (rep.length ? `<h3 style="margin:${rec.length ? '14px' : '0'} 0 4px">🚚 En reparto: pendiente del albarán firmado</h3>
     <small class="muted">Encargos que el repartidor lleva al cliente. Siguen aquí hasta que subáis el albarán firmado (foto o PDF) o pulséis «Entregado».</small>
-    <table class="co-t ti-t" style="margin-top:6px"><tbody>${rep.map(fila).join('')}</tbody></table>` : '');
+    <table class="co-t ti-t" style="margin-top:6px"><tbody>${rep.map(fila).join('')}</tbody></table>` : '')
+    + (!TI_LL.length ? '<h3 style="margin:0 0 4px">📦 Encargos de clientes por entregar</h3><small class="muted">Ahora no hay ninguno pendiente de entregar.</small>' : '')
+    + `<div style="margin-top:10px;display:flex;gap:6px;align-items:center;flex-wrap:wrap"><small>¿Un encargo anterior que aún no se ha entregado?</small>
+        <input id="ti-lla" placeholder="Nº de pedido (S03150)" style="width:170px;padding:4px"><button class="btn" id="ti-llab">+ Añadir</button></div>`;
+  const add = async () => { const v = $('#ti-lla').value.trim(); if (!v) return;
+    try { TI_LL = await jpost('/api/tienda/llegados/anadir', { t: TI.tienda, ref: v }); tiLlPinta(); } catch (e) { alertBox(e.message); } };
+  $('#ti-llab').onclick = add; $('#ti-lla').onkeydown = e => { if (e.key === 'Enter') add(); };
   box.querySelectorAll('[data-fir]').forEach(inp => inp.onchange = async () => {
     const f = inp.files[0]; if (!f) return; const x = TI_LL.find(y => y.id === +inp.dataset.fir);
     const fd = new FormData(); fd.append('t', TI.tienda); fd.append('id', x.id); fd.append('fichero', f);

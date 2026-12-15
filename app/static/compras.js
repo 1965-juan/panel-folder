@@ -516,10 +516,11 @@ async function coFacCuadrar(x) {
   } catch (e) { db.innerHTML += `<p class="err">${escH(e.message)}</p>`; }
 }
 /* --- facturar albaranes (asistente de Nextdoo, con la empresa por defecto de cada cliente) --- */
-let FA = null;
+let FA = null, FA_SIN = {};   // FA_SIN: encargos de tienda aún no entregados (pedido → texto)
 async function faCargar() {
   $('#fa-l').innerHTML = '<p class="muted">Cargando albaranes…</p>'; $('#fa-out').innerHTML = '';
   try { FA = await api('/api/facturar/albaranes'); } catch (e) { $('#fa-l').innerHTML = `<p class="err">${escH(e.message)}</p>`; return; }
+  try { FA_SIN = {}; (await api('/api/tienda/llegados_todos')).forEach(x => FA_SIN[x.ref] = x.directo ? 'sin albarán firmado' : 'sin recoger en ' + x.tienda_nombre); } catch (e) { }
   FA.grupos.forEach(g => g.albaranes.forEach(a => a.marcado = false));
   $('#fa-emp').innerHTML = '<option value="">la de cada cliente</option>' + FA.empresas.map(e => `<option value="${e.id}">${escH(e.nombre.split(' ')[0])}</option>`).join('');
   if (!$('#fa-fecha').value) $('#fa-fecha').value = new Date().toISOString().slice(0, 10);
@@ -601,7 +602,7 @@ function faPinta() {
       <div class="fa-h"><label><input type="checkbox" data-g="${i}" ${g.albaranes.every(a => a.marcado) ? 'checked' : ''}> <b>${escH(g.cliente)}</b></label>
         <span>${eur(g.total)}</span><select data-e="${i}">${opt(g.empresa)}</select><small class="muted">${g.ultima ? 'última: ' + escH(g.ultima) : 'sin facturas anteriores'}</small></div>
       ${g.albaranes.map((a, k) => `<div class="fa-arow"><label class="fa-a"><input type="checkbox" data-g="${i}" data-k="${k}" ${a.marcado ? 'checked' : ''}> ${escH(a.ref)} · ${escH(a.pedido)} · ${coDate(a.fecha)} · ${eur(a.importe)}
-        ${a.almacen.startsWith('AC') ? '' : `<span class="bdg b-warn">sale de ${escH(a.almacen)}</span>`}</label> <a href="#" class="lnk fa-ver" data-id="${a.id}">ver qué lleva</a>
+        ${a.almacen.startsWith('AC') ? '' : `<span class="bdg b-warn">sale de ${escH(a.almacen)}</span>`}${(FA_SIN || {})[a.pedido] ? `<span class="bdg b-warn" title="Encargo de tienda: aún no consta entregado al cliente">⏳ ${escH(FA_SIN[a.pedido])}</span>` : ''}</label> <a href="#" class="lnk fa-ver" data-id="${a.id}">ver qué lleva</a>
         ${a.entrega || a.ord ? `<div style="margin:1px 0 0 26px;font-size:.86em;color:#355">${a.entrega ? '📍 ' + escH(a.entrega) : ''}${a.ord ? ` <b style="color:#7a4a00">· ORD ${escH(a.ord)}</b>` : ''}</div>` : ''}
         <div class="fa-det" id="fa-det-${a.id}" hidden></div></div>`).join('')}</div>`; }).join('')
     : '<p class="empty">No hay albaranes pendientes de facturar</p>';
