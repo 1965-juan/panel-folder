@@ -14,7 +14,8 @@ const AC_FILTROS = [['todos', 'Todos'], ['stock', 'Se puede servir'], ['falta', 
 const AC_CAT = { stock: ['Stock', 'b-ok'], falta: ['Falta stock', 'b-warn'], sin: ['Sin stock', 'b-bad'], prov: ['Ped. prov.', 'b-prov'], imprimir: ['Pend. imprimir', 'b-prov'] };
 function acGroups() {
   const g = [];
-  (AC.orders || []).forEach(o => g.push({ tipo: 'cliente', id: o.order_id, ref: o.order_name, nombre: o.partner_name, fecha: o.date, o, lines: o.lines }));
+  // los pedidos a LOGIPAPER son la reposición de la Tienda Logipaper (otra empresa: por detrás es una venta Distriplus → Logipaper): se ven como una tienda más
+  (AC.orders || []).forEach(o => { const tl = /logipaper/i.test(o.partner_name || ''); g.push({ tipo: 'cliente', tl, id: o.order_id, ref: o.order_name, nombre: tl ? 'Tienda Logipaper' : o.partner_name, fecha: o.date, o, lines: o.lines }); });
   (AC.reposicion || []).forEach(p => g.push({ tipo: 'reposicion', id: p.picking_id, ref: p.picking_name, nombre: p.store_name, fecha: p.date, o: p, lines: p.lines.map(l => ({ ...l, line_id: l.move_id })) }));
   return g;
 }
@@ -73,8 +74,8 @@ function acRender() {
     const lines = g.lines.filter(l => acPass(g, l) && acMatch(g, l, q));
     if (!lines.length) return;
     n++;
-    const o = g.o, h = document.createElement('tr'); h.className = 'ord ' + g.tipo;
-    const tags = g.tipo === 'cliente'
+    const o = g.o, h = document.createElement('tr'); h.className = 'ord ' + (g.tl ? 'reposicion' : g.tipo);
+    const tags = g.tl ? '<span class="t-tie">Reposición tienda</span>' : g.tipo === 'cliente'
       ? `${o.delivery_label ? `<span class="t-del">${escH(o.delivery_label)}</span>` : ''}${!o.has_payment_term ? '<span class="t-bad">Sin condiciones de pago</span>' : ''}${o.ref_cliente ? `<span class="t-cli">👤 ${escH(o.ref_cliente)}</span>` : ''}`
       : '<span class="t-tie">Reposición tienda</span>';
     const odooHref = g.tipo === 'cliente' ? `${ODOO}/odoo/sale.order/${g.id}` : `${ODOO}/odoo/action-stock.action_picking_tree_all/${g.id}`;
@@ -221,7 +222,7 @@ async function acValidar(keys) {
   keys.forEach(k => { const s = ACSEL[k]; if (!s) return; const q = Object.values(s.t).reduce((a, v) => a + v, 0); if (!q) return;
     const coll = s.tipo === 'cliente' ? AC.orders : AC.reposicion;
     coll.forEach(o => o.lines.forEach(l => { if ((s.tipo === 'cliente' ? l.line_id : l.move_id) === s.id) {
-      const dest = s.tipo === 'cliente' ? (o.partner_name || 'Cliente') : (o.store_name || 'Tienda');
+      const dest = s.tipo === 'cliente' ? (/logipaper/i.test(o.partner_name || '') ? 'Tienda Logipaper' : (o.partner_name || 'Cliente')) : (o.store_name || 'Tienda');
       (hoja[dest] = hoja[dest] || { tipo: s.tipo, refs: new Set(), lineas: [] }).refs.add(o.order_name || o.picking_name);
       hoja[dest].lineas.push({ codigo: l.product_code || '', ean: l.product_barcode || '', nombre: l.product_name, cant: q }); } })); });
   const b = $('#ac-ok'); b.disabled = true; b.textContent = 'Validando…';

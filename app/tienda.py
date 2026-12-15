@@ -23,7 +23,9 @@ TIENDAS = {
     "T2": {"nombre": "Tienda 2", "empresa": 1, "pos": 4, "almacen": 3, "usuario_odoo": 12, "reposicion": ["Tienda 2"], "caja": "Efectivo T2", "destino": 40},
     # el almacén también tiene TPV: solo abre su caja y cobra lo servido (sus pedidos y reposiciones los lleva en Ventas y Panel AC)
     "AC": {"nombre": "Almacén", "empresa": 1, "pos": 1, "almacen": 1, "usuario_odoo": None, "reposicion": [], "caja": "Efectivo Almacén", "solo_cobro": True},
-    "T3": {"nombre": "Tienda Logipaper", "empresa": 4, "pos": 5, "almacen": 4, "usuario_odoo": None, "reposicion": ["Tienda Logipaper", "Tienda 3", "LOGIPAPER", "Logipaper"], "caja": "Efectivo Tienda Logipaper"},
+    "T3": {"nombre": "Tienda Logipaper", "empresa": 4, "pos": 5, "almacen": 4, "usuario_odoo": None, "reposicion": ["Tienda Logipaper", "Tienda 3", "LOGIPAPER", "Logipaper"], "caja": "Efectivo Tienda Logipaper",
+           # Logipaper es otra empresa: su reposición es una venta de Distriplus a Logipaper (Odoo crea solo la compra y la entrada VP/IN)
+           "venta": True, "stock_loc": 46},
 }
 
 
@@ -341,12 +343,13 @@ def setup(app, *, odoo, current_user, scope, guard, odoo_url, tienda_de, data_di
         with con() as c:
             ls = [dict(r) for r in c.execute("SELECT * FROM repo_borrador WHERE tienda=? ORDER BY id", (t,)).fetchall()]
             ult = [dict(r) for r in c.execute("SELECT * FROM repo_lanzadas WHERE tienda=? ORDER BY id DESC LIMIT 5", (t,)).fetchall()]
-        if ls and T.get("destino"):
-            st = guard(lambda: stock_de([l["product_id"] for l in ls], [AC_STOCK, T["destino"]]))
+        loc = T.get("destino") or T.get("stock_loc")
+        if ls and loc:
+            st = guard(lambda: stock_de([l["product_id"] for l in ls], [AC_STOCK, loc]))
             for l in ls:
                 l["stock_ac"] = round(st.get(l["product_id"], {}).get(AC_STOCK, 0), 2)
-                l["stock_tienda"] = round(st.get(l["product_id"], {}).get(T["destino"], 0), 2)
-        return {"lineas": ls, "lanzadas": ult, "puede": bool(T.get("destino"))}
+                l["stock_tienda"] = round(st.get(l["product_id"], {}).get(loc, 0), 2)
+        return {"lineas": ls, "lanzadas": ult, "puede": bool(loc)}
 
     @app.get("/api/tienda/buscar")
     def buscar(request: Request, q: str = "", t: str = ""):
@@ -358,9 +361,10 @@ def setup(app, *, odoo, current_user, scope, guard, odoo_url, tienda_de, data_di
         def run():
             dom = [("sale_ok", "=", True), "|", "|", ("name", "ilike", q), ("default_code", "ilike", q), ("barcode", "=", q)]
             ps = odoo.search_read("product.product", dom, ["display_name", "default_code", "barcode", "is_storable"], company_ids=[1], limit=40)
-            st = stock_de([p["id"] for p in ps], [AC_STOCK, TIENDAS[t].get("destino") or AC_STOCK])
+            L = TIENDAS[t].get("destino") or TIENDAS[t].get("stock_loc") or AC_STOCK
+            st = stock_de([p["id"] for p in ps], [AC_STOCK, L])
             return [{"id": p["id"], "nombre": p["display_name"], "ref": p.get("default_code") or "", "ean": p.get("barcode") or "",
-                     "stock_ac": round(st.get(p["id"], {}).get(AC_STOCK, 0), 2), "stock_tienda": round(st.get(p["id"], {}).get(TIENDAS[t].get("destino"), 0), 2)}
+                     "stock_ac": round(st.get(p["id"], {}).get(AC_STOCK, 0), 2), "stock_tienda": round(st.get(p["id"], {}).get(L, 0), 2)}
                     for p in ps]
         return guard(run)
 
@@ -440,8 +444,89 @@ def setup(app, *, odoo, current_user, scope, guard, odoo_url, tienda_de, data_di
                 pass
         return c
 
+    LOGI_PARTNER = 11149          # LOGIPAPER CASTELLON como cliente de Distriplus
+    RECEPCION_DESDE_T3 = "2026-12-15 00:00:00"
+
+    def por_recibir_t3():
+        """Tienda Logipaper: lo que el almacén le ha servido (albaranes AC/OUT de Distriplus a Logipaper)."""
+        pks = odoo.search_read("stock.picking", [("state", "=", "done"), ("picking_type_code", "=", "outgoing"), ("company_id", "=", 1),
+                                                 ("partner_id", "=", LOGI_PARTNER), ("date_done", ">=", RECEPCION_DESDE_T3)],
+                               ["name", "date_done", "origin", "move_ids"], company_ids=[1], order="date_done desc", limit=60)
+        with con_rec() as c:
+            hechas = {r["picking_id"] for r in c.execute("SELECT picking_id FROM repo_recibidas WHERE tienda='T3'").fetchall()}
+        pks = [p for p in pks if p["id"] not in hechas]
+        mids = [m for p in pks for m in p["move_ids"]]
+        mv = odoo.search_read("stock.move", [("id", "in", mids), ("state", "=", "done")], ["picking_id", "product_id", "quantity"], company_ids=[1]) if mids else []
+        por = {}
+        for m in mv:
+            if (m.get("quantity") or 0) > 0:
+                por.setdefault(m["picking_id"][0], []).append({"move_id": m["id"], "product_id": m["product_id"][0], "articulo": m["product_id"][1], "enviado": m["quantity"]})
+        return [{"id": p["id"], "ref": p["name"], "fecha": (p.get("date_done") or "")[:16], "lineas": por.get(p["id"], [])} for p in pks if por.get(p["id"])]
+
+    def con_t3():
+        c = con()
+        c.execute("CREATE TABLE IF NOT EXISTS t3_entrada (out_id INTEGER PRIMARY KEY, out_name TEXT, entrada TEXT, cuando REAL)")
+        return c
+
+    def entrada_logipaper(out_id):
+        """Un albarán AC/OUT a Logipaper ya validado: su entrada en Logipaper (VP/IN de la compra que crea Odoo) tiene que estar hecha.
+        Odoo la valida sola casi siempre (sincronizar entrega/recepción); si no lo ha hecho, se valida aquí con lo que salió del almacén."""
+        with con_t3() as c:
+            if c.execute("SELECT 1 FROM t3_entrada WHERE out_id=?", (out_id,)).fetchone():
+                return
+        o = odoo.search_read("stock.picking", [("id", "=", out_id)], ["name", "sale_id", "state", "move_ids"], company_ids=[1])
+        if not o or o[0]["state"] != "done" or not o[0].get("sale_id"):
+            return
+        o = o[0]
+        so = o["sale_id"][0]
+        pos = odoo.search_read("purchase.order", ["|", ("auto_sale_order_id", "=", so), ("origin", "=", o["sale_id"][1])], ["name", "picking_ids", "state"], company_ids=[4])
+        if pos and pos[0]["state"] in ("draft", "sent"):
+            odoo.call("purchase.order", "button_confirm", [4], ids=[pos[0]["id"]])
+            pos = odoo.search_read("purchase.order", [("id", "=", pos[0]["id"])], ["name", "picking_ids", "state"], company_ids=[4])
+        ins = odoo.search_read("stock.picking", [("id", "in", [i for p in pos for i in p["picking_ids"]]), ("state", "not in", ["done", "cancel"])],
+                               ["name", "move_ids"], company_ids=[4]) if pos else []
+        hecho = "sin compra en Logipaper" if not pos else "Odoo ya la había hecho"
+        if ins:
+            sal = {}
+            for m in odoo.search_read("stock.move", [("id", "in", o["move_ids"]), ("state", "=", "done")], ["product_id", "quantity"], company_ids=[1]):
+                sal[m["product_id"][0]] = sal.get(m["product_id"][0], 0) + (m["quantity"] or 0)
+            p = ins[0]
+            hay = False
+            for m in odoo.search_read("stock.move", [("picking_id", "=", p["id"]), ("state", "not in", ["done", "cancel"])], ["product_id", "product_uom_qty"], company_ids=[4]):
+                q = min(m["product_uom_qty"], sal.get(m["product_id"][0], 0))
+                sal[m["product_id"][0]] = sal.get(m["product_id"][0], 0) - q
+                hay = hay or q > 0
+                odoo.call("stock.move", "write", [4], ids=[m["id"]], vals={"quantity": q, "picked": q > 0})
+            if hay:
+                odoo.call("stock.picking", "button_validate", [4], ids=[p["id"]], context={"skip_backorder": True, "skip_sms": True})
+                hecho = p["name"]
+            else:
+                hecho = "nada que entrar"
+        with lock, con_t3() as c:
+            c.execute("INSERT OR REPLACE INTO t3_entrada (out_id, out_name, entrada, cuando) VALUES (?,?,?,?)", (out_id, o["name"], hecho, time.time()))
+
+    def vigila_t3():
+        """Cada 5 min: los albaranes del almacén a Logipaper validados hace más de 5 min, con su entrada en VP hecha."""
+        time.sleep(90)
+        while True:
+            try:
+                lim = time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(time.time() - 300))
+                for p in odoo.search_read("stock.picking", [("state", "=", "done"), ("picking_type_code", "=", "outgoing"), ("company_id", "=", 1),
+                                                            ("partner_id", "=", LOGI_PARTNER), ("date_done", ">=", RECEPCION_DESDE_T3), ("date_done", "<=", lim)],
+                                          ["id"], company_ids=[1], limit=50):
+                    try:
+                        entrada_logipaper(p["id"])
+                    except Exception:
+                        pass
+            except Exception:
+                pass
+            time.sleep(300)
+    threading.Thread(target=vigila_t3, daemon=True).start()
+
     def por_recibir(t):
         T = TIENDAS[t]
+        if T.get("venta"):
+            return por_recibir_t3()
         if not T.get("destino"):
             return []
         pks = odoo.search_read("stock.picking", [("state", "=", "done"), ("location_id", "=", AC_STOCK), ("location_dest_id", "=", T["destino"]),
@@ -476,6 +561,8 @@ def setup(app, *, odoo, current_user, scope, guard, odoo_url, tienda_de, data_di
             p = next((x for x in por_recibir(t) if x["id"] == pid), None)
             if not p:
                 raise HTTPException(400, "Esa reposición ya está confirmada o no es de esta tienda")
+            if T.get("venta"):
+                entrada_logipaper(pid)   # que el material esté ya en el stock de Logipaper (VP)
             rec = {int(k): float(v or 0) for k, v in (b.get("recibido") or {}).items()}
             menos, mas, dif = [], [], []
             for l in p["lineas"]:
@@ -491,7 +578,7 @@ def setup(app, *, odoo, current_user, scope, guard, odoo_url, tienda_de, data_di
             nota = (f"Recepción confirmada en {T['nombre']} desde el panel por {quien}: " +
                     ("ha llegado todo correcto." if not dif else "con diferencias (sin mover stock, lo revisa almacén):<br>" + "<br>".join(dif)))
             try:
-                odoo.call("stock.picking", "message_post", [T["empresa"]], ids=[pid], body=nota, message_type="comment", subtype_xmlid="mail.mt_note")
+                odoo.call("stock.picking", "message_post", [1 if T.get("venta") else T["empresa"]], ids=[pid], body=nota, message_type="comment", subtype_xmlid="mail.mt_note")
             except Exception:
                 pass
             lineas = [{"product_id": l["product_id"], "articulo": l["articulo"], "d": q * (1 if l in [x for x, _ in mas] else -1)}
@@ -523,6 +610,9 @@ def setup(app, *, odoo, current_user, scope, guard, odoo_url, tienda_de, data_di
         if r["revisado"]:
             raise HTTPException(400, "Ya está revisada")
         T = TIENDAS[r["tienda"]]
+
+        if b.get("ajustar") and T.get("venta"):
+            raise HTTPException(400, "Tienda Logipaper es otra empresa: la diferencia se corrige a mano en Odoo (albarán a Logipaper). Pulsa «Cerrar sin tocar» cuando esté.")
 
         def run():
             hechos = []
@@ -575,12 +665,34 @@ def setup(app, *, odoo, current_user, scope, guard, odoo_url, tienda_de, data_di
         b = await request.json()
         u, t = ctx(request, b.get("t") or "")
         T = TIENDAS[t]
-        if not T.get("destino"):
+        if not T.get("destino") and not T.get("venta"):
             raise HTTPException(400, "La reposición de esta tienda todavía se pide desde su TPV")
         with con() as c:
             ls = [dict(r) for r in c.execute("SELECT * FROM repo_borrador WHERE tienda=? ORDER BY id", (t,)).fetchall()]
         if not ls:
             raise HTTPException(400, "La reposición está vacía")
+
+        def run_venta():
+            # Logipaper: pedido de venta de Distriplus (almacén central) a Logipaper. En el Panel AC sale en TL como una tienda más;
+            # Odoo crea solo la compra en Logipaper y su entrada VP/IN, que se valida al servir el almacén.
+            vals = {"partner_id": LOGI_PARTNER, "company_id": 1, "warehouse_id": 1, "origin": f"Reposicion TPV - {T['nombre']}",
+                    "client_order_ref": f"Reposición {T['nombre']}",
+                    "order_line": [[0, 0, {"product_id": l["product_id"], "product_uom_qty": l["cant"]}] for l in ls]}
+            sid = odoo.call("sale.order", "create", [1], vals_list=[vals])
+            sid = sid[0] if isinstance(sid, list) else sid
+            odoo.call("sale.order", "action_confirm", [1], ids=[sid])
+            nombre = odoo.search_read("sale.order", [("id", "=", sid)], ["name"], company_ids=[1])[0]["name"]
+            try:   # la compra que crea Odoo en Logipaper sale en borrador: se confirma para que tenga su entrada VP/IN
+                for po in odoo.search_read("purchase.order", [("auto_sale_order_id", "=", sid), ("state", "in", ["draft", "sent"])], ["id"], company_ids=[4]):
+                    odoo.call("purchase.order", "button_confirm", [4], ids=[po["id"]])
+            except Exception:
+                pass
+            with lock, con() as c:
+                c.execute("DELETE FROM repo_borrador WHERE tienda=?", (t,))
+                c.execute("INSERT INTO repo_lanzadas (tienda, picking, lineas, usuario, cuando) VALUES (?,?,?,?,?)", (t, nombre, len(ls), u, time.time()))
+            return {"ok": True, "picking": nombre, "lineas": len(ls)}
+        if T.get("venta"):
+            return guard(run_venta)
 
         def run():
             vals = {"picking_type_id": TRASLADO_AC, "location_id": AC_STOCK, "location_dest_id": T["destino"], "origin": f"Reposicion TPV - {T['nombre']}",
