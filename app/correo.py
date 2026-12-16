@@ -832,7 +832,7 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard):
         texto = " ".join([m["asunto"] or "", m["resumen"] or ""])
         pet["albaranes"] = list({*(pet.get("albaranes") or []), *re.findall(r"\b[A-Z]{2,5}/OUT/\d{3,6}\b", texto.upper())})
         pet["pedidos"] = list({*(pet.get("pedidos") or []), *re.findall(r"\bS\d{5}\b", texto.upper())})
-        fs = []
+        fs, coms = [], set()
         try:
             coms = clientes_del_email(de)
             fs = casan(facturas_de(coms), pet) if coms else []
