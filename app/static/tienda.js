@@ -143,11 +143,20 @@ function tiPaso(o, cuerpo) {
     <div class="ti-lz"><button class="ac-go" data-f="efectivo">💶 Efectivo</button><button class="ac-go" data-f="tarjeta">💳 Tarjeta</button>
     <button class="btn" data-f="">Cancelar</button></div><div id="ti-res"></div>`;
   P.scrollIntoView({ behavior: 'smooth' });
-  P.querySelectorAll('[data-f]').forEach(x => x.onclick = async () => {
+  P.style.outline = '3px solid #f39200'; setTimeout(() => P.style.outline = '', 2500);
+  P.querySelectorAll('[data-f]').forEach(x => x.onclick = () => {
     const f = x.dataset.f; if (!f) { P.hidden = true; return; }
     const em = $('#ti-em').value.trim();
-    if (!em && !confirm('El cliente no tiene email: se cobrará pero la factura no se enviará. ¿Seguir?')) return;
-    if (!confirm(`¿Cobrar ${eur(o.importe)} en ${f.toUpperCase()} a ${o.cliente}?`)) return;
+    // confirmación dentro del panel (las ventanas de confirmar del navegador pueden estar bloqueadas y entonces no hacía nada)
+    $('#ti-res').innerHTML = `<div style="background:#fff7e6;border:1px solid #f39200;border-radius:8px;padding:10px;margin-top:8px">
+      <b>¿Cobrar ${eur(o.importe)} en ${f.toUpperCase()} a ${escH(o.cliente)}?</b>${em ? '' : '<br><small>⚠️ Sin email: se cobra pero la factura no se envía.</small>'}
+      <div style="margin-top:8px;display:flex;gap:8px"><button class="ac-go" id="ti-si">✅ Sí, cobrar</button><button class="btn" id="ti-no">No</button></div></div>`;
+    $('#ti-no').onclick = () => { $('#ti-res').innerHTML = ''; };
+    $('#ti-si').onclick = () => tiCobrarYa(o, cuerpo, f, em, P);
+  });
+}
+async function tiCobrarYa(o, cuerpo, f, em, P) {
+  {
     P.querySelectorAll('button').forEach(z => z.disabled = true); $('#ti-res').innerHTML = '<p class="muted">Cobrando…</p>';
     try {
       const r = await jpost('/api/tienda/cobrar', { ...cuerpo, t: TI.tienda, forma: f, email: em !== (o.email || '') ? em : '' });
@@ -155,8 +164,8 @@ function tiPaso(o, cuerpo) {
         <br>${r.enviada ? '📧 Factura enviada por email' : '⚠️ ' + escH(r.aviso)} <button class="btn" onclick="this.parentElement.hidden=true">Cerrar</button>`;
       $('#ti-bres').innerHTML = ''; $('#ti-bq').value = '';
       tiOpen();
-    } catch (e) { $('#ti-res').innerHTML = `<p class="err">${escH(e.message)}</p>`; P.querySelectorAll('button').forEach(z => z.disabled = false); }
-  });
+    } catch (e) { $('#ti-res').innerHTML = `<p class="err">❌ ${escH(e.message)}</p>`; P.querySelectorAll('button').forEach(z => z.disabled = false); }
+  }
 }
 let TI_BT = null;
 $('#ti-bq').oninput = () => {
