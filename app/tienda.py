@@ -452,11 +452,18 @@ def setup(app, *, odoo, current_user, scope, guard, odoo_url, tienda_de, data_di
                 ps = odoo.search_read("product.product", [("id", "in", ids)], ["display_name", "default_code", "barcode"], company_ids=TODAS) if ids else []
             LOCS = {"AC": AC_STOCK, "T1": 34, "T2": 40, "T3": 46}
             st = stock_de([p["id"] for p in ps], list(LOCS.values()))
+            qs = odoo.search_read("stock.quant", [("product_id", "in", [p["id"] for p in ps]), ("location_id", "in", list(LOCS.values()))],
+                                  ["product_id", "location_id", "reserved_quantity"], company_ids=TODAS, limit=20000) if ps else []
+            res = {}
+            for x in qs:
+                res.setdefault(x["product_id"][0], {}).setdefault(x["location_id"][0], 0)
+                res[x["product_id"][0]][x["location_id"][0]] += x.get("reserved_quantity") or 0
             out = []
             for p in ps:
                 s = st.get(p["id"], {})
                 d = {k: round(max(0, s.get(v, 0)), 2) for k, v in LOCS.items()}
-                out.append({"id": p["id"], "nombre": p["display_name"], "ref": p.get("default_code") or "", "ean": p.get("barcode") or "", **d, "total": round(sum(d.values()), 2)})
+                r = {k + "_res": round(res.get(p["id"], {}).get(v, 0), 2) for k, v in LOCS.items()}
+                out.append({"id": p["id"], "nombre": p["display_name"], "ref": p.get("default_code") or "", "ean": p.get("barcode") or "", **d, **r, "total": round(sum(d.values()), 2)})
             return out
         return guard(run)
 

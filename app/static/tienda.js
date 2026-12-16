@@ -196,8 +196,8 @@ $('#ti-bq').oninput = () => {
       const r = await api('/api/tienda/stock?q=' + encodeURIComponent(q)); if (q !== ult) return;
       box.innerHTML = r.length ? `<table class="co-t ti-t" style="margin-top:6px"><thead><tr><th>Artículo</th><th class="num">Almacén</th><th class="num">Tienda 1</th><th class="num">Tienda 2</th><th class="num">Logipaper</th><th class="num">Total</th></tr></thead><tbody>
         ${r.map(p => `<tr><td><b>${escH(p.nombre)}</b><br><small class="muted">${escH(p.ref)}${p.ean ? ' · ' + escH(p.ean) : ''}</small></td>
-          <td class="num">${n(p.AC)}</td><td class="num">${n(p.T1)}</td><td class="num">${n(p.T2)}</td><td class="num">${n(p.T3)}</td><td class="num">${n(p.total)}</td></tr>`).join('')}</tbody></table>
-        <small class="muted">Unidades disponibles (lo ya apartado para pedidos no cuenta).</small>`
+          ${['AC', 'T1', 'T2', 'T3'].map(k => `<td class="num">${n(p[k])}${p[k + '_res'] > 0 ? `<br><small style="color:#b54708" title="Apartadas para pedidos de clientes ya preparados">+${n(p[k + '_res'])} apartadas</small>` : ''}</td>`).join('')}<td class="num">${n(p.total)}</td></tr>`).join('')}</tbody></table>
+        <small class="muted">Número grande = unidades <b>libres</b> para vender o pedir. «Apartadas» = están en la tienda pero reservadas para un pedido de cliente ya preparado (Odoo las cuenta en su «stock real»).</small>`
         : '<p class="muted">No encuentro ese artículo.</p>';
     } catch (e) { box.innerHTML = `<p class="err">${escH(e.message)}</p>`; }
   };
