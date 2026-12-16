@@ -206,6 +206,11 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard):
                       (mid, msgid, campos.get("cuenta") or campos.get("to") or "", email, nombre, campos.get("asunto") or campos.get("subject") or "",
                        campos.get("fecha") or campos.get("date") or "", texto[:60000], json.dumps(adj, ensure_ascii=False), "clasificando", time.time()))
         asunto = campos.get("asunto") or campos.get("subject") or ""
+        if propio(email) and RX_NUESTRAS.search(re.sub(r"^\s*((re|rv|fw|fwd)\s*:\s*)+", "", asunto, flags=re.I)):
+            with lock, con() as c:
+                c.execute("UPDATE mensajes SET clase='otro', urgencia='baja', resumen=?, que_hacer='', estado='hecho' WHERE id=?",
+                          ("Copia de nuestra respuesta automática al cliente", mid))
+            return {"ok": True, "id": mid, "copia_nuestra": True}
         # resumen de llamada de la secretaria IA: se busca el cliente por el teléfono que llama (sin Claude si se encuentra)
         if re.search(r"secretaria\s*ia", nombre, re.I) or (re.search(r"resumen llamada", asunto, re.I) and "Teléfono de origen" in texto):
             threading.Thread(target=procesar_llamada, args=(mid,), daemon=True).start()
@@ -395,7 +400,7 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard):
                                                      (t, t, t, t)).fetchall()]
             for r in rs:
                 r["adjuntos"] = [{"nombre": a["nombre"], "i": i, "doc": bool(a.get("doc_id"))} for i, a in enumerate(json.loads(r["adjuntos"] or "[]"))]
-            return rs
+            return con_respuesta(rs)
         hoy = time.strftime("%Y-%m-%d")
         args = []
         utiles = "('pedido','presupuesto','copia_factura','factura_proveedor','albaran_proveedor')"   # el resto (llamadas IA, cierres, avisos, publicidad…) no sale aquí
@@ -437,7 +442,7 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard):
             r["adjuntos"] = [{"nombre": a["nombre"], "i": i, "doc": bool(a.get("doc_id"))} for i, a in enumerate(json.loads(r["adjuntos"] or "[]"))]
         if estado == "pendientes":
             rs.sort(key=lambda r: (orden.get(r["urgencia"], 1), -r["recibido"]))
-        return rs
+        return con_respuesta(rs)
 
     @app.get("/api/correo/{mid}")
     def ver(mid: str, request: Request):
@@ -449,7 +454,7 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard):
         d = dict(r)
         d["adjuntos"] = [{"nombre": a["nombre"], "i": i, "doc": bool(a.get("doc_id"))} for i, a in enumerate(json.loads(d["adjuntos"] or "[]"))]
         d["datos"] = json.loads(d["datos"]) if d.get("datos") else None
-        return d
+        return con_respuesta([d])[0]
 
     @app.get("/api/correo/{mid}/adjunto/{i}")
     def adjunto(mid: str, i: int, request: Request):
@@ -521,6 +526,41 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard):
   <tr><td style="padding:10px 28px;font-size:11px;color:#888888;text-align:center">Este es un aviso automático de recepción. Puede responder a este correo si necesita añadir o cambiar algo.</td></tr>
  </table></div>"""
 
+    def copia_para(m):
+        """Copia de nuestras respuestas automáticas al buzón que recibió el correo: así se ve en el hilo, en el correo de Juan."""
+        c = (m["cuenta"] or "").strip().lower()
+        return c if re.fullmatch(r"[^@\s]+@[^@\s]+\.[a-z]{2,}", c) and propio(c) else "info@foldercastellon.es"
+
+    def con_respuesta(rs):
+        """Marca en cada correo si ya se le ha contestado solo (acuse, copia de factura, aviso de sin facturar)."""
+        ids = [r["id"] for r in rs]
+        if not ids:
+            return rs
+        try:
+            with con() as c:
+                c.execute("CREATE TABLE IF NOT EXISTS auto_resp (clave TEXT PRIMARY KEY, mid TEXT, para TEXT, clase TEXT, cuando REAL, estado TEXT)")
+                ar = {}
+                for i in range(0, len(ids), 400):
+                    part = ids[i:i + 400]
+                    for a in c.execute(f"SELECT mid, clase, cuando, estado FROM auto_resp WHERE mid IN ({','.join('?' * len(part))})", part).fetchall():
+                        ar[a["mid"]] = a
+        except Exception:
+            return rs
+        for r in rs:
+            a = ar.get(r["id"])
+            if not a or not a["estado"] or a["estado"].startswith(("error", "enviando")):
+                continue
+            h = time.strftime("%d/%m %H:%M", time.localtime(a["cuando"]))
+            e = a["estado"]
+            r["respondido"] = (f"Se le enviaron solas las facturas ({e[9:]}) el {h}" if e.startswith("enviado:") else
+                               f"Se le avisó de que está sin facturar ({e[14:]}) el {h}" if e.startswith("sin facturar") else
+                               f"Se le contestó solo que hemos recibido su consulta, el {h}" if e == "acuse" else
+                               f"Se le contestó solo que hemos recibido su {'pedido' if a['clase'] == 'pedido' else 'solicitud de presupuesto' if a['clase'] == 'presupuesto' else 'correo'}, el {h}")
+        return rs
+
+    # nuestras propias respuestas automáticas (la copia que nos llega): no son correos para atender
+    RX_NUESTRAS = re.compile(r"^(hemos recibido su |copia de su factura|copia de sus facturas|su pedido está pendiente de facturar|su pedido .* está en preparación)", re.I)
+
     def auto_respuesta(mid):
         with con() as c:
             c.execute("CREATE TABLE IF NOT EXISTS auto_resp (clave TEXT PRIMARY KEY, mid TEXT, para TEXT, clase TEXT, cuando REAL, estado TEXT)")
@@ -543,7 +583,7 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard):
             fecha = time.strftime("%d/%m/%Y a las %H:%M", time.localtime(m["recibido"] or time.time()))
             asunto = AUTO_TXT[m["clase"]][0]
             vals = {"subject": asunto, "email_from": "Folder Castellón <info@foldercastellon.es>", "reply_to": "info@foldercastellon.es",
-                    "email_to": de, "body_html": html_auto(m["clase"], m["asunto"], fecha), "auto_delete": False}
+                    "email_to": de, "body_html": html_auto(m["clase"], m["asunto"], fecha), "auto_delete": False, "email_cc": copia_para(m)}
             if m["msgid"]:
                 vals["headers"] = repr({"In-Reply-To": m["msgid"], "References": m["msgid"], "Auto-Submitted": "auto-replied"})
             r = odoo.call("mail.mail", "create", [DISTRI], vals_list=[vals])
@@ -784,7 +824,7 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard):
         return marco("PENDIENTE DE FACTURAR", "#F39200", "Su factura está en camino", cuerpo,
                      "Aviso automático. Puede responder a este correo si necesita añadir algo.")
 
-    def enviar_copia(fs, para, msgid=None, quien="automático"):
+    def enviar_copia(fs, para, msgid=None, quien="automático", cc=""):
         """Manda las facturas en PDF (desde info@) y lo deja anotado en cada factura."""
         att = []
         for f in fs:
@@ -796,6 +836,8 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard):
         vals = {"subject": ("Copia de su factura " + fs[0]["name"] if len(fs) == 1 else f"Copia de sus facturas ({len(fs)})") + " · Folder Castellón",
                 "email_from": "Folder Castellón <info@foldercastellon.es>", "reply_to": "info@foldercastellon.es", "email_to": para,
                 "body_html": html_copia(fs, tiene_vip(para)), "auto_delete": False, "attachment_ids": [[6, 0, att]]}
+        if cc:
+            vals["email_cc"] = cc
         if msgid:
             vals["headers"] = repr({"In-Reply-To": msgid, "References": msgid})
         cs = [DISTRI] + sorted({f["company_id"][0] for f in fs} - {DISTRI})   # los PDF están en la empresa de cada factura
@@ -848,7 +890,7 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard):
             if sin_fac:
                 # lo que pide aún no está facturado: se le dice al cliente y se pasa nota a contabilidad
                 vals = {"subject": "Su pedido está pendiente de facturar · Folder Castellón", "email_from": "Folder Castellón <info@foldercastellon.es>",
-                        "reply_to": "info@foldercastellon.es", "email_to": de, "body_html": html_sin_facturar(sin_fac, tiene_vip(de)), "auto_delete": False}
+                        "reply_to": "info@foldercastellon.es", "email_to": de, "body_html": html_sin_facturar(sin_fac, tiene_vip(de)), "auto_delete": False, "email_cc": copia_para(m)}
                 if m["msgid"]:
                     vals["headers"] = repr({"In-Reply-To": m["msgid"], "References": m["msgid"], "Auto-Submitted": "auto-replied"})
                 r = odoo.call("mail.mail", "create", [DISTRI], vals_list=[vals])
@@ -870,14 +912,14 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard):
                 est, estado = "sin facturar: " + refs, "nuevo"
                 nota = f"Sin facturar todavía ({refs}). Al cliente se le ha dicho que se la enviaremos y se ha avisado a contabilidad. Cuando esté facturado: «📄 Enviar facturas»"
             elif fs and len(fs) <= 10:
-                enviar_copia(fs, de, m["msgid"])
+                enviar_copia(fs, de, m["msgid"], cc=copia_para(m))
                 est, estado = "enviado: " + ", ".join(f["name"] for f in fs), "hecho"
                 nota = "Enviadas solas: " + ", ".join(f["name"] for f in fs)
                 datos["enviadas"] = [f["name"] for f in fs]
             else:
                 fecha = time.strftime("%d/%m/%Y a las %H:%M", time.localtime(m["recibido"] or time.time()))
                 vals = {"subject": "Hemos recibido su consulta sobre facturas · Folder Castellón", "email_from": "Folder Castellón <info@foldercastellon.es>",
-                        "reply_to": "info@foldercastellon.es", "email_to": de, "body_html": html_acuse(m["asunto"], fecha, tiene_vip(de)), "auto_delete": False}
+                        "reply_to": "info@foldercastellon.es", "email_to": de, "body_html": html_acuse(m["asunto"], fecha, tiene_vip(de)), "auto_delete": False, "email_cc": copia_para(m)}
                 if m["msgid"]:
                     vals["headers"] = repr({"In-Reply-To": m["msgid"], "References": m["msgid"], "Auto-Submitted": "auto-replied"})
                 r = odoo.call("mail.mail", "create", [DISTRI], vals_list=[vals])
