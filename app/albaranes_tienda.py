@@ -108,6 +108,36 @@ def setup(app, *, odoo, current_user, guard, data_dir, es_admin, tienda_de, nomb
     def fila(r):
         return {k: r[k] for k in r.keys()}
 
+    @app.post("/api/albt/recuperar")
+    async def recuperar(request: Request):
+        """Solo administración: mete en la lista de facturar tickets anteriores al 9/12 que se quedaron sin facturar. {tickets: ["Tienda 1 - 000468", …]}"""
+        u = current_user(request)
+        if not es_admin(u):
+            raise HTTPException(403, "Solo administración")
+        b = await request.json()
+        nombres = [str(x).strip() for x in (b.get("tickets") or []) if str(x).strip()][:50]
+
+        def run():
+            oo = odoo.search_read("pos.order", [("name", "in", nombres), ("partner_id", "!=", False), ("account_move", "=", False), ("state", "in", ["paid", "done"])],
+                                  ["name", "date_order", "amount_total", "partner_id", "config_id", "company_id"], company_ids=TODAS, limit=50)
+            hechos = []
+            with lock, con() as c:
+                ya = {r[0] for r in c.execute("SELECT pos_order_id FROM alb")}
+                pg = pagos_de([o["id"] for o in oo])
+                for o in oo:
+                    if o["id"] in ya:
+                        continue
+                    t = POS_TIENDA.get(o["config_id"][0])
+                    d = pg.get(o["id"], {"cuenta": False, "formas": set()})
+                    c.execute("""INSERT INTO alb (numero, tienda, empresa, pos_order_id, ticket, fecha, partner_id, cliente, importe, pagado, forma, origen, creado, creado_por, nota)
+                                 VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                              (nuevo_numero(c, t), t, o["company_id"][0], o["id"], o["name"], o["date_order"][:16], o["partner_id"][0], o["partner_id"][1],
+                               round(o["amount_total"], 2), 0 if d["cuenta"] else 1, "a su cuenta" if d["cuenta"] else ", ".join(sorted(d["formas"])) or "pagado",
+                               "recuperado", time.time(), u, "Ticket anterior al 9/12 que se quedó sin facturar"))
+                    hechos.append(o["name"])
+            return {"ok": True, "metidos": hechos, "no_encontrados": [n for n in nombres if n not in {o["name"] for o in oo}]}
+        return guard(run)
+
     # ---------- tienda ----------
     @app.get("/api/albt/tickets")
     def tickets(request: Request, t: str = "", q: str = "", dias: int = 3, todos: int = 0):
