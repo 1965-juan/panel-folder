@@ -82,9 +82,10 @@ function acRender() {
     h.innerHTML = `<td colspan="${ncol}"><div class="ordin"><b>${escH(g.ref)}</b><span class="nm">${escH(g.nombre)}</span><span class="muted">${escH(g.fecha)}</span>${tags}
       <span class="muted">${g.lines.length} línea${g.lines.length > 1 ? 's' : ''}</span>
       ${acDocsDe(g).length ? `<span class="ac-pr">${acDocsDe(g).map(x => `<a class="lnk" data-pr="${x.id}" target="_blank" rel="noopener" href="${ODOO}/report/pdf/${encodeURIComponent(x.report_name)}/${x.id}">🖨 ${escH(x.name)}</a>`).join(' ')}<button class="lnk" data-oc title="Quitar del panel sin imprimir">✓ Ya impreso</button></span>` : ''}
-      <span class="sp">${g.tipo === 'cliente' ? '<button class="lnk" data-mail title="Mandar un correo al cliente con una consulta sobre este pedido">✉️ Correo al cliente</button>' : ''}<button class="lnk" data-add>+ Añadir artículo</button><button class="lnk" data-auto>Rellenar desde stock</button><a class="lnk" target="_blank" rel="noopener" href="${odooHref}">Abrir en Odoo</a></span></div></td>`;
+      <span class="sp">${g.tipo === 'cliente' && !g.tl ? `<button class="lnk" data-pt title="El cliente pasará a pagarlo (y recogerlo) por una tienda">${AC_PT[g.id] ? '🏪 Paga en ' + escH(AC_PT[g.id]) : '🏪 Paga en tienda'}</button><button class="lnk" data-mail title="Mandar un correo al cliente con una consulta sobre este pedido">✉️ Correo al cliente</button>` : ''}<button class="lnk" data-add>+ Añadir artículo</button><button class="lnk" data-auto>Rellenar desde stock</button><a class="lnk" target="_blank" rel="noopener" href="${odooHref}">Abrir en Odoo</a></span></div></td>`;
     h.querySelector('[data-add]').onclick = () => acAddOpen(g);
     { const bm = h.querySelector('[data-mail]'); if (bm) bm.onclick = () => acCorreoCliente(g); }
+    { const bp = h.querySelector('[data-pt]'); if (bp) bp.onclick = () => pagarEnTienda(g.id, g.ref, g.nombre, g.o && g.o.company_id ? g.o.company_id : 1, () => { acPtCarga().then(acRender); }); }
     h.querySelectorAll('[data-pr]').forEach(a => a.addEventListener('click', () => setTimeout(() => acImpreso([+a.dataset.pr]), 300)));
     const oc = h.querySelector('[data-oc]'); if (oc) oc.onclick = () => acImpreso(acDocsDe(g).map(x => x.id));
     h.querySelector('[data-auto]').onclick = () => { lines.forEach(l => acAuto(g, l)); acRender(); };
@@ -266,7 +267,7 @@ let acT; $('#ac-q').oninput = () => { clearTimeout(acT); acT = setTimeout(acRend
 let acCargando = false;
 async function acLoad() {
   if (acCargando) return; acCargando = true; $('#ac-list').classList.add('cargando');
-  try { const d = await api(`/api/ac/datos?company=${company}`); AC = d;
+  try { const d = await api(`/api/ac/datos?company=${company}`); AC = d; await acPtCarga();
     try { AC.pet = await api('/api/traspasos/abiertas'); } catch (e) { AC.pet = {}; }
     // VP (almacén de Logipaper) se puede usar como una tienda más: lo que se coja de ahí se hace venta de Logipaper a Distriplus
     (AC.locations || []).forEach(x => { if (x.read_only && /VP/i.test(x.code + ' ' + x.name)) { x.read_only = false; x.vp = true; x.name = x.name + ' · se hace venta Logipaper → Distriplus'; } });
@@ -391,4 +392,22 @@ async function acCorreoCliente(g) {
       fuera(); alertBox('✅ Correo enviado a ' + to + '. Queda anotado en el pedido.'); }
     catch (e) { alertBox(e.message); }
   };
+}
+
+// ---------- «Paga en tienda»: el cliente (pedido web, teléfono, correo o nave) pasará a pagar y recoger por una tienda ----------
+let AC_PT = {};
+async function acPtCarga() { try { const l = await api('/api/tienda/pagar_en'); AC_PT = {}; l.forEach(r => AC_PT[r.so_id] = ({ T1: 'Tienda 1', T2: 'Tienda 2', T3: 'Tienda Logipaper' })[r.tienda] || r.tienda); } catch (e) {} }
+function pagarEnTienda(soId, ref, cliente, empresa, hecho) {
+  const ops = (empresa === 4 ? [['T3', 'Tienda Logipaper']] : [['T1', 'Tienda 1'], ['T2', 'Tienda 2']]);
+  const d = document.createElement('div'); d.className = 'drawer';
+  d.innerHTML = `<div class="drawer-in" style="max-width:460px"><button class="x" data-x>×</button><h3>🏪 ¿En qué tienda pagará?</h3>
+    <p class="muted">${escH(ref)} · ${escH(cliente)}<br>Le saldrá a esa tienda en «Servido pendiente de cobrar» y le llega un aviso. Cuando el cliente pase, lo cobran desde allí (efectivo o tarjeta) y la factura se le envía sola.</p>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin:12px 0">${ops.map(([k, n]) => `<button class="ac-go" data-t="${k}">${n}</button>`).join('')}
+    <button class="btn" data-t="">Quitar la marca</button></div></div>`;
+  document.body.appendChild(d);
+  d.querySelector('[data-x]').onclick = () => d.remove(); d.onclick = e => { if (e.target === d) d.remove(); };
+  d.querySelectorAll('[data-t]').forEach(b => b.onclick = async () => {
+    try { const r = await jpost('/api/tienda/pagar_en', { so_id: soId, tienda: b.dataset.t }); d.remove(); alertBox(b.dataset.t ? `Marcado: pagará en ${r.tienda}. La tienda ya lo tiene en su lista y le ha llegado el aviso.` : 'Marca quitada'); if (hecho) hecho(); }
+    catch (e) { alertBox(e.message); }
+  });
 }

@@ -43,7 +43,13 @@ def setup(app, *, odoo, current_user, scope, guard, odoo_url, tienda_de, data_di
         c.execute("""CREATE TABLE IF NOT EXISTS repo_borrador (id INTEGER PRIMARY KEY AUTOINCREMENT, tienda TEXT, product_id INTEGER, nombre TEXT, ref TEXT,
                      cant REAL, usuario TEXT, cuando REAL)""")
         c.execute("CREATE TABLE IF NOT EXISTS repo_lanzadas (id INTEGER PRIMARY KEY AUTOINCREMENT, tienda TEXT, picking TEXT, lineas INTEGER, usuario TEXT, cuando REAL)")
+        # pedidos que el cliente pagará en una tienda (pedido web, por teléfono, correo o en la nave): salen en la lista de cobrar de esa tienda
+        c.execute("CREATE TABLE IF NOT EXISTS cobro_tienda (so_id INTEGER PRIMARY KEY, tienda TEXT, ref TEXT, cliente TEXT, usuario TEXT, cuando REAL)")
         return c
+
+    def asignados():
+        with con() as c:
+            return {r["so_id"]: r["tienda"] for r in c.execute("SELECT so_id, tienda FROM cobro_tienda").fetchall()}
 
     def ctx(request, t):
         u = current_user(request)
@@ -101,11 +107,14 @@ def setup(app, *, odoo, current_user, scope, guard, odoo_url, tienda_de, data_di
                     "ref_cliente": s.get("client_order_ref") or "", "lineas": por.get(s["id"], []), **plazo(s)} for s in so]
             # servidos (albarán ya sacado) y todavía sin cobrar: se cobran desde aquí, sin pasar por el TPV
             desde = (dt.date.today() - dt.timedelta(days=90)).isoformat()
-            dom2 = [("state", "=", "sale"), ("delivery_status", "=", "full"), ("company_id", "=", T["empresa"]), ("date_order", ">=", desde)]
-            dom2 += ([("user_id", "=", T["usuario_odoo"])] if T["usuario_odoo"] else [("warehouse_id", "=", T["almacen"])])
-            sv = odoo.search_read("sale.order", dom2, ["name", "partner_id", "date_order", "amount_total", "invoice_status", "invoice_ids", "client_order_ref", "payment_term_id"],
+            asig = asignados()
+            mios = [k for k, v in asig.items() if v == t]
+            propio = [("user_id", "=", T["usuario_odoo"])] if T["usuario_odoo"] else [("warehouse_id", "=", T["almacen"])]
+            dom2 = [("state", "=", "sale"), ("company_id", "=", T["empresa"])]
+            dom2 += ["|", ("id", "in", mios), "&", "&", ("delivery_status", "=", "full"), ("date_order", ">=", desde)] + propio
+            sv = odoo.search_read("sale.order", dom2, ["name", "partner_id", "date_order", "amount_total", "invoice_status", "invoice_ids", "client_order_ref", "payment_term_id", "delivery_status"],
                                   company_ids=[T["empresa"]], order="date_order desc", limit=200)
-            sv = [x for x in sv if x["partner_id"][0] not in propias]
+            sv = [x for x in sv if x["partner_id"][0] not in propias and asig.get(x["id"], t) == t]   # lo marcado para pagar en otra tienda, sale allí
             ems = {p["id"]: p.get("email") or "" for p in odoo.search_read("res.partner", [("id", "in", list({x["partner_id"][0] for x in sv}))], ["email"],
                                                                             company_ids=TODAS)} if sv else {}
             iids = [i for x in sv for i in x["invoice_ids"]]
@@ -118,13 +127,15 @@ def setup(app, *, odoo, current_user, scope, guard, odoo_url, tienda_de, data_di
             for x in sv:
                 fs = [invs[i] for i in x["invoice_ids"] if i in invs and invs[i]["state"] != "cancel" and invs[i]["move_type"] == "out_invoice"]
                 pend = sum(f["amount_residual"] for f in fs if f["state"] == "posted" and f["payment_state"] not in ("paid", "in_payment", "reversed"))
-                sin_fact = x["invoice_status"] == "to invoice"
+                sin_fact = x["invoice_status"] == "to invoice" or (x["id"] in asig and x["invoice_status"] == "no" and not fs)
                 if not (sin_fact or pend > 0.009):
                     continue
                 term = x.get("payment_term_id") or next((f["invoice_payment_term_id"] for f in fs if f.get("invoice_payment_term_id")), None) or pterm.get(x["partner_id"][0])
                 pl = plazo({"payment_term_id": term})
-                if not pl["contado"]:   # giro / fin de mes: a la tienda ni le sale (se cobra por banco)
+                if not pl["contado"] and x["id"] not in asig:   # giro / fin de mes: a la tienda ni le sale (se cobra por banco)
                     continue
+                if x["id"] in asig:
+                    pl = {"plazo": pl["plazo"], "contado": True}
                 if fs and not sin_fact:   # una factura que agrupa varios pedidos sale una sola vez
                     k = tuple(sorted(f["id"] for f in fs))
                     if k in vistas:
@@ -132,7 +143,8 @@ def setup(app, *, odoo, current_user, scope, guard, odoo_url, tienda_de, data_di
                     vistas.add(k)
                 cobrar.append({"id": x["id"], "ref": x["name"], "cliente": x["partner_id"][1], "fecha": (x.get("date_order") or "")[:10],
                                "importe": round(pend if fs and not sin_fact else x["amount_total"], 2), "factura": ", ".join(f["name"] for f in fs if f["name"] != "/"),
-                               "ref_cliente": x.get("client_order_ref") or "", "email": ems.get(x["partner_id"][0], ""), **pl})
+                               "ref_cliente": x.get("client_order_ref") or "", "email": ems.get(x["partner_id"][0], ""), **pl,
+                               "pasa_a_pagar": x["id"] in asig, "servido": x.get("delivery_status") == "full"})
             return {"tienda": t, "nombre": T["nombre"], "por_cobrar": cobrar, "fija": bool(propia_de(u)), "solo_cobro": bool(T.get("solo_cobro")), "tpv": f"{odoo_url}/pos/ui?config_id={T['pos']}",
                     "reposiciones": rep, "encargos": enc, "tiendas": [{"codigo": k, "nombre": v["nombre"]} for k, v in TIENDAS.items()]}
         return guard(run)
@@ -185,9 +197,13 @@ def setup(app, *, odoo, current_user, scope, guard, odoo_url, tienda_de, data_di
         if not so:
             raise HTTPException(404, "No encuentro el pedido")
         so = so[0]
-        if de_la_tienda and ((T["usuario_odoo"] and (so.get("user_id") or [0])[0] != T["usuario_odoo"]) or (not T["usuario_odoo"] and (so.get("warehouse_id") or [0])[0] != T["almacen"])):
+        so["id"] = so_id
+        asg = asignados().get(so_id)
+        if de_la_tienda and asg and asg != [k for k, v in TIENDAS.items() if v is T][0]:
+            raise HTTPException(403, "Ese pedido está para pagarlo en otra tienda")
+        if de_la_tienda and not asg and ((T["usuario_odoo"] and (so.get("user_id") or [0])[0] != T["usuario_odoo"]) or (not T["usuario_odoo"] and (so.get("warehouse_id") or [0])[0] != T["almacen"])):
             raise HTTPException(403, "Ese pedido no es de esta tienda")
-        if de_la_tienda:   # giro / fin de mes: la tienda solo sirve, no cobra (aunque el pedido no lleve el plazo, la factura o el cliente sí)
+        if de_la_tienda and not asg:   # giro / fin de mes: la tienda solo sirve, no cobra (aunque el pedido no lleve el plazo, la factura o el cliente sí)
             x = odoo.search_read("sale.order", [("id", "=", so_id)], ["payment_term_id", "invoice_ids"], company_ids=[E])[0]
             term = x.get("payment_term_id")
             if not term and x.get("invoice_ids"):
@@ -257,6 +273,44 @@ def setup(app, *, odoo, current_user, scope, guard, odoo_url, tienda_de, data_di
             return out
         return guard(run)
 
+    @app.post("/api/tienda/pagar_en")
+    async def pagar_en(request: Request):
+        """{so_id, tienda: T1|T2|T3|''}: el cliente pagará (y recogerá) en esa tienda. '' = quitar la marca. Para almacén y oficina, no para las tiendas."""
+        u = current_user(request)
+        if tienda_de(u):
+            raise HTTPException(403, "Esto lo marca el almacén o la oficina")
+        b = await request.json()
+        so_id, t = int(b.get("so_id") or 0), (b.get("tienda") or "").upper()
+
+        def run():
+            so = odoo.search_read("sale.order", [("id", "=", so_id)], ["name", "partner_id", "company_id", "amount_total", "state"], company_ids=TODAS)
+            if not so:
+                raise HTTPException(404, "No encuentro el pedido")
+            so = so[0]
+            if not t:
+                with lock, con() as c:
+                    c.execute("DELETE FROM cobro_tienda WHERE so_id=?", (so_id,))
+                return {"ok": True}
+            if t not in TIENDAS or TIENDAS[t].get("solo_cobro"):
+                raise HTTPException(400, "Elige la tienda")
+            if TIENDAS[t]["empresa"] != so["company_id"][0]:
+                raise HTTPException(400, f"{TIENDAS[t]['nombre']} es de otra empresa: no puede cobrar un pedido de {so['company_id'][1]}")
+            with lock, con() as c:
+                c.execute("INSERT OR REPLACE INTO cobro_tienda (so_id, tienda, ref, cliente, usuario, cuando) VALUES (?,?,?,?,?,?)",
+                          (so_id, t, so["name"], so["partner_id"][1], u, time.time()))
+            av = getattr(app.state, "aviso_tienda", None)
+            if av:
+                av(t, f"💶 {so['partner_id'][1]} pasará por la tienda a pagar el pedido {so['name']} ({so['amount_total']:.2f} €). "
+                      "Lo tenéis en el panel: Mi tienda → Servido pendiente de cobrar.")
+            return {"ok": True, "tienda": TIENDAS[t]["nombre"]}
+        return guard(run)
+
+    @app.get("/api/tienda/pagar_en")
+    def pagar_en_lista(request: Request):
+        current_user(request)
+        with con() as c:
+            return [dict(r) for r in c.execute("SELECT * FROM cobro_tienda ORDER BY cuando DESC").fetchall()]
+
     @app.post("/api/tienda/cobrar")
     async def cobrar(request: Request):
         """{so_id, forma: efectivo|tarjeta, email?}: factura lo servido, lo cobra y envía la factura al cliente, todo sin salir del panel.
@@ -322,6 +376,9 @@ def setup(app, *, odoo, current_user, scope, guard, odoo_url, tienda_de, data_di
                 odoo.call("res.partner", "write", TODAS, ids=[partner], vals={"email": email})
             tiene = email or (odoo.search_read("res.partner", [("id", "=", partner)], ["email"], company_ids=TODAS) or [{}])[0].get("email")
             aviso = enviar_factura(E, fids) if tiene else "el cliente no tiene email: la factura no se ha enviado"
+            if so.get("id"):
+                with lock, con() as c:
+                    c.execute("DELETE FROM cobro_tienda WHERE so_id=?", (so["id"],))
             return {"ok": True, "cliente": so["partner_id"][1], "facturas": nombres, "importe": total, "forma": forma,
                     "enviada": bool(tiene) and not aviso, "aviso": aviso}
         return guard(run)

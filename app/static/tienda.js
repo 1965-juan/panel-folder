@@ -21,10 +21,13 @@ async function tiOpen() {
       <span class="muted">${coDate(o.fecha)} · ${eur(o.total)}</span></div>${tabla(o.lineas)}</div>`).join('') : '<p class="empty">No hay encargos pendientes de servir</p>';
   const cob = TI.por_cobrar.filter(o => o.contado);
   $('#ti-cob').innerHTML = cob.length ? `<table class="co-t ti-t"><tbody>${cob.map(o => `<tr><td><b>${escH(o.ref)}</b> ${escH(o.cliente)}${o.ref_cliente ? ` · <i>${escH(o.ref_cliente)}</i>` : ''}
+      ${o.pasa_a_pagar && !TI.solo_cobro ? ' <span class="bdg b-warn">🏪 Pasa a pagar aquí</span>' : ''}
       <br><small class="muted">${coDate(o.fecha)}${o.factura ? ' · ' + escH(o.factura) : ''}</small></td><td class="num"><b>${eur(o.importe)}</b></td>
-      <td class="ti-cb"><button class="ac-go" data-c="${o.id}">💶 Cobrar</button></td></tr>`).join('')}</tbody></table>`
+      <td class="ti-cb">${o.servido === false ? '<span class="bdg">⏳ Falta servir</span>' : `<button class="ac-go" data-c="${o.id}">💶 Cobrar</button>`}
+      ${TI.solo_cobro ? `<br><button class="lnk" data-pt="${o.id}" style="margin-top:4px">🏪 Paga en tienda</button>` : ''}</td></tr>`).join('')}</tbody></table>`
     : '<p class="empty">No hay nada servido pendiente de cobrar</p>';
   $('#ti-cob').querySelectorAll('[data-c]').forEach(b => b.onclick = () => { const o = cob.find(x => x.id === +b.dataset.c); tiPaso(o, { so_id: o.id }); });
+  $('#ti-cob').querySelectorAll('[data-pt]').forEach(b => b.onclick = () => { const o = cob.find(x => x.id === +b.dataset.pt); pagarEnTienda(o.id, o.ref, o.cliente, 1, tiOpen); });
   setTimeout(() => { const q = $('#ti-q'); if (q && /^tienda/i.test(q.value)) q.value = ''; }, 800);   // Chrome a veces mete el usuario guardado en el buscador
   { const o = $('#ti-otro'); if (o) o.hidden = !(MODS.includes('ventas') || MODS.includes('facturacion')); }
   albOpen(); if (typeof compOpen === 'function') compOpen();
