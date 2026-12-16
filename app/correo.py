@@ -656,6 +656,22 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard):
                     pass
             if ok:
                 out.append(f)
+        # pedidos (S01234) y albaranes (AC/OUT/01602…): su factura por el enlace del pedido, aunque la factura no lleve «origen»
+        refs = [str(x).strip() for x in (pet.get("pedidos") or []) + (pet.get("albaranes") or []) if str(x).strip()]
+        if refs and fs:
+            try:
+                ids = set()
+                sos = odoo.search_read("sale.order", [("name", "in", [r.upper() for r in refs])], ["invoice_ids"], EMP, limit=20)
+                pks = odoo.search_read("stock.picking", [("name", "in", [r.upper() for r in refs])], ["sale_id"], EMP, limit=20)
+                sids = [p["sale_id"][0] for p in pks if p.get("sale_id")]
+                if sids:
+                    sos += odoo.search_read("sale.order", [("id", "in", sids)], ["invoice_ids"], EMP, limit=20)
+                for so in sos:
+                    ids.update(so["invoice_ids"])
+                ya = {f["id"] for f in out}
+                out += [f for f in fs if f["id"] in ids and f["id"] not in ya]   # solo facturas de ESE cliente (fs ya es del remitente)
+            except Exception as e:
+                print("[correo] copia por pedido/albarán", e, flush=True)
         if not out and pet.get("ultima") and fs:
             out = [fs[0]]
         return out
@@ -775,7 +791,10 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard):
                 return   # freno: no más de 5 respuestas al día al mismo remitente
             c.execute("INSERT INTO auto_resp VALUES (?,?,?,?,?,?)", (clave, mid, de, "copia_factura", time.time(), "enviando"))
         datos = json.loads(m["datos"] or "{}")
-        pet = datos.get("peticion") or {}
+        pet = dict(datos.get("peticion") or {})
+        texto = " ".join([m["asunto"] or "", m["resumen"] or ""])
+        pet["albaranes"] = list({*(pet.get("albaranes") or []), *re.findall(r"\b[A-Z]{2,5}/OUT/\d{3,6}\b", texto.upper())})
+        pet["pedidos"] = list({*(pet.get("pedidos") or []), *re.findall(r"\bS\d{5}\b", texto.upper())})
         fs = []
         try:
             coms = clientes_del_email(de)
