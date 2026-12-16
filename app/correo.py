@@ -747,6 +747,43 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard):
             raise RuntimeError("no se pudo sacar el PDF")
         return pdf
 
+    def pedidos_sin_facturar(pet, coms):
+        """Pedidos/albaranes que cita el cliente, de ESE cliente, servidos o no, que aún no tienen factura."""
+        refs = [str(x).strip().upper() for x in (pet.get("pedidos") or []) + (pet.get("albaranes") or []) if str(x).strip()]
+        if not refs:
+            return []
+        sos = odoo.search_read("sale.order", [("name", "in", refs)], ["id"], EMP, limit=20)
+        pks = odoo.search_read("stock.picking", [("name", "in", refs)], ["sale_id"], EMP, limit=20)
+        sids = list({x["id"] for x in sos} | {p["sale_id"][0] for p in pks if p.get("sale_id")})
+        if not sids:
+            return []
+        out = []
+        for so in odoo.search_read("sale.order", [("id", "in", sids), ("state", "=", "sale")],
+                                   ["name", "partner_id", "invoice_ids", "invoice_status", "picking_ids", "company_id", "amount_total"], EMP):
+            cp = odoo.search_read("res.partner", [("id", "=", so["partner_id"][0])], ["commercial_partner_id"], EMP)[0]["commercial_partner_id"][0]
+            if cp not in coms:
+                continue   # no es de quien escribe
+            vivas = odoo.search_read("account.move", [("id", "in", so["invoice_ids"]), ("state", "=", "posted"), ("move_type", "=", "out_invoice")], ["id"], EMP) if so["invoice_ids"] else []
+            if vivas:
+                continue
+            albs = odoo.search_read("stock.picking", [("id", "in", so["picking_ids"]), ("state", "=", "done")], ["name"], EMP) if so["picking_ids"] else []
+            out.append({"id": so["id"], "pedido": so["name"], "albaranes": ", ".join(a["name"] for a in albs), "cliente": so["partner_id"][1],
+                        "empresa": so["company_id"][0], "total": so["amount_total"]})
+        return out
+
+    def html_sin_facturar(xs, con_acceso):
+        import html as _h
+        filas = "".join(f'<tr><td style="padding:7px 10px;border-bottom:1px solid #eee"><b>{_h.escape(x["pedido"])}</b></td>'
+                        f'<td style="padding:7px 10px;border-bottom:1px solid #eee">{_h.escape(x["albaranes"] or "—")}</td></tr>' for x in xs)
+        una = len(xs) == 1
+        cuerpo = ('<p style="margin:0 0 14px">Estimado/a cliente:</p>'
+                  f'<p style="margin:0 0 14px">Hemos recibido su petición. {"El pedido que nos indica todavía <b>no está facturado</b>" if una else "Los pedidos que nos indica todavía <b>no están facturados</b>"}:</p>'
+                  f'<table role="presentation" cellpadding="0" cellspacing="0" style="width:100%;border-collapse:collapse;font-size:14px;margin:0 0 18px">'
+                  f'<tr style="background:#f3f1f4;color:#5B2D82"><th style="padding:7px 10px;text-align:left">Pedido</th><th style="padding:7px 10px;text-align:left">Albarán</th></tr>{filas}</table>'
+                  '<p style="margin:0 0 14px">Hemos pasado nota a nuestro <b>departamento contable</b> y le enviaremos la factura <b>a la mayor brevedad</b>.</p>' + caja_vip(con_acceso))
+        return marco("PENDIENTE DE FACTURAR", "#F39200", "Su factura está en camino", cuerpo,
+                     "Aviso automático. Puede responder a este correo si necesita añadir algo.")
+
     def enviar_copia(fs, para, msgid=None, quien="automático"):
         """Manda las facturas en PDF (desde info@) y lo deja anotado en cada factura."""
         att = []
@@ -801,8 +838,38 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard):
             fs = casan(facturas_de(coms), pet) if coms else []
         except Exception as e:
             print("[correo] copia buscar", mid, e, flush=True)
+        sin_fac = []
+        if not fs:
+            try:
+                sin_fac = pedidos_sin_facturar(pet, coms) if coms else []
+            except Exception as e:
+                print("[correo] copia sin facturar", mid, e, flush=True)
         try:
-            if fs and len(fs) <= 10:
+            if sin_fac:
+                # lo que pide aún no está facturado: se le dice al cliente y se pasa nota a contabilidad
+                vals = {"subject": "Su pedido está pendiente de facturar · Folder Castellón", "email_from": "Folder Castellón <info@foldercastellon.es>",
+                        "reply_to": "info@foldercastellon.es", "email_to": de, "body_html": html_sin_facturar(sin_fac, tiene_vip(de)), "auto_delete": False}
+                if m["msgid"]:
+                    vals["headers"] = repr({"In-Reply-To": m["msgid"], "References": m["msgid"], "Auto-Submitted": "auto-replied"})
+                r = odoo.call("mail.mail", "create", [DISTRI], vals_list=[vals])
+                odoo.call("mail.mail", "send", [DISTRI], ids=[r[0] if isinstance(r, list) else r])
+                refs = ", ".join(x["pedido"] + (f" ({x['albaranes']})" if x["albaranes"] else "") for x in sin_fac)
+                nota_int = (f'<p>El cliente <b>{sin_fac[0]["cliente"]}</b> ({de}) pide la factura de <b>{refs}</b>, que todavía <b>no está facturado</b>.</p>'
+                            f'<p>Ya se le ha contestado que le enviaremos la factura a la mayor brevedad. Cuando esté hecha, enviádsela a {de}.</p>'
+                            f'<p>Asunto de su correo: «{m["asunto"] or ""}»</p><p>— Aviso automático del panel</p>')
+                r = odoo.call("mail.mail", "create", [DISTRI], vals_list=[{"subject": f"Facturar y enviar: {refs} · lo pide el cliente",
+                                                                          "email_from": "Folder Castellón <info@foldercastellon.es>", "email_to": "contabilidad@foldercastellon.es",
+                                                                          "body_html": nota_int, "auto_delete": False}])
+                odoo.call("mail.mail", "send", [DISTRI], ids=[r[0] if isinstance(r, list) else r])
+                for x in sin_fac:
+                    try:
+                        odoo.call("sale.order", "message_post", [x["empresa"]], ids=[x["id"]], body=f"El cliente pide la factura ({de}). Pendiente de facturar y enviársela.",
+                                  message_type="comment", subtype_xmlid="mail.mt_note")
+                    except Exception:
+                        pass
+                est, estado = "sin facturar: " + refs, "nuevo"
+                nota = f"Sin facturar todavía ({refs}). Al cliente se le ha dicho que se la enviaremos y se ha avisado a contabilidad. Cuando esté facturado: «📄 Enviar facturas»"
+            elif fs and len(fs) <= 10:
                 enviar_copia(fs, de, m["msgid"])
                 est, estado = "enviado: " + ", ".join(f["name"] for f in fs), "hecho"
                 nota = "Enviadas solas: " + ", ".join(f["name"] for f in fs)
