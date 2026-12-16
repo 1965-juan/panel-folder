@@ -385,9 +385,17 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard):
         return [{"cuenta": c["usuario"], "servidor": c["servidor"], **ESTADO_IMAP.get(c["usuario"], {"ok": None})} for c in cs]
 
     @app.get("/api/correo")
-    def lista(request: Request, estado: str = "pendientes"):
+    def lista(request: Request, estado: str = "pendientes", buscar: str = ""):
         current_user(request)
         q = "SELECT id, msgid, cuenta, de, nombre, asunto, fecha, clase, urgencia, resumen, que_hacer, estado, pedido, recibido, adjuntos, recordar FROM mensajes"
+        if buscar.strip():   # búsqueda en todo el correo guardado, sin mirar el estado
+            t = f"%{buscar.strip()}%"
+            with con() as c:
+                rs = [dict(r) for r in c.execute(q + " WHERE de LIKE ? OR nombre LIKE ? OR asunto LIKE ? OR resumen LIKE ? ORDER BY recibido DESC LIMIT 60",
+                                                     (t, t, t, t)).fetchall()]
+            for r in rs:
+                r["adjuntos"] = [{"nombre": a["nombre"], "i": i, "doc": bool(a.get("doc_id"))} for i, a in enumerate(json.loads(r["adjuntos"] or "[]"))]
+            return rs
         hoy = time.strftime("%Y-%m-%d")
         args = []
         utiles = "('pedido','presupuesto','copia_factura','factura_proveedor','albaran_proveedor')"   # el resto (llamadas IA, cierres, avisos, publicidad…) no sale aquí
