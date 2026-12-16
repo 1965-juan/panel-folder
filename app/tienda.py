@@ -178,12 +178,14 @@ def setup(app, *, odoo, current_user, scope, guard, odoo_url, tienda_de, data_di
                 w = odoo.call("sale.advance.payment.inv", "create", [E], vals_list=[{"advance_payment_method": "delivered", "sale_order_ids": [[6, 0, [so_id]]]}], context=ctx_so)
                 w = w[0] if isinstance(w, list) else w
                 odoo.call("sale.advance.payment.inv", "create_invoices", [E], ids=[w], context=ctx_so)
-            fs = odoo.search_read("account.move", [("invoice_origin", "=", so["name"]), ("move_type", "=", "out_invoice"), ("state", "!=", "cancel"), ("company_id", "=", E)],
+            fids_so = odoo.search_read("sale.order", [("id", "=", so_id)], ["invoice_ids"], company_ids=[E])[0]["invoice_ids"]
+            dom_f = ["|", ("id", "in", fids_so), ("invoice_origin", "=", so["name"])]
+            fs = odoo.search_read("account.move", dom_f + [("move_type", "=", "out_invoice"), ("state", "!=", "cancel"), ("company_id", "=", E)],
                                   ["name", "state"], company_ids=[E])
             borr = [f["id"] for f in fs if f["state"] == "draft"]
             if borr:
                 odoo.call("account.move", "action_post", [E], ids=borr)
-            fs = odoo.search_read("account.move", [("invoice_origin", "=", so["name"]), ("move_type", "=", "out_invoice"), ("state", "=", "posted"), ("company_id", "=", E)],
+            fs = odoo.search_read("account.move", dom_f + [("move_type", "=", "out_invoice"), ("state", "=", "posted"), ("company_id", "=", E)],
                                   ["name", "amount_residual", "payment_state"], company_ids=[E])
             pend = [f for f in fs if f["payment_state"] not in ("paid", "in_payment", "reversed") and f["amount_residual"] > 0.009]
             return {"ok": True, "cliente": so["partner_id"][1], "facturas": [f["name"] for f in pend], "importe": round(sum(f["amount_residual"] for f in pend), 2)}
@@ -218,12 +220,15 @@ def setup(app, *, odoo, current_user, scope, guard, odoo_url, tienda_de, data_di
             w = odoo.call("sale.advance.payment.inv", "create", [E], vals_list=[{"advance_payment_method": "delivered", "sale_order_ids": [[6, 0, [so_id]]]}], context=ctx_so)
             w = w[0] if isinstance(w, list) else w
             odoo.call("sale.advance.payment.inv", "create_invoices", [E], ids=[w], context=ctx_so)
-        fs = odoo.search_read("account.move", [("invoice_origin", "=", so["name"]), ("move_type", "=", "out_invoice"), ("state", "!=", "cancel"), ("company_id", "=", E)],
+        # las facturas del pedido (por el enlace del pedido, no por el «origen», que a veces queda vacío)
+        fids_so = odoo.search_read("sale.order", [("id", "=", so_id)], ["invoice_ids"], company_ids=[E])[0]["invoice_ids"]
+        dom_f = ["|", ("id", "in", fids_so), ("invoice_origin", "=", so["name"])]
+        fs = odoo.search_read("account.move", dom_f + [("move_type", "=", "out_invoice"), ("state", "!=", "cancel"), ("company_id", "=", E)],
                               ["name", "state"], company_ids=[E])
         borr = [f["id"] for f in fs if f["state"] == "draft"]
         if borr:
             odoo.call("account.move", "action_post", [E], ids=borr)
-        fs = odoo.search_read("account.move", [("invoice_origin", "=", so["name"]), ("move_type", "=", "out_invoice"), ("state", "=", "posted"), ("company_id", "=", E)],
+        fs = odoo.search_read("account.move", dom_f + [("move_type", "=", "out_invoice"), ("state", "=", "posted"), ("company_id", "=", E)],
                               ["name", "amount_residual", "payment_state", "partner_id"], company_ids=[E])
         return so, [f for f in fs if f["payment_state"] not in ("paid", "in_payment", "reversed") and f["amount_residual"] > 0.009]
 
