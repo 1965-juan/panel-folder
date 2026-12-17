@@ -361,6 +361,8 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard, es_admin, de
         tax_cache = {}
 
         def imp(iva):
+            if not iva:   # líneas sin IVA (p. ej. envíos DHL «sin IVA» de Folder): sin impuesto, como las mete Mayte
+                return []
             if iva not in tax_cache:
                 ts = odoo.search_read("account.tax", [("type_tax_use", "=", "purchase"), ("amount", "=", iva), ("company_id", "=", cid), ("amount_type", "=", "percent")],
                                       ["name"], company_ids=[cid], order="sequence, id")
@@ -374,7 +376,7 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard, es_admin, de
                 pr = _num(l["importe"]) / q
             nombre = (f"[{l['ref']}] " if l.get("ref") else "") + (l.get("descripcion") or "Según factura")
             lineas.append([0, 0, {"name": nombre[:250], "quantity": abs(q), "price_unit": abs(pr), "discount": _num(l.get("descuento")),
-                                  "tax_ids": [[6, 0, imp(_num(l.get("iva")) or 21.0)]]}])
+                                  "tax_ids": [[6, 0, imp(_iva_de(l))]]}])
         if _num(lec.get("portes")):
             lineas.append([0, 0, {"name": "Portes", "quantity": 1, "price_unit": abs(_num(lec["portes"])), "tax_ids": [[6, 0, imp(21.0)]]}])
         if not lineas and _num(lec.get("base")):
@@ -705,6 +707,11 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard, es_admin, de
     # en Recepciones para que almacén la compruebe. No se crean artículos nuevos desde aquí.
     _campos = {}
 
+    def _iva_de(l):
+        """IVA de una línea leída del PDF: si no viene, 21 %; si viene 0 (envíos sin IVA, exentos…), 0 de verdad."""
+        v = l.get("iva")
+        return 21.0 if v in (None, "") else _num(v)
+
     def _tiene_campo(model, campo, cid):
         if model not in _campos:
             _campos[model] = set(odoo.call(model, "fields_get", [cid], attributes=["type"]).keys())
@@ -933,7 +940,7 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard, es_admin, de
                 usados.add(pl["id"])
             out.append({"ref": str(l.get("ref") or ""), "ean": str(l.get("ean") or ""), "descripcion": l.get("descripcion") or "",
                         "cantidad": _num(l.get("cantidad")), "precio": _num(l.get("precio")), "descuento": _num(l.get("descuento")),
-                        "iva": _num(l.get("iva")) or 21.0, "product_id": pid, "producto": nom, "como": como, "ia": l.get("ia"),
+                        "iva": _iva_de(l), "product_id": pid, "producto": nom, "como": como, "ia": l.get("ia"),
                         "po_line": pl["id"] if pl else None, "pedido_cant": pl["product_qty"] if pl else None,
                         "pedido_precio": pl["price_unit"] if pl else None, "pedido_dto": pl.get("discount") if pl else None})
         info["pedido"] = {"id": po["id"], "name": po["name"], "origen": po.get("origin") or "", "empresa": po["company_id"][0]} if po else None
@@ -1067,7 +1074,8 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard, es_admin, de
             if l.get("po_line") and int(l["po_line"]) in pls:
                 cmds.append([1, int(l["po_line"]), v])
             else:
-                ti = _impuesto(cid, _num(l.get("iva")) or 21.0) or t
+                iv = _iva_de(l)
+                ti = (_impuesto(cid, iv) or t) if iv else None
                 v.update({"product_id": int(l["product_id"]), ftax: [[6, 0, [ti] if ti else []]]})
                 cmds.append([0, 0, v]); nuevas.append(l.get("producto") or l.get("descripcion"))
         num = (lec.get("numero") or "").strip() or (r["nombre"] or "")
