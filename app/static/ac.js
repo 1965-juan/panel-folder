@@ -272,23 +272,7 @@ async function acLoad() {
     // VP (almacén de Logipaper) se puede usar como una tienda más: lo que se coja de ahí se hace venta de Logipaper a Distriplus
     (AC.locations || []).forEach(x => { if (x.read_only && /VP/i.test(x.code + ' ' + x.name)) { x.read_only = false; x.vp = true; x.name = x.name + ' · se hace venta Logipaper → Distriplus'; } });
     acRender(); } catch (e) { showErr(e.message); }
-  // reposiciones que una tienda ha confirmado con diferencias (últimos 7 días)
-  try {
-    // solo lo que falta revisar: lo ya revisado no se enseña (molestaba y no aporta)
-    const D = (await api('/api/tienda/recepciones/diferencias?dias=7')).filter(r => !r.revisado), bx = $('#ac-difrec');
-    bx.hidden = !D.length;
-    const pend = D;
-    bx.innerHTML = D.length ? `<b>⚠️ Las tiendas han recibido distinto de lo enviado</b> ${pend.length ? `(${pend.length} por revisar)` : '(últimos 7 días)'}. El stock no se ha tocado: si la tienda tiene razón, pulsa <b>Ajustar stock</b>; si no, <b>Cerrar sin tocar</b>.` +
-      D.map(r => `<div style="margin-top:6px"><b>${escH(r.picking)}</b> · ${escH(r.tienda)} · ${new Date(r.cuando * 1000).toLocaleDateString('es-ES')}<br><small>${escH(r.diferencias).replace(/\n/g, '<br>')}</small>
-        ${r.revisado ? `<br><small class="muted">✓ revisado: ${escH(r.ajuste || '')}</small>` : `<br><button class="btn" data-dr="${r.picking_id}" data-aj="1">Ajustar stock</button> <button class="lnk" data-dr="${r.picking_id}" data-aj="">Cerrar sin tocar</button>`}</div>`).join('') : '';
-    bx.querySelectorAll('[data-dr]').forEach(b => b.onclick = async () => {
-      const aj = !!b.dataset.aj;
-      if (aj && !confirm('¿Ajustar el stock? Lo que no llegó vuelve al almacén y lo que llegó de más sale del almacén.')) return;
-      b.disabled = true;
-      try { const r = await jpost('/api/tienda/recepciones/ajustar', { picking_id: +b.dataset.dr, ajustar: aj }); alertBox(aj ? '✅ Ajustado' + (r.ajuste.length ? ': ' + r.ajuste.join(', ') : '') : 'Cerrado sin tocar el stock'); acLoad(); }
-      catch (e) { alertBox(e.message); b.disabled = false; }
-    });
-  } catch (e) { }
+  difRecPinta($('#ac-difrec'), acLoad);
   acCargando = false; $('#ac-list').classList.remove('cargando');
 }
 async function acProv(g, l) {
@@ -410,4 +394,23 @@ function pagarEnTienda(soId, ref, cliente, empresa, hecho) {
     try { const r = await jpost('/api/tienda/pagar_en', { so_id: soId, tienda: b.dataset.t }); d.remove(); alertBox(b.dataset.t ? `Marcado: pagará en ${r.tienda}. La tienda ya lo tiene en su lista y le ha llegado el aviso.` : 'Marca quitada'); if (hecho) hecho(); }
     catch (e) { alertBox(e.message); }
   });
+}
+
+// reposiciones que una tienda ha confirmado con diferencias: salen en Panel AC y en Traspasos tiendas, con aviso rojo en el menú
+async function difRecPinta(bx, recargar) {
+  if (!bx) return;
+  try {
+    const D = (await api('/api/tienda/recepciones/diferencias?dias=15')).filter(r => !r.revisado);
+    bx.hidden = !D.length;
+    bx.innerHTML = D.length ? `<b>⚠️ Las tiendas han recibido distinto de lo enviado</b> (${D.length} por revisar). El stock no se ha tocado: si la tienda tiene razón, pulsa <b>Ajustar stock</b>; si no, <b>Cerrar sin tocar</b>.` +
+      D.map(r => `<div style="margin-top:8px;padding-top:6px;border-top:1px dashed #f3c27a"><b>${escH(r.picking)}</b> · ${escH(({T1:'Tienda 1',T2:'Tienda 2',T3:'Tienda Logipaper'})[r.tienda] || r.tienda)} · ${new Date(r.cuando * 1000).toLocaleString('es-ES', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}<br><small>${escH(r.diferencias).replace(/\n/g, '<br>')}</small>
+        <br><button class="btn" data-dr="${r.picking_id}" data-aj="1">Ajustar stock</button> <button class="lnk" data-dr="${r.picking_id}" data-aj="">Cerrar sin tocar</button></div>`).join('') : '';
+    bx.querySelectorAll('[data-dr]').forEach(b => b.onclick = async () => {
+      const aj = !!b.dataset.aj;
+      if (aj && !confirm('¿Ajustar el stock? Lo que no llegó vuelve al almacén y lo que llegó de más sale del almacén.')) return;
+      b.disabled = true;
+      try { const r = await jpost('/api/tienda/recepciones/ajustar', { picking_id: +b.dataset.dr, ajustar: aj }); alertBox(aj ? '✅ Ajustado' + (r.ajuste.length ? ': ' + r.ajuste.join(', ') : '') : 'Cerrado sin tocar el stock'); recargar && recargar(); if (typeof trContador === 'function') trContador(); }
+      catch (e) { alertBox(e.message); b.disabled = false; }
+    });
+  } catch (e) { }
 }

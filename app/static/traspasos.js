@@ -7,6 +7,9 @@ const trPara = r => r.destino === 'directo' ? `🚚 directo a <b>${escH(r.para)}
 async function trOpen() {
   if (typeof acCompCarga === 'function') acCompCarga();   // revisión de stock de las tiendas (antes en el Panel AC)
   trEncargos();
+  let DR = document.getElementById('tr-difrec');
+  if (!DR) { DR = document.createElement('div'); DR.id = 'tr-difrec'; DR.hidden = true; DR.style.cssText = 'margin:0 0 12px;padding:10px 12px;border-radius:10px;background:#fff3df;border-left:4px solid #f39200'; const v = document.getElementById('v-tr'); v.insertBefore(DR, v.firstChild); }
+  if (typeof difRecPinta === 'function') difRecPinta(DR, trOpen);
   const B = $('#tr-l');
   B.innerHTML = '<p class="muted">Cargando…</p>';
   let D; try { D = await api('/api/traspasos/almacen'); } catch (e) { B.innerHTML = `<p class="err">${escH(e.message)}</p>`; return; }
@@ -130,8 +133,15 @@ async function tiTraspasos() {
 
 // aviso rojo en el menú (Mi tienda / Traspasos tiendas)
 async function trContador() {
+  let dif = 0;
+  const nac = document.querySelector('a[data-v="ac"]');
+  if (nac && !nac.hidden && !(typeof YO !== 'undefined' && YO && YO.tienda)) {   // almacén / administración: diferencias de las tiendas por revisar
+    try { dif = (await api('/api/tienda/recepciones/diferencias?dias=15')).filter(r => !r.revisado).length; } catch (e) { }
+    const b = $('#nb-ac'); if (b) { b.textContent = dif; b.hidden = !dif; }
+  }
   try { const r = await api('/api/traspasos/contador');
-    ['nb-tr', 'nb-ti'].forEach(id => { const b = $('#' + id); if (b) { b.textContent = r.n; b.hidden = !r.n; } }); } catch (e) { }
+    const b = $('#nb-tr'); if (b) { b.textContent = r.n + dif; b.hidden = !(r.n + dif); }
+    const t = $('#nb-ti'); if (t) { t.textContent = r.n; t.hidden = !r.n; } } catch (e) { }
 }
 setTimeout(trContador, 3000); setInterval(trContador, 120000);
 
