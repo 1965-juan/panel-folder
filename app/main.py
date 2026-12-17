@@ -93,7 +93,7 @@ app.add_middleware(SessionMiddleware, secret_key=SECRET_FILE.read_text(), max_ag
 
 # Permisos en el servidor (no solo en la pantalla): aunque a alguien le aparezca un menú que no es suyo,
 # los datos de administración y de contabilidad no se le sirven.
-SOLO_ADMIN = ("/api/seg", "/api/dashboard", "/api/odoo_estado", "/api/odoo_pausa", "/api/admin", "/api/actualizar", "/api/diag", "/api/fc/")
+SOLO_ADMIN = ("/api/seg", "/api/dashboard", "/api/odoo_estado", "/api/odoo_pausa", "/api/admin", "/api/actualizar", "/api/diag", "/api/fc/", "/api/dhl/")
 POR_MODULO = {"/api/bancos": "facturacion", "/api/entre_empresas": "facturacion", "/api/facturar": "facturacion",
               "/api/vencimientos": "vencimientos", "/api/correo": "correo"}
 
@@ -3238,6 +3238,11 @@ from . import compras as _compras  # noqa: E402
 
 _compras.setup(app, data_dir=DATA, odoo=odoo, current_user=current_user, scope=scope, guard=guard, es_admin=es_admin, demo=DEMO)
 _compras.setup_fotos(app, odoo=odoo, current_user=current_user, scope=scope, guard=guard)
+
+# Envíos DHL: cobrado en tiendas frente a lo que factura Folder (se engancha a la entrada de facturas de Compras)
+from . import dhl as _dhl  # noqa: E402
+
+_dhl.setup(app, odoo=odoo, data_dir=DATA, current_user=current_user, es_admin=es_admin)
 
 
 @app.get("/api/diag")
