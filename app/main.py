@@ -169,8 +169,21 @@ def home(request: Request):
     return HTMLResponse(html, headers={"Cache-Control": "no-cache"})
 
 
+@app.get("/m", response_class=HTMLResponse)
+def movil(request: Request):
+    """Mini panel para el móvil de Juan: cajas, correo y WhatsApp."""
+    if not request.session.get("user"):
+        request.session["next"] = "/m"
+        return RedirectResponse("/entrar")
+    if not es_admin(current_user(request)):
+        return RedirectResponse("/")
+    return HTMLResponse((BASE / "static" / "movil.html").read_text(), headers={"Cache-Control": "no-cache"})
+
+
 @app.get("/entrar", response_class=HTMLResponse)
-def login_page(request: Request, error: str = ""):
+def login_page(request: Request, error: str = "", next: str = ""):
+    if next == "/m":
+        request.session["next"] = "/m"
     html = (BASE / "static" / "login.html").read_text()
     opts = "".join(f'<option value="{u}">{nombre_usuario(u)}</option>' for u in allowed_users())
     users = load_users()
@@ -201,7 +214,8 @@ def login(request: Request, usuario: str = Form(...), clave: str = Form(...)):
     elif not secrets.compare_digest(users[usuario]["hash"], hash_pw(clave, users[usuario]["salt"])):
         return RedirectResponse("/entrar?error=Contraseña+incorrecta", 303)
     request.session["user"] = usuario
-    return RedirectResponse("/", 303)
+    sig = request.session.pop("next", "/")
+    return RedirectResponse(sig if sig == "/m" else "/", 303)
 
 
 @app.get("/salir")

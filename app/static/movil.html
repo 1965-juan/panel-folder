@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Folder">
+<meta name="theme-color" content="#4B2A91">
+<link rel="apple-touch-icon" href="/static/icono-movil.png">
+<title>Folder · Móvil</title>
+<style>
+:root{--mo:#4B2A91;--na:#F57925;--bg:#f4f1fa;--tx:#1d1530;--mu:#6f6787;--ok:#1f7a4d;--bad:#c0392b;--card:#fff}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;background:var(--bg);color:var(--tx);font:18px/1.35 -apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,sans-serif;-webkit-text-size-adjust:100%}
+header{position:sticky;top:0;z-index:5;background:var(--mo);color:#fff;padding:calc(env(safe-area-inset-top) + 10px) 18px 12px;display:flex;align-items:center;gap:10px}
+header h1{margin:0;font-size:24px;flex:1}
+header button{background:rgba(255,255,255,.18);color:#fff;border:0;border-radius:12px;font-size:20px;width:46px;height:46px}
+main{padding:14px 14px calc(env(safe-area-inset-bottom) + 100px)}
+nav{position:fixed;left:0;right:0;bottom:0;z-index:6;display:flex;background:#fff;border-top:1px solid #ddd5ee;padding-bottom:env(safe-area-inset-bottom)}
+nav button{flex:1;border:0;background:none;padding:10px 0 8px;font-size:14px;color:var(--mu);display:flex;flex-direction:column;align-items:center;gap:2px;position:relative}
+nav button .i{font-size:28px;line-height:1}
+nav button.on{color:var(--mo);font-weight:700}
+nav .bd{position:absolute;top:4px;left:calc(50% + 10px);background:var(--na);color:#fff;border-radius:11px;font-size:13px;min-width:22px;height:22px;line-height:22px;padding:0 6px;font-weight:700}
+.card{background:var(--card);border-radius:18px;padding:16px;margin-bottom:14px;box-shadow:0 1px 3px rgba(40,20,80,.08)}
+.card h2{margin:0 0 4px;font-size:22px}
+.row{display:flex;align-items:center;gap:10px}
+.mu{color:var(--mu);font-size:15px}
+.big{font-size:32px;font-weight:800;letter-spacing:-.5px}
+.pill{display:inline-block;border-radius:20px;padding:3px 11px;font-size:14px;font-weight:600}
+.p-ok{background:#e2f4ea;color:var(--ok)}.p-off{background:#eee;color:#555}.p-wa{background:#fff1e6;color:#b4520f}.p-bad{background:#fde7e4;color:var(--bad)}
+input,textarea,select{font:inherit;width:100%;border:2px solid #ddd5ee;border-radius:14px;padding:13px 14px;background:#fff;color:var(--tx)}
+input:focus,textarea:focus{outline:0;border-color:var(--mo)}
+.btn{display:block;width:100%;border:0;border-radius:14px;padding:16px;font:inherit;font-weight:700;font-size:19px;background:var(--na);color:#fff}
+.btn.sec{background:#ece6f7;color:var(--mo)}
+.btn:disabled{opacity:.5}
+.btns{display:flex;gap:10px;margin-top:12px}.btns .btn{flex:1;padding:14px 6px;font-size:17px}
+.ret{display:flex;gap:10px;margin-top:14px}.ret input{font-size:24px;font-weight:700;text-align:right}.ret .btn{width:auto;padding:0 20px;white-space:nowrap}
+.mov{display:flex;justify-content:space-between;align-items:center;padding:10px 0;border-top:1px solid #f0ecf7;font-size:16px}
+.seg{display:flex;background:#e6dff4;border-radius:14px;padding:4px;margin-bottom:14px}
+.seg button{flex:1;border:0;background:none;border-radius:11px;padding:11px 4px;font:inherit;font-size:16px;font-weight:600;color:var(--mo)}
+.seg button.on{background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.12)}
+.it{display:block;width:100%;text-align:left;border:0;font:inherit;color:inherit}
+.it .t{font-weight:700;font-size:19px;margin-bottom:3px}
+.it .s{font-size:16px;color:#3a3150;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.urg{border-left:6px solid var(--na)}
+.empty{text-align:center;color:var(--mu);padding:40px 10px;font-size:19px}
+.err{color:var(--bad)}
+.msg{white-space:pre-wrap;word-wrap:break-word;font-size:17px;background:#f7f5fb;border-radius:14px;padding:12px;margin:10px 0}
+.msg.env{background:#efe9fb}
+.chat{display:flex;flex-direction:column;gap:8px;padding-bottom:10px}
+.bub{max-width:82%;padding:10px 13px;border-radius:18px;font-size:17px;white-space:pre-wrap;word-wrap:break-word}
+.bub.in{align-self:flex-start;background:#fff;border-bottom-left-radius:5px}
+.bub.out{align-self:flex-end;background:#dcd0f5;border-bottom-right-radius:5px}
+.bub small{display:block;font-size:12px;color:var(--mu);margin-top:3px}
+.composer{position:fixed;left:0;right:0;bottom:0;z-index:7;background:#fff;border-top:1px solid #ddd5ee;padding:10px 12px calc(env(safe-area-inset-bottom) + 10px);display:flex;gap:8px;align-items:flex-end}
+.composer textarea{min-height:52px;max-height:160px;resize:none}
+.composer .btn{width:auto;padding:14px 18px}
+.chips{display:flex;gap:8px;overflow-x:auto;margin:8px 0}.chips button{flex:none;border:2px solid #ddd5ee;background:#fff;border-radius:20px;padding:8px 14px;font:inherit;font-size:15px;color:var(--mo)}
+#toast{position:fixed;left:16px;right:16px;bottom:calc(env(safe-area-inset-bottom) + 96px);background:#1d1530;color:#fff;border-radius:14px;padding:14px 16px;font-size:17px;z-index:20;display:none}
+a{color:var(--mo)}
+label.l{display:block;font-size:15px;color:var(--mu);margin:10px 0 4px}
+</style>
+</head>
+<body>
+<header><button id="atras" hidden>‹</button><h1 id="tit">Cajas</h1><button id="rec" title="Actualizar">↻</button></header>
+<main id="v"></main>
+<nav id="nav">
+  <button data-t="cajas" class="on"><span class="i">💶</span>Cajas</button>
+  <button data-t="correo"><span class="i">✉️</span>Correo<span class="bd" id="bd-correo" hidden></span></button>
+  <button data-t="wa"><span class="i">💬</span>WhatsApp<span class="bd" id="bd-wa" hidden></span></button>
+</nav>
+<div id="toast"></div>
+<script>
+const $=s=>document.querySelector(s), V=$('#v');
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const eur=n=>(+n||0).toLocaleString('es-ES',{minimumFractionDigits:2,maximumFractionDigits:2})+' €';
+async function api(p,o){const r=await fetch(p,Object.assign({credentials:'same-origin'},o||{}));if(r.status===401||r.redirected&&/entrar/.test(r.url)){location.href='/entrar?next=/m';throw new Error('Sesión caducada');}
+  const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(j.detail||('Error '+r.status));return j;}
+const post=(p,b)=>api(p,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b||{})});
+function toast(m){const t=$('#toast');t.textContent=m;t.style.display='block';clearTimeout(toast.t);toast.t=setTimeout(()=>t.style.display='none',3500);}
+let TAB='cajas', BACK=null;
+function setTit(t,back){$('#tit').textContent=t;BACK=back||null;$('#atras').hidden=!back;}
+$('#atras').onclick=()=>BACK&&BACK();
+$('#rec').onclick=()=>abrir(TAB);
+document.querySelectorAll('#nav button').forEach(b=>b.onclick=()=>abrir(b.dataset.t));
+function abrir(t){TAB=t;document.querySelectorAll('#nav button').forEach(b=>b.classList.toggle('on',b.dataset.t===t));$('#nav').hidden=false;
+  const c=document.querySelector('.composer');if(c)c.remove();window.scrollTo(0,0);
+  ({cajas:cajas,correo:correo,wa:wa})[t]();try{localStorage.setItem('m_tab',t)}catch(_){}}
+
+/* ---------------- CAJAS ---------------- */
+async function cajas(){setTit('Cajas');V.innerHTML='<p class="empty">Cargando cajas…</p>';
+  let d;try{d=await api('/api/caja')}catch(e){V.innerHTML=`<p class="empty err">${esc(e.message)}</p>`;return}
+  V.innerHTML=d.cajas.map(c=>{const pend=d.movs.filter(m=>m.tienda===c.tienda&&m.estado!=='anulado').slice(0,4);
+    return `<div class="card" data-t="${c.tienda}"><div class="row"><h2 style="flex:1">${esc(c.nombre)}</h2>${c.abierta?'<span class="pill p-ok">Abierta</span>':'<span class="pill p-off">Cerrada</span>'}</div>
+    <div class="mu">${c.abierta?'Efectivo ahora en caja':'Efectivo al cierre'}${c.pendiente?' · queda tras lo pendiente':''}</div>
+    <div class="big">${eur(c.pendiente?c.queda:c.efectivo)}</div>
+    ${c.pendiente?`<div class="mu">Pendiente de apuntar: <b>${eur(c.pendiente)}</b> (se apunta al abrir caja)</div>`:''}
+    <div class="ret"><input type="text" inputmode="decimal" placeholder="Retirar €"><button class="btn">Retirar</button></div>
+    ${pend.map(m=>`<div class="mov"><span>${m.tipo==='out'?'➖':'➕'} <b>${eur(m.importe)}</b> <span class="mu">${new Date(m.cuando*1000).toLocaleString('es-ES',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})}</span></span>
+      ${m.estado==='pendiente'?`<span><span class="pill p-wa">pendiente</span> <a href="#" data-x="${m.id}">quitar</a></span>`:'<span class="pill p-ok">apuntado</span>'}</div>`).join('')}</div>`}).join('')
+   +'<p class="mu" style="text-align:center">Si la caja está cerrada, la retirada queda pendiente y se apunta sola cuando la tienda abra.</p>';
+  V.querySelectorAll('.card[data-t]').forEach(card=>{const inp=card.querySelector('input'),b=card.querySelector('.btn');
+    const go=async()=>{const imp=parseFloat((inp.value||'').replace(',','.'));if(!(imp>0))return toast('Pon el importe');
+      const nom=card.querySelector('h2').textContent;if(!confirm(`¿Retirar ${eur(imp)} de ${nom}?`))return;b.disabled=true;
+      try{const r=await post('/api/caja/mover',{tienda:card.dataset.t,importe:imp,tipo:'out'});toast(r.estado==='apuntado'?`✅ Apuntado en ${r.sesion}`:'✅ Guardado: se apunta al abrir la caja');cajas();}
+      catch(e){toast('❌ '+e.message);b.disabled=false}};
+    b.onclick=go;inp.onkeydown=e=>{if(e.key==='Enter')go()};
+    card.querySelectorAll('[data-x]').forEach(a=>a.onclick=async e=>{e.preventDefault();if(!confirm('¿Quitar esta retirada pendiente?'))return;
+      try{await post('/api/caja/anular',{id:+a.dataset.x});cajas()}catch(er){toast(er.message)}});});
+}
+
+/* ---------------- CORREO ---------------- */
+let CSEG='sin', SG=null, CP=null;
+async function correo(){setTit('Correo');
+  V.innerHTML=`<div class="seg"><button data-s="sin" class="${CSEG==='sin'?'on':''}">Sin atender</button><button data-s="ped" class="${CSEG==='ped'?'on':''}">Pedidos@</button></div><div id="cl"><p class="empty">Cargando…</p></div>`;
+  V.querySelectorAll('.seg button').forEach(b=>b.onclick=()=>{CSEG=b.dataset.s;correo()});
+  const L=$('#cl');
+  try{
+    if(CSEG==='sin'){SG=await api('/api/seg');const it=(SG.avisos||[]).concat((SG.items||[]).filter(i=>!(i.marca&&i.marca.estado==='recordar'))).filter((x,k,a)=>a.findIndex(y=>y.clave===x.clave)===k);
+      it.sort((a,b)=>(b.reabierto?1:0)-(a.reabierto?1:0)||(a.contestado?1:0)-(b.contestado?1:0)||(b.fecha>a.fecha?1:-1));
+      L.innerHTML=it.length?it.map(i=>`<button class="card it ${i.contestado?'':'urg'}" data-k="${esc(i.clave)}"><div class="t">${esc(i.cliente)}</div>
+        <div class="mu">${i.tipo==='C'?'🛒 pide material':'💬 pide precio'} · hace ${i.dias} d${i.contestado?' · ✉️ contestado':''}${i.reabierto?' · <b style="color:var(--bad)">ha vuelto a escribir</b>':''}</div>
+        <div class="s"><b>${esc(i.asunto||'(sin asunto)')}</b>${i.que?' — '+esc(i.que):''}</div></button>`).join(''):'<p class="empty">Nada sin atender 👍</p>';
+      L.querySelectorAll('[data-k]').forEach(b=>b.onclick=()=>verSeg(it.find(x=>x.clave===b.dataset.k)));
+    }else{CP=await api('/api/correo?estado=pendientes');
+      L.innerHTML=CP.length?CP.map(m=>`<button class="card it ${m.urgencia==='alta'?'urg':''}" data-i="${esc(m.id)}"><div class="t">${esc(m.nombre||m.de)}</div>
+        <div class="mu">${esc(({pedido:'🛒 Pedido',presupuesto:'💬 Presupuesto',copia_factura:'🧾 Copia factura'})[m.clase]||m.clase||'')} · ${esc((m.fecha||'').slice(0,16))}${m.respondido?' · ✉️ contestado':''}</div>
+        <div class="s"><b>${esc(m.asunto||'')}</b>${m.resumen?' — '+esc(m.resumen):''}</div></button>`).join(''):'<p class="empty">Nada pendiente en pedidos@ 👍</p>';
+      L.querySelectorAll('[data-i]').forEach(b=>b.onclick=()=>verPed(b.dataset.i));
+    }
+  }catch(e){L.innerHTML=`<p class="empty err">${esc(e.message)}</p>`}
+  badges();
+}
+const RAP=[['Recibido','Hola,\n\nRecibido, gracias. Te lo preparamos y te decimos algo en breve.'],['Te llamo','Hola,\n\nAhora mismo estoy fuera; en cuanto llegue te llamo y lo vemos.'],['Faltan datos','Hola,\n\nPara prepararlo necesitamos que nos indiques cantidades, medidas/formato y plazo de entrega.\n\nGracias.']];
+async function verSeg(it){setTit(it.cliente,()=>correo());$('#nav').hidden=true;window.scrollTo(0,0);
+  V.innerHTML='<p class="empty">Cargando correo…</p>';
+  let H=[];try{H=await api('/api/seg/hilo?mid='+encodeURIComponent(it.mid))}catch(e){V.innerHTML=`<p class="empty err">${esc(e.message)}</p>`;return}
+  const firma=(()=>{try{return localStorage.getItem('pf_firma')}catch(_){}})()||'Un saludo,\nJuan\nFolder Castellón\nWhatsApp 673 10 96 93 · www.foldercastellon.com';
+  V.innerHTML=`<div class="card"><div class="mu">${esc(it.de)} · en ${esc(it.cuenta)}</div><div style="font-weight:700;font-size:19px;margin:4px 0">${esc(it.asunto||'')}</div>
+    ${H.map(m=>`<div class="msg ${m.enviado?'env':''}"><div class="mu"><b>${m.enviado?'➡️ Nosotros':esc(m.nombre||m.de)}</b> · ${esc(m.fecha)}</div>${esc(m.texto||'(sin texto)')}
+      ${m.adjuntos.length?'<div style="margin-top:6px">'+m.adjuntos.map((a,k)=>`<a target="_blank" href="/api/seg/adjunto?mid=${encodeURIComponent(m.id)}&i=${k}">📎 ${esc(a)}</a>`).join('<br>')+'</div>':''}</div>`).join('')}</div>
+   <div class="card"><h2>Responder</h2><div class="chips">${RAP.map((r,k)=>`<button data-r="${k}">${esc(r[0])}</button>`).join('')}</div>
+    <textarea id="rt" rows="6" placeholder="Escribe la respuesta…"></textarea><label class="l">Para</label><input id="rp" value="${esc(it.de)}" inputmode="email">
+    <div class="btns"><button class="btn" id="rs">Enviar</button></div><p class="mu">Sale desde ${esc(it.cuenta)}, en el mismo hilo, con tu firma.</p></div>
+   <div class="btns"><button class="btn sec" id="hc">✓ Hecho</button><button class="btn sec" id="rm">⏰ Mañana</button><button class="btn sec" id="ar">🗄️ Archivar</button></div>`;
+  V.querySelectorAll('[data-r]').forEach(b=>b.onclick=()=>{$('#rt').value=RAP[+b.dataset.r][1];$('#rt').focus()});
+  $('#rs').onclick=async()=>{const t=$('#rt').value.trim();if(!t)return toast('Escribe la respuesta');if(!confirm('¿Enviar la respuesta a '+$('#rp').value+'?'))return;
+    const fd=new FormData();fd.set('mid',it.ultimo_id||it.mid);fd.set('para',$('#rp').value.trim());fd.set('cuenta',it.cuenta);
+    fd.set('asunto',/^\s*re\s*:/i.test(it.asunto||'')?it.asunto:'Re: '+(it.asunto||''));fd.set('texto',t+'\n\n'+firma);
+    $('#rs').disabled=true;try{const r=await fetch('/api/seg/responder',{method:'POST',body:fd,credentials:'same-origin'});const j=await r.json().catch(()=>({}));
+      if(!r.ok)throw new Error(j.detail||'Error '+r.status);toast('✅ Enviado');setTimeout(()=>correo(),900)}catch(e){toast('❌ '+e.message);$('#rs').disabled=false}};
+  const marca=async(estado,extra)=>{try{await post('/api/seg/marca',Object.assign({claves:[it.clave],estado},extra||{}));toast('Hecho');correo()}catch(e){toast(e.message)}};
+  $('#hc').onclick=()=>marca('hecho');$('#ar').onclick=()=>marca('archivado');
+  $('#rm').onclick=()=>{const d=new Date(Date.now()+864e5);marca('recordar',{recordar:d.toISOString().slice(0,10)})};
+}
+async function verPed(id){setTit('Pedidos@',()=>correo());$('#nav').hidden=true;window.scrollTo(0,0);V.innerHTML='<p class="empty">Cargando…</p>';
+  let m;try{m=await api('/api/correo/'+encodeURIComponent(id))}catch(e){V.innerHTML=`<p class="empty err">${esc(e.message)}</p>`;return}
+  const re=/^\s*re\s*:/i.test(m.asunto||'')?m.asunto:'Re: '+(m.asunto||'');
+  V.innerHTML=`<div class="card"><div class="t" style="font-weight:700;font-size:20px">${esc(m.nombre||m.de)}</div><div class="mu">${esc(m.de)} · ${esc((m.fecha||'').slice(0,16))}</div>
+    <div style="font-weight:700;margin:8px 0">${esc(m.asunto||'')}</div>${m.que_hacer?`<div class="pill p-wa" style="white-space:normal">👉 ${esc(m.que_hacer)}</div>`:''}
+    <div class="msg">${esc(m.texto||'')}</div>${(m.adjuntos||[]).map(a=>`<a target="_blank" href="/api/correo/${encodeURIComponent(m.id)}/adjunto/${a.i}">📎 ${esc(a.nombre)}</a>`).join('<br>')}
+    ${m.respondido?`<p class="mu">✉️ ${esc(typeof m.respondido==='string'?m.respondido:'Ya se le ha contestado')}</p>`:''}</div>
+   <div class="btns"><a class="btn" style="text-align:center;text-decoration:none" href="mailto:${encodeURIComponent(m.de)}?subject=${encodeURIComponent(re)}">↩️ Responder</a></div>
+   <div class="btns"><button class="btn sec" id="hc">✓ Hecho</button><button class="btn sec" id="rm">⏰ Mañana</button></div>
+   <p class="mu">Para meterlo como pedido, hazlo desde el panel del ordenador o pásaselo a almacén.</p>`;
+  const est=async(e,x)=>{try{await post('/api/correo/'+encodeURIComponent(id)+'/estado',Object.assign({estado:e},x||{}));toast('Hecho');correo()}catch(er){toast(er.message)}};
+  $('#hc').onclick=()=>est('hecho');$('#rm').onclick=()=>est('recordar',{recordar:new Date(Date.now()+864e5).toISOString().slice(0,10)});
+}
+
+/* ---------------- WHATSAPP ---------------- */
+async function wa(){setTit('WhatsApp');V.innerHTML='<p class="empty">Cargando…</p>';
+  let L;try{L=await api('/api/wa/conversaciones')}catch(e){V.innerHTML=`<p class="empty err">${esc(e.message)}</p>`;return}
+  V.innerHTML=L.length?L.slice(0,60).map(c=>`<button class="card it ${c.necesita_persona?'urg':''}" data-w="${esc(c.wa_id)}"><div class="row"><div class="t" style="flex:1">${esc(c.cliente||c.agenda||c.nombre||('+'+c.wa_id))}</div>
+     ${c.no_leidos?`<span class="pill p-wa">${c.no_leidos}</span>`:''}</div>
+     <div class="mu">${c.necesita_persona?'🙋 Quiere hablar con una persona · ':''}${new Date(c.ultimo*1000).toLocaleString('es-ES',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})}</div>
+     <div class="s">${esc(c.ultimo_texto||'')}</div></button>`).join(''):'<p class="empty">Sin conversaciones</p>';
+  V.querySelectorAll('[data-w]').forEach(b=>b.onclick=()=>chat(b.dataset.w));badges();
+}
+async function chat(id){$('#nav').hidden=true;V.innerHTML='<p class="empty">Cargando…</p>';
+  let d;try{d=await api('/api/wa/conversaciones/'+encodeURIComponent(id))}catch(e){V.innerHTML=`<p class="empty err">${esc(e.message)}</p>`;return}
+  const c=d.contacto;setTit(c.cliente||c.agenda||c.nombre||('+'+c.wa_id),()=>wa());
+  V.innerHTML=`<div class="mu" style="text-align:center;margin-bottom:8px">+${esc(c.wa_id)} · <a href="tel:+${esc(c.wa_id)}">📞 Llamar</a></div><div class="chat">${d.mensajes.map(m=>`<div class="bub ${m.dir==='in'?'in':'out'}">${esc(m.texto||'')}<small>${m.dir==='in'?'':(m.autor==='bot'?'🤖 bot · ':'')}${new Date(m.ts*1000).toLocaleString('es-ES',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})}</small></div>`).join('')}</div>
+   ${c.ventana?'':'<p class="mu" style="text-align:center">Han pasado más de 24 h desde su último mensaje: WhatsApp no deja escribirle libremente. Llámale o escríbele desde el móvil.</p>'}<div style="height:90px"></div>`;
+  const comp=document.createElement('div');comp.className='composer';comp.innerHTML=`<textarea rows="1" placeholder="${c.ventana?'Escribe…':'Fuera de las 24 h'}" ${c.ventana?'':'disabled'}></textarea><button class="btn" ${c.ventana?'':'disabled'}>➤</button>`;
+  document.body.appendChild(comp);const ta=comp.querySelector('textarea');ta.oninput=()=>{ta.style.height='auto';ta.style.height=Math.min(ta.scrollHeight,160)+'px'};
+  comp.querySelector('.btn').onclick=async()=>{const t=ta.value.trim();if(!t)return;comp.querySelector('.btn').disabled=true;
+    try{await post('/api/wa/conversaciones/'+encodeURIComponent(id)+'/enviar',{texto:t});comp.remove();chat(id)}catch(e){toast('❌ '+e.message);comp.querySelector('.btn').disabled=false}};
+  setTimeout(()=>window.scrollTo(0,document.body.scrollHeight),50);
+}
+
+async function badges(){try{const s=await api('/api/seg/aviso');const b=$('#bd-correo');b.textContent=s.n;b.hidden=!s.n}catch(_){}
+  try{const L=await api('/api/wa/conversaciones');const n=L.filter(c=>c.no_leidos||c.necesita_persona).length;const b=$('#bd-wa');b.textContent=n;b.hidden=!n}catch(_){}}
+let t0='cajas';try{t0=localStorage.getItem('m_tab')||'cajas'}catch(_){}
+abrir(t0);badges();
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&!BACK)abrir(TAB)});
+</script>
+</body>
+</html>
