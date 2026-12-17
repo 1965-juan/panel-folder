@@ -925,6 +925,8 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard, es_admin, de
             sc = sum(1 for x in res_c if x[1] in ids_c)
             if sc and (mejor is None or sc > mejor[0]):
                 if sc < len(lineas_doc):   # el albarán trae cosas que no están en ese pedido: no se da por cuadrado solo
+                    if sc * 2 < len(lineas_doc):
+                        continue   # coincide alguna línea suelta (artículos que se piden siempre): no es de ese pedido
                     info["confirmado_parcial"] = {"id": p["id"], "name": p["name"], "coinciden": sc, "lineas_doc": len(lineas_doc)}
                     continue
                 pk = odoo.search_read("stock.picking", [("id", "in", p["picking_ids"]), ("state", "not in", ["done", "cancel"])], ["name"], company_ids=cids) if p["picking_ids"] else []
@@ -1329,7 +1331,9 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard, es_admin, de
                                                           "|", ("state", "in", ["assigned", "confirmed", "waiting"]),
                                                           "&", ("state", "=", "done"), ("date_done", ">=", str(dt.date.today() - dt.timedelta(days=2)))],
                                         ["name", "state", "purchase_id"], company_ids=TODAS)
-                ya = [p for p in pend if p.get("purchase_id") and p["purchase_id"][0] in ya_doc]
+                # solo si ESTE albarán es de ese pedido (Folder manda varios albaranes seguidos de pedidos distintos)
+                de_este = {x.get("id") for x in (info.get("pedido"), info.get("confirmado"), info.get("confirmado_parcial")) if x}
+                ya = [p for p in pend if p.get("purchase_id") and p["purchase_id"][0] in ya_doc and p["purchase_id"][0] in de_este]
                 if ya:
                     p = ya[0]
                     if p["state"] == "done":
