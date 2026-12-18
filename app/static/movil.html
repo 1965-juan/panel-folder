@@ -86,7 +86,7 @@ $('#atras').onclick=()=>BACK&&BACK();
 $('#rec').onclick=()=>abrir(TAB);
 document.querySelectorAll('#nav button').forEach(b=>b.onclick=()=>abrir(b.dataset.t));
 function abrir(t){TAB=t;document.querySelectorAll('#nav button').forEach(b=>b.classList.toggle('on',b.dataset.t===t));$('#nav').hidden=false;
-  const c=document.querySelector('.composer');if(c)c.remove();window.scrollTo(0,0);
+  document.querySelectorAll('.composer').forEach(c=>c.remove());SEL.clear();window.scrollTo(0,0);
   ({cajas:cajas,correo:correo,wa:wa})[t]();try{localStorage.setItem('m_tab',t)}catch(_){}}
 
 /* ---------------- CAJAS ---------------- */
@@ -112,60 +112,96 @@ async function cajas(){setTit('Cajas');V.innerHTML='<p class="empty">Cargando ca
 }
 
 /* ---------------- CORREO ---------------- */
-let CSEG='sin', SG=null, CP=null;
-async function correo(){setTit('Correo');
-  V.innerHTML=`<div class="seg"><button data-s="sin" class="${CSEG==='sin'?'on':''}">Sin atender</button><button data-s="ped" class="${CSEG==='ped'?'on':''}">Pedidos@</button></div><div id="cl"><p class="empty">Cargando…</p></div>`;
+let CSEG='sin', SG=null, CP=null, SEL=new Set();
+const ALMACEN='almacen@foldercastellon.es';
+const NOTA_ALM='Hola,\n\nOs paso este pedido del cliente para prepararlo. Cualquier duda me decís.\n\nGracias.';
+function barraSel(){let b=document.getElementById('selbar');
+  if(!SEL.size){if(b)b.remove();$('#nav').hidden=false;return}
+  if(!b){b=document.createElement('div');b.id='selbar';b.className='composer';document.body.appendChild(b)}
+  $('#nav').hidden=true;
+  b.innerHTML=`<button class="btn" id="sb-h" style="flex:1">✓ Hecho (${SEL.size})</button>${CSEG==='sin'?'<button class="btn sec" id="sb-a">🗄️</button>':''}<button class="btn sec" id="sb-m">⏰</button><button class="btn sec" id="sb-x">✕</button>`;
+  $('#sb-h').onclick=()=>enLote('hecho');$('#sb-m').onclick=()=>enLote('recordar');$('#sb-x').onclick=()=>{SEL.clear();V.querySelectorAll('.ck').forEach(c=>c.checked=false);barraSel()};
+  if($('#sb-a'))$('#sb-a').onclick=()=>enLote('archivado');}
+async function enLote(estado){const ks=[...SEL];if(!ks.length)return;
+  const rec=new Date(Date.now()+864e5).toISOString().slice(0,10);
+  // se quitan de la lista al momento; el guardado va detrás
+  ks.forEach(k=>{const c=V.querySelector(`[data-sel="${CSS.escape(k)}"]`);if(c)c.remove()});SEL.clear();barraSel();
+  toast(estado==='hecho'?`✓ ${ks.length} hecho${ks.length>1?'s':''}`:estado==='archivado'?`🗄️ ${ks.length} archivado${ks.length>1?'s':''}`:`⏰ ${ks.length} para mañana`);
+  try{
+    if(CSEG==='sin')await post('/api/seg/marca',Object.assign({claves:ks,estado},estado==='recordar'?{recordar:rec}:{}));
+    else await post('/api/correo/'+encodeURIComponent(ks[0])+'/estado',Object.assign({estado,ids:ks},estado==='recordar'?{recordar:rec}:{}));
+  }catch(e){toast('❌ '+e.message);correo()}
+  if(!V.querySelector('[data-sel]'))correo();badges();}
+function tarjeta(key,urg,cab,mu,txt){return `<div class="card ${urg?'urg':''}" data-sel="${esc(key)}" style="display:flex;gap:12px;align-items:flex-start;padding:14px 14px 14px 8px">
+  <label style="padding:6px 4px 20px 6px;margin:-6px 0"><input type="checkbox" class="ck" style="width:26px;height:26px;accent-color:var(--mo)"></label>
+  <button class="it" style="flex:1;background:none;padding:0"><div class="t">${cab}</div><div class="mu">${mu}</div><div class="s">${txt}</div></button></div>`}
+function engancharLista(abrir){V.querySelectorAll('[data-sel]').forEach(c=>{const k=c.dataset.sel;
+  c.querySelector('.ck').onchange=e=>{e.target.checked?SEL.add(k):SEL.delete(k);barraSel()};
+  c.querySelector('.it').onclick=()=>abrir(k)});}
+async function correo(){setTit('Correo');SEL.clear();barraSel();
+  V.innerHTML=`<div class="seg"><button data-s="sin" class="${CSEG==='sin'?'on':''}">Sin atender</button><button data-s="ped" class="${CSEG==='ped'?'on':''}">Pedidos@</button></div>
+    <div style="display:flex;justify-content:flex-end;margin:-4px 2px 8px"><a href="#" id="selall" style="font-size:15px">Marcar todos</a></div><div id="cl"><p class="empty">Cargando…</p></div>`;
   V.querySelectorAll('.seg button').forEach(b=>b.onclick=()=>{CSEG=b.dataset.s;correo()});
+  $('#selall').onclick=e=>{e.preventDefault();const cs=[...V.querySelectorAll('.ck')];const todos=cs.every(c=>c.checked);cs.forEach(c=>{c.checked=!todos;const k=c.closest('[data-sel]').dataset.sel;!todos?SEL.add(k):SEL.delete(k)});barraSel()};
   const L=$('#cl');
   try{
     if(CSEG==='sin'){SG=await api('/api/seg');const it=(SG.avisos||[]).concat((SG.items||[]).filter(i=>!(i.marca&&i.marca.estado==='recordar'))).filter((x,k,a)=>a.findIndex(y=>y.clave===x.clave)===k);
       it.sort((a,b)=>(b.reabierto?1:0)-(a.reabierto?1:0)||(a.contestado?1:0)-(b.contestado?1:0)||(b.fecha>a.fecha?1:-1));
-      L.innerHTML=it.length?it.map(i=>`<button class="card it ${i.contestado?'':'urg'}" data-k="${esc(i.clave)}"><div class="t">${esc(i.cliente)}</div>
-        <div class="mu">${i.tipo==='C'?'🛒 pide material':'💬 pide precio'} · hace ${i.dias} d${i.contestado?' · ✉️ contestado':''}${i.reabierto?' · <b style="color:var(--bad)">ha vuelto a escribir</b>':''}</div>
-        <div class="s"><b>${esc(i.asunto||'(sin asunto)')}</b>${i.que?' — '+esc(i.que):''}</div></button>`).join(''):'<p class="empty">Nada sin atender 👍</p>';
-      L.querySelectorAll('[data-k]').forEach(b=>b.onclick=()=>verSeg(it.find(x=>x.clave===b.dataset.k)));
+      L.innerHTML=it.length?it.map(i=>tarjeta(i.clave,!i.contestado,esc(i.cliente),
+        `${i.tipo==='C'?'🛒 pide material':'💬 pide precio'} · hace ${i.dias} d${i.contestado?' · ✉️ contestado':''}${i.reabierto?' · <b style="color:var(--bad)">ha vuelto a escribir</b>':''}`,
+        `<b>${esc(i.asunto||'(sin asunto)')}</b>${i.que?' — '+esc(i.que):''}`)).join(''):'<p class="empty">Nada sin atender 👍</p>';
+      engancharLista(k=>verSeg(it.find(x=>x.clave===k)));
     }else{CP=await api('/api/correo?estado=pendientes');
-      L.innerHTML=CP.length?CP.map(m=>`<button class="card it ${m.urgencia==='alta'?'urg':''}" data-i="${esc(m.id)}"><div class="t">${esc(m.nombre||m.de)}</div>
-        <div class="mu">${esc(({pedido:'🛒 Pedido',presupuesto:'💬 Presupuesto',copia_factura:'🧾 Copia factura'})[m.clase]||m.clase||'')} · ${esc((m.fecha||'').slice(0,16))}${m.respondido?' · ✉️ contestado':''}</div>
-        <div class="s"><b>${esc(m.asunto||'')}</b>${m.resumen?' — '+esc(m.resumen):''}</div></button>`).join(''):'<p class="empty">Nada pendiente en pedidos@ 👍</p>';
-      L.querySelectorAll('[data-i]').forEach(b=>b.onclick=()=>verPed(b.dataset.i));
+      L.innerHTML=CP.length?CP.map(m=>tarjeta(m.id,m.urgencia==='alta',esc(m.nombre||m.de),
+        `${esc(({pedido:'🛒 Pedido',presupuesto:'💬 Presupuesto',copia_factura:'🧾 Copia factura'})[m.clase]||m.clase||'')} · ${esc((m.fecha||'').slice(0,16))}${m.respondido?' · ✉️ contestado':''}`,
+        `<b>${esc(m.asunto||'')}</b>${m.resumen?' — '+esc(m.resumen):''}`)).join(''):'<p class="empty">Nada pendiente en pedidos@ 👍</p>';
+      engancharLista(verPed);
     }
   }catch(e){L.innerHTML=`<p class="empty err">${esc(e.message)}</p>`}
   badges();
 }
+function bloqueAlmacen(){return `<div class="card"><h2>📦 Reenviar a almacén</h2>
+  <textarea id="an" rows="4">${esc(NOTA_ALM)}</textarea><label class="l">Para</label><input id="ap" value="${ALMACEN}" inputmode="email">
+  <div class="btns"><button class="btn" id="as">Reenviar a almacén</button></div><p class="mu">Va con todos los adjuntos, sale desde info@ y el correo queda como hecho.</p></div>`}
+function engancharAlmacen(url,extra){$('#as').onclick=async()=>{const para=$('#ap').value.trim();if(!confirm('¿Reenviar este correo a '+para+'?'))return;
+  $('#as').disabled=true;try{await post(url,Object.assign({para,nota:$('#an').value},extra||{}));toast('✅ Reenviado a almacén');setTimeout(()=>correo(),700)}
+  catch(e){toast('❌ '+e.message);$('#as').disabled=false}}}
 const RAP=[['Recibido','Hola,\n\nRecibido, gracias. Te lo preparamos y te decimos algo en breve.'],['Te llamo','Hola,\n\nAhora mismo estoy fuera; en cuanto llegue te llamo y lo vemos.'],['Faltan datos','Hola,\n\nPara prepararlo necesitamos que nos indiques cantidades, medidas/formato y plazo de entrega.\n\nGracias.']];
-async function verSeg(it){setTit(it.cliente,()=>correo());$('#nav').hidden=true;window.scrollTo(0,0);
+async function verSeg(it){setTit(it.cliente,()=>correo());SEL.clear();barraSel();$('#nav').hidden=true;window.scrollTo(0,0);
   V.innerHTML='<p class="empty">Cargando correo…</p>';
   let H=[];try{H=await api('/api/seg/hilo?mid='+encodeURIComponent(it.mid))}catch(e){V.innerHTML=`<p class="empty err">${esc(e.message)}</p>`;return}
   const firma=(()=>{try{return localStorage.getItem('pf_firma')}catch(_){}})()||'Un saludo,\nJuan\nFolder Castellón\nWhatsApp 673 10 96 93 · www.foldercastellon.com';
-  V.innerHTML=`<div class="card"><div class="mu">${esc(it.de)} · en ${esc(it.cuenta)}</div><div style="font-weight:700;font-size:19px;margin:4px 0">${esc(it.asunto||'')}</div>
+  V.innerHTML=`<div class="btns" style="margin:0 0 12px"><button class="btn sec" id="hc">✓ Hecho</button><button class="btn sec" id="rm">⏰ Mañana</button><button class="btn sec" id="ar">🗄️ Archivar</button></div>
+   <div class="card"><div class="mu">${esc(it.de)} · en ${esc(it.cuenta)}</div><div style="font-weight:700;font-size:19px;margin:4px 0">${esc(it.asunto||'')}</div>
     ${H.map(m=>`<div class="msg ${m.enviado?'env':''}"><div class="mu"><b>${m.enviado?'➡️ Nosotros':esc(m.nombre||m.de)}</b> · ${esc(m.fecha)}</div>${esc(m.texto||'(sin texto)')}
       ${m.adjuntos.length?'<div style="margin-top:6px">'+m.adjuntos.map((a,k)=>`<a target="_blank" href="/api/seg/adjunto?mid=${encodeURIComponent(m.id)}&i=${k}">📎 ${esc(a)}</a>`).join('<br>')+'</div>':''}</div>`).join('')}</div>
-   <div class="card"><h2>Responder</h2><div class="chips">${RAP.map((r,k)=>`<button data-r="${k}">${esc(r[0])}</button>`).join('')}</div>
+   <div class="card"><h2>Responder al cliente</h2><div class="chips">${RAP.map((r,k)=>`<button data-r="${k}">${esc(r[0])}</button>`).join('')}</div>
     <textarea id="rt" rows="6" placeholder="Escribe la respuesta…"></textarea><label class="l">Para</label><input id="rp" value="${esc(it.de)}" inputmode="email">
     <div class="btns"><button class="btn" id="rs">Enviar</button></div><p class="mu">Sale desde ${esc(it.cuenta)}, en el mismo hilo, con tu firma.</p></div>
-   <div class="btns"><button class="btn sec" id="hc">✓ Hecho</button><button class="btn sec" id="rm">⏰ Mañana</button><button class="btn sec" id="ar">🗄️ Archivar</button></div>`;
+   ${bloqueAlmacen()}`;
   V.querySelectorAll('[data-r]').forEach(b=>b.onclick=()=>{$('#rt').value=RAP[+b.dataset.r][1];$('#rt').focus()});
   $('#rs').onclick=async()=>{const t=$('#rt').value.trim();if(!t)return toast('Escribe la respuesta');if(!confirm('¿Enviar la respuesta a '+$('#rp').value+'?'))return;
     const fd=new FormData();fd.set('mid',it.ultimo_id||it.mid);fd.set('para',$('#rp').value.trim());fd.set('cuenta',it.cuenta);
     fd.set('asunto',/^\s*re\s*:/i.test(it.asunto||'')?it.asunto:'Re: '+(it.asunto||''));fd.set('texto',t+'\n\n'+firma);
     $('#rs').disabled=true;try{const r=await fetch('/api/seg/responder',{method:'POST',body:fd,credentials:'same-origin'});const j=await r.json().catch(()=>({}));
       if(!r.ok)throw new Error(j.detail||'Error '+r.status);toast('✅ Enviado');setTimeout(()=>correo(),900)}catch(e){toast('❌ '+e.message);$('#rs').disabled=false}};
-  const marca=async(estado,extra)=>{try{await post('/api/seg/marca',Object.assign({claves:[it.clave],estado},extra||{}));toast('Hecho');correo()}catch(e){toast(e.message)}};
+  engancharAlmacen('/api/seg/reenviar',{mid:it.ultimo_id||it.mid,clave:it.clave});
+  const marca=(estado,extra)=>{post('/api/seg/marca',Object.assign({claves:[it.clave],estado},extra||{})).catch(e=>toast('❌ '+e.message));toast('Hecho');correo()};
   $('#hc').onclick=()=>marca('hecho');$('#ar').onclick=()=>marca('archivado');
   $('#rm').onclick=()=>{const d=new Date(Date.now()+864e5);marca('recordar',{recordar:d.toISOString().slice(0,10)})};
 }
-async function verPed(id){setTit('Pedidos@',()=>correo());$('#nav').hidden=true;window.scrollTo(0,0);V.innerHTML='<p class="empty">Cargando…</p>';
+async function verPed(id){setTit('Pedidos@',()=>correo());SEL.clear();barraSel();$('#nav').hidden=true;window.scrollTo(0,0);V.innerHTML='<p class="empty">Cargando…</p>';
   let m;try{m=await api('/api/correo/'+encodeURIComponent(id))}catch(e){V.innerHTML=`<p class="empty err">${esc(e.message)}</p>`;return}
   const re=/^\s*re\s*:/i.test(m.asunto||'')?m.asunto:'Re: '+(m.asunto||'');
-  V.innerHTML=`<div class="card"><div class="t" style="font-weight:700;font-size:20px">${esc(m.nombre||m.de)}</div><div class="mu">${esc(m.de)} · ${esc((m.fecha||'').slice(0,16))}</div>
+  V.innerHTML=`<div class="btns" style="margin:0 0 12px"><button class="btn sec" id="hc">✓ Hecho</button><button class="btn sec" id="rm">⏰ Mañana</button></div>
+   <div class="card"><div class="t" style="font-weight:700;font-size:20px">${esc(m.nombre||m.de)}</div><div class="mu">${esc(m.de)} · ${esc((m.fecha||'').slice(0,16))}</div>
     <div style="font-weight:700;margin:8px 0">${esc(m.asunto||'')}</div>${m.que_hacer?`<div class="pill p-wa" style="white-space:normal">👉 ${esc(m.que_hacer)}</div>`:''}
     <div class="msg">${esc(m.texto||'')}</div>${(m.adjuntos||[]).map(a=>`<a target="_blank" href="/api/correo/${encodeURIComponent(m.id)}/adjunto/${a.i}">📎 ${esc(a.nombre)}</a>`).join('<br>')}
     ${m.respondido?`<p class="mu">✉️ ${esc(typeof m.respondido==='string'?m.respondido:'Ya se le ha contestado')}</p>`:''}</div>
-   <div class="btns"><a class="btn" style="text-align:center;text-decoration:none" href="mailto:${encodeURIComponent(m.de)}?subject=${encodeURIComponent(re)}">↩️ Responder</a></div>
-   <div class="btns"><button class="btn sec" id="hc">✓ Hecho</button><button class="btn sec" id="rm">⏰ Mañana</button></div>
-   <p class="mu">Para meterlo como pedido, hazlo desde el panel del ordenador o pásaselo a almacén.</p>`;
-  const est=async(e,x)=>{try{await post('/api/correo/'+encodeURIComponent(id)+'/estado',Object.assign({estado:e},x||{}));toast('Hecho');correo()}catch(er){toast(er.message)}};
+   <div class="btns"><a class="btn" style="text-align:center;text-decoration:none" href="mailto:${encodeURIComponent(m.de)}?subject=${encodeURIComponent(re)}">↩️ Responder al cliente</a></div>
+   ${bloqueAlmacen()}`;
+  engancharAlmacen('/api/correo/'+encodeURIComponent(id)+'/reenviar');
+  const est=(e,x)=>{post('/api/correo/'+encodeURIComponent(id)+'/estado',Object.assign({estado:e},x||{})).catch(er=>toast('❌ '+er.message));toast('Hecho');correo()};
   $('#hc').onclick=()=>est('hecho');$('#rm').onclick=()=>est('recordar',{recordar:new Date(Date.now()+864e5).toISOString().slice(0,10)});
 }
 

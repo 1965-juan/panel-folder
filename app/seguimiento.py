@@ -876,6 +876,60 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard, es_admin):
                 n += 1
         raise HTTPException(404, "No está ese adjunto")
 
+    @app.post("/api/seg/reenviar")
+    async def seg_reenviar(request: Request):
+        """{mid, clave?, para, nota}: reenvía el correo (con sus adjuntos) — p. ej. a almacén — desde info@ y lo deja como hecho."""
+        u = solo_admin(request)
+        from email.message import EmailMessage
+        from email.utils import formatdate, make_msgid, formataddr
+        b = await request.json()
+        para = (b.get("para") or "").strip()
+        if not re.fullmatch(r"[\w.+\-]+@[\w\-]+\.[\w.\-]+", para):
+            raise HTTPException(400, "Revisa el correo del destinatario")
+        with con() as c:
+            o = c.execute("SELECT * FROM hist WHERE id=?", (b.get("mid") or "",)).fetchone()
+        if not o:
+            raise HTTPException(404, "No encuentro el correo original")
+        cuentas = leer_cuentas()
+        cta = next((x for x in cuentas if x["usuario"].lower() == "info@foldercastellon.es"), None) or next((x for x in cuentas if x["usuario"] == o["cuenta"]), None)
+        if not cta:
+            raise HTTPException(400, "No hay cuenta para enviar")
+        orig = mensaje_entero(o["id"])
+        msg = EmailMessage()
+        msg["From"] = formataddr(("Folder Castellón", cta["usuario"]))
+        msg["To"] = para
+        msg["Subject"] = "Fwd: " + re.sub(r"^\s*(fwd?|rv)\s*:\s*", "", o["asunto"] or "", flags=re.I)
+        msg["Date"] = formatdate(localtime=True)
+        msg["Message-ID"] = make_msgid(domain=dominio(cta["usuario"]))
+        cuando = dt.datetime.fromtimestamp(o["ts"]).strftime("%d/%m/%Y %H:%M")
+        cuerpo = (o["texto"] or "").replace("[mensaje citado]", "").strip()
+        msg.set_content(((b.get("nota") or "").strip() + "\n\n" if (b.get("nota") or "").strip() else "") +
+                        f"---------- Mensaje reenviado ----------\nDe: {o['nombre'] or ''} <{o['de']}>\nFecha: {cuando}\nAsunto: {o['asunto'] or ''}\nPara: {o['cuenta']}\n\n{cuerpo}\n")
+        adj = []
+        for part in orig.walk():
+            if part.is_multipart():
+                continue
+            fn = part.get_filename()
+            if fn or part.get_content_disposition() == "attachment":
+                datos = part.get_payload(decode=True) or b""
+                if datos:
+                    tipo = (part.get_content_type() or "application/octet-stream").split("/", 1)
+                    msg.add_attachment(datos, maintype=tipo[0], subtype=tipo[1] if len(tipo) > 1 else "octet-stream", filename=dec(fn) or "adjunto")
+                    adj.append(dec(fn) or "adjunto")
+        enviar_smtp(cta, msg)
+        try:
+            M, _ = abrir_imap(cta["usuario"])
+            env = next((cp for cp, e in carpetas_de(M) if e), None)
+            if env:
+                M.append(f'"{env}"' if " " in env else env, "(\\Seen)", imaplib.Time2Internaldate(time.time()), msg.as_bytes())
+            M.logout()
+        except Exception:
+            pass
+        if b.get("clave"):
+            with lock, con() as c:
+                c.execute("INSERT OR REPLACE INTO marcas VALUES (?,?,?,?,?,?)", (b["clave"], "hecho", "", f"Reenviado a {para}", u, time.time()))
+        return {"ok": True, "adjuntos": adj}
+
     @app.post("/api/seg/a_compras")
     async def seg_a_compras(request: Request):
         """{clave, mid, nombre?}: los PDF del correo pasan a la bandeja de Compras como factura (se leen y se crea el borrador) y el correo queda hecho."""

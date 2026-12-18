@@ -467,6 +467,42 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard):
         return Response((carpeta / a["fichero"]).read_bytes(), media_type=a.get("mime") or "application/octet-stream",
                         headers={"Content-Disposition": f'inline; filename="{a["nombre"]}"'})
 
+    @app.post("/api/correo/{mid}/reenviar")
+    async def reenviar(mid: str, request: Request):
+        """{para, nota}: reenvía un correo de pedidos@ (con sus adjuntos) desde info@ — p. ej. a almacén — y lo deja como hecho."""
+        import html as _h
+        u = current_user(request)
+        b = await request.json()
+        para = (b.get("para") or "").strip()
+        if not re.fullmatch(r"[\w.+\-]+@[\w\-]+\.[\w.\-]+", para):
+            raise HTTPException(400, "Revisa el correo del destinatario")
+        with con() as c:
+            m = c.execute("SELECT * FROM mensajes WHERE id=?", (mid,)).fetchone()
+        if not m:
+            raise HTTPException(404)
+        att = []
+        for a in json.loads(m["adjuntos"] or "[]"):
+            try:
+                datos = (carpeta / a["fichero"]).read_bytes()
+                r = odoo.call("ir.attachment", "create", [DISTRI], vals_list=[{"name": a["nombre"], "datas": base64.b64encode(datos).decode(),
+                                                                             "mimetype": a.get("mime") or "application/octet-stream"}])
+                att.append(r[0] if isinstance(r, list) else r)
+            except Exception:
+                pass
+        nota = (b.get("nota") or "").strip()
+        cuerpo = ((f"<p>{_h.escape(nota).replace(chr(10), '<br>')}</p>" if nota else "") +
+                  f"<p style='color:#666'>---------- Mensaje reenviado ----------<br>De: {_h.escape(m['nombre'] or '')} &lt;{_h.escape(m['de'] or '')}&gt;<br>"
+                  f"Fecha: {_h.escape(m['fecha'] or '')}<br>Asunto: {_h.escape(m['asunto'] or '')}<br>Para: {_h.escape(m['cuenta'] or '')}</p>"
+                  f"<div>{_h.escape(m['texto'] or '').replace(chr(10), '<br>')}</div>")
+        vals = {"subject": "Fwd: " + re.sub(r"^\s*(fwd?|rv)\s*:\s*", "", m["asunto"] or "", flags=re.I), "email_from": "Folder Castellón <info@foldercastellon.es>",
+                "reply_to": "info@foldercastellon.es", "email_to": para, "body_html": cuerpo, "auto_delete": False, "attachment_ids": [[6, 0, att]]}
+        r = odoo.call("mail.mail", "create", [DISTRI], vals_list=[vals])
+        r = r[0] if isinstance(r, list) else r
+        odoo.call("mail.mail", "send", [DISTRI], ids=[r])
+        with lock, con() as c:
+            c.execute("UPDATE mensajes SET estado='hecho', usuario=? WHERE id=?", (u, mid))
+        return {"ok": True, "adjuntos": len(att)}
+
     @app.post("/api/correo/{mid}/estado")
     async def estado(mid: str, request: Request):
         u = current_user(request)
