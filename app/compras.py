@@ -1266,10 +1266,11 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard, es_admin, de
             cp = json.loads(_doc(did)["compra"] or "{}")
             pk = odoo.search_read("stock.picking", [("purchase_id", "=", cp.get("pedido_id")), ("state", "in", ["assigned", "confirmed", "waiting"])], ["name"],
                                   company_ids=TODAS) if cp.get("pedido_id") else []
-            t = (f"✅ Cuadrado con {cp.get('pedido')}: pendiente de que almacén cuente lo que llega y lo reciba (Recepciones → {', '.join(x['name'] for x in pk)})"
-                 if pk else f"✅ Cuadrado con {cp.get('pedido')}")
+            # sin ✅: almacén lo leía como «ya recibido». Aún NO está recibido: falta que lo cuenten y pulsen Recibir
+            t = (f"⏳ SIN RECIBIR · falta contar el material y pulsar Recibir en {', '.join(x['name'] for x in pk)} (ya está cruzado con el pedido {cp.get('pedido')})"
+                 if pk else f"Cruzado con el pedido {cp.get('pedido')}")
         except Exception:
-            t = "✅ Cuadrado: pendiente de que almacén lo reciba en Recepciones"
+            t = "⏳ SIN RECIBIR · falta contar el material y pulsar Recibir en Recepciones"
         with lock, con() as c:
             c.execute("UPDATE docs SET nota=? WHERE id=?", (t[:300], did))
 

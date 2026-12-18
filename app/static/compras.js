@@ -293,7 +293,8 @@ async function coRec() {
     $('#co-albs').innerHTML = albs.length ? '' : '<p class="empty">No hay albaranes esperando. Súbelos en "Subir PDF".</p>';
     albs.forEach(a => {
       const d = document.createElement('div'); d.className = 'co-alb' + (CO_ALB && CO_ALB.id === a.id ? ' on' : '');
-      const nt = a.nota || '', aviso = /^(NO HACE FALTA|YA RECIBIDO)/.test(nt);
+      const nt = (a.nota || '').replace(/^✅ Cuadrado con (\S+): pendiente de que almacén cuente lo que llega y lo reciba \(Recepciones → ([^)]+)\)/, '⏳ SIN RECIBIR · falta contar el material y pulsar Recibir en $2 (ya está cruzado con el pedido $1)'),
+        aviso = /^(NO HACE FALTA|YA RECIBIDO)/.test(nt);
       d.innerHTML = `<span class="ic">${aviso ? '⚠️' : '📦'}</span><div><b></b><small class="muted">${hora(a.subido)} · ${escH(a.usuario)}</small>${nt ? `<br><small style="color:${aviso ? '#c92a2a' : '#8a5a00'};font-weight:${aviso ? 600 : 400}">${escH(nt)}</small>` : ''}</div>
         <a class="lnk" target="_blank" rel="noopener" href="/api/compras/pdf/${a.id}">Ver</a><button class="lnk sel">${CO_ALB && CO_ALB.id === a.id ? 'Elegido ✓' : 'Recibir con este'}</button><button class="lnk del" title="Descartar">×</button>`;
       d.querySelector('b').textContent = a.nombre;
