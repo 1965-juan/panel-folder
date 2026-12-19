@@ -1080,6 +1080,32 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard, es_admin):
         return items
     app.state.seg_con_llamadas = con_llamadas
 
+    def copia_enviados(asunto, para, html, adjuntos=(), cuenta="info@foldercastellon.es"):
+        """Correos que salen por Odoo: deja una copia en Enviados de la cuenta (para verlos en Spark). Si falla, no pasa nada."""
+        from email.message import EmailMessage
+        from email.utils import formatdate, make_msgid
+        try:
+            msg = EmailMessage()
+            msg["From"] = f"Folder Castellón <{cuenta}>"
+            msg["To"] = para
+            msg["Subject"] = asunto
+            msg["Date"] = formatdate(localtime=True)
+            msg["Message-ID"] = make_msgid(domain=cuenta.split("@")[1])
+            msg.set_content(re.sub(r"<[^>]+>", "", html.replace("<br>", "\n").replace("</p>", "\n\n")).strip())
+            msg.add_alternative(html, subtype="html")
+            for nom, datos in adjuntos:
+                msg.add_attachment(datos, maintype="application", subtype="octet-stream", filename=nom)
+            M, _ = abrir_imap(cuenta)
+            env = next((cp for cp, e in carpetas_de(M) if e), None)
+            if env:
+                M.append(f'"{env}"' if " " in env else env, "(\\Seen)", imaplib.Time2Internaldate(time.time()), msg.as_bytes())
+            M.logout()
+            return bool(env)
+        except Exception as e:
+            print("[seguimiento] copia en Enviados:", e, flush=True)
+            return False
+    app.state.seg_copia_enviados = copia_enviados
+
     TXT_ACUSE = {
         "pedido": ("pedido", "Lo estamos preparando y le avisaremos cuando esté listo."),
         "presupuesto": ("solicitud de presupuesto", "En breve le enviaremos el presupuesto."),

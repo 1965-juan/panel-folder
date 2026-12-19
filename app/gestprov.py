@@ -447,6 +447,9 @@ def setup(app, *, odoo, data_dir, current_user, es_admin):
                                                                         **({"attachment_ids": [[6, 0, adj]]} if adj else {})}])
             odoo.call("mail.mail", "send", [INGRAF], ids=[r[0] if isinstance(r, list) else r])
             res = {"ok": True, "enviado": em}
+            ce = getattr(app.state, "seg_copia_enviados", None)
+            if ce:
+                threading.Thread(target=ce, args=(f"Petición de precio {x['ref']} · Folder Castellón", em, html, [(p.name, p.read_bytes()) for p in ficheros_de(gid)]), daemon=True).start()
         else:
             tel = re.sub(r"\D", "", pv.get("telefono") or "")
             if not tel:
