@@ -76,7 +76,7 @@ function tpPinta() {
   tpCorreo();
   $('#tp-tol').onchange = async e => { try { await jpost('/api/compras/tablero/tolerancia', { euros: e.target.value }); TP.tolerancia = +e.target.value; tpCalc(); } catch (er) { alertBox(er.message); } };
   const sel = TP_FAC && TP.proveedores.find(p => p.facturas.some(f => f.id === TP_FAC));
-  if (sel && $('#tp-det')) { TP_SEL = sel.id; tpEventos(sel); tpEventosContab(); }
+  if (sel && $('#tp-det')) { TP_SEL = sel.id; tpEventos(sel); tpEventosContab(); ['#tp-gasto', '#tp-sc'].forEach(k => { const x = $(k); if (x) x.hidden = true; }); }   // esas opciones ya están en la fila
   tpEventosGastos();
   tpEventosOk(box);
   box.querySelectorAll('.tp-pas2').forEach(x => x.onclick = async e => { e.preventDefault();
