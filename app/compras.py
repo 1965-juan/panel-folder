@@ -2743,6 +2743,8 @@ th{{background:#f6f1fb}}tr.mal td{{background:#fdecea}}ul{{margin:4px 0;padding-
             gastos, sin_prov, por_ok = [], [], []
             for f in fac:
                 mk = marcas.get(f["id"]) or {}
+                if mk.get("tipo") == "quitada":   # quitada de la lista a mano (ya hecha por otro lado, etc.)
+                    continue
                 base, fuente = base_de_factura(f["id"], f["amount_untaxed"])
                 sg = -1 if f["move_type"] == "in_refund" else 1
                 x = {"id": f["id"], "numero": f.get("ref") or "", "fecha": f.get("invoice_date") or "", "vence": f.get("invoice_date_due") or "",
@@ -2976,6 +2978,23 @@ th{{background:#f6f1fb}}tr.mal td{{background:#fdecea}}ul{{margin:4px 0;padding-
             t = odoo.search_read("account.move", [("id", "=", nuevo)], ["amount_untaxed", "amount_total"], company_ids=TODAS)[0]
             return {"ok": True, "factura_id": nuevo, "ajuste": ajuste, "base": t["amount_untaxed"], "total": t["amount_total"], "pedido": res.get("pedido")}
         return guard(run)
+
+    @app.post("/api/compras/tablero/quitar")
+    async def tablero_quitar(request: Request):
+        """{factura_id, motivo}: deja de salir en la lista sin tocarla en Odoo (sigue en «Pendiente OK Juan», Mayte no la ve)."""
+        u, _ = ctx(request, "all")
+        b = await request.json()
+        mid = int(b.get("factura_id") or 0)
+        motivo = (b.get("motivo") or "").strip()[:200] or "Quitada de la lista"
+        with lock, con() as c:
+            c.execute("INSERT OR REPLACE INTO factura_marcas VALUES (?,?,?,?,?)", (mid, "quitada", u, time.time(), motivo))
+        try:
+            m = odoo.search_read("account.move", [("id", "=", mid)], ["company_id"], company_ids=TODAS)[0]
+            odoo.call("account.move", "message_post", [m["company_id"][0]], ids=[mid], body=f"Quitada de la lista del panel por {u}: {motivo}",
+                      message_type="comment", subtype_xmlid="mail.mt_note")
+        except Exception:
+            pass
+        return {"ok": True}
 
     @app.post("/api/compras/tablero/no_nuestra")
     async def tablero_no_nuestra(request: Request):

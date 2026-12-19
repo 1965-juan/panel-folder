@@ -71,7 +71,11 @@ async function coDocs() {
   clearTimeout(CO_BJ_T);
   let l;
   try { l = await api(`/api/compras/bandeja?company=${company}`); } catch (e) { showErr(e.message); return; }
-  const pend = l.filter(x => !['terminado', 'sin_factura'].includes(x.paso)), fin = l.filter(x => x.paso === 'terminado'), esp = l.filter(x => x.paso === 'sin_factura');
+  // las facturas ya metidas en Odoo se deciden en ⚖️ Cuadre (una sola lista); aquí solo lo que aún se está leyendo o le falta el proveedor
+  const enCuadre = x => x.tipo === 'factura' && x.odoo_id && x.paso !== 'leyendo' && !(x.acciones || []).includes('proveedor') && !/proveedor/i.test(x.aviso || '');
+  const pend = l.filter(x => !['terminado', 'sin_factura'].includes(x.paso) && !enCuadre(x)), fin = l.filter(x => x.paso === 'terminado'), esp = l.filter(x => x.paso === 'sin_factura');
+  const nCua = l.filter(x => !['terminado', 'sin_factura'].includes(x.paso) && enCuadre(x)).length;
+  if ($('#bj-esp')) $('#bj-esp').hidden = true;   // los albaranes esperando factura están en ⚖️ Cuadre
   const n = k => pend.filter(x => x.paso === k).length;
   $('#bj-res').textContent = (pend.length ? `${n('pendiente')} por hacer${n('espera') ? ' · ' + n('espera') + ' esperando almacén' : ''}${n('leyendo') ? ' · ' + n('leyendo') + ' leyendo' : ''}` : 'Nada por hacer') + ` · ${esp.length} albaranes esperando su factura`;
   const eu2 = v => v || v === 0 ? eur(+v) : '';
@@ -97,7 +101,7 @@ async function coDocs() {
         ${(x.acciones || []).includes('descartar') ? '' : '<button class="lnk del" data-a="descartar">🗑 Eliminar</button>'}
         ${x.odoo_id ? `<a class="lnk" target="_blank" rel="noopener" href="${ODOO}/odoo/action-account.action_move_in_invoice_type/${x.odoo_id}">Abrir en Odoo</a>` : ''}</div></div>`;
   };
-  $('#co-docs').innerHTML = pend.length ? pend.map(card).join('') : '<p class="empty">No hay nada pendiente. Arrastra arriba los PDF de albaranes o facturas.</p>';
+  $('#co-docs').innerHTML = (nCua ? `<p class="muted">🧾 ${nCua} factura(s) ya leída(s): se deciden en <a href="#" onclick="coTab('cua');return false">⚖️ Cuadre por proveedor</a>.</p>` : '') + (pend.length ? pend.map(card).join('') : '<p class="empty">No hay nada pendiente. Arrastra arriba los PDF de albaranes o facturas.</p>');
   $('#bj-nfin').textContent = fin.length; $('#bj-fin-l').innerHTML = fin.map(card).join('');
   api('/api/compras/corte').then(c => { const t = $('#bj-corte-t'); if (t) t.textContent = c.fecha ? `Se ocultan los anteriores al ${coDate(c.fecha)}${c.ocultos ? ' y ' + c.ocultos + ' quitados a mano' : ''}` : (c.ocultos ? c.ocultos + ' quitados a mano' : ''); }).catch(() => { });
   $('#bj-nesp').textContent = esp.length; $('#bj-esp-l').innerHTML = esp.length ? esp.map(card).join('') : '<p class="empty">Ninguno</p>';
@@ -449,7 +453,7 @@ async function coFac() {
   const ok = listas.filter(x => x.estado === 'ok'), dif = listas.filter(x => x.estado !== 'ok');
   $('#kf-o').textContent = ok.length; $('#kf-d').textContent = dif.length; $('#kf-e').textContent = esp.length; $('#kf-en').textContent = esp.length;
   $('#kf-oe').textContent = eur(ok.reduce((a, x) => a + x.total, 0));
-  $('#kf-esp').hidden = !esp.length;
+  $('#kf-esp').hidden = true;   // lo que aún no has decidido no se enseña aquí: solo en ⚖️ Cuadre
   $('#kf-esp-l').innerHTML = (ADMIN ? '<p><button class="ac-go" onclick="coTab(\'cua\')">⚖️ Ir al Cuadre por proveedor</button></p>' : '<p class="muted">Las está cuadrando el administrador. En cuanto las valide aparecerán arriba para contabilizar.</p>')
     + esp.map(x => `<div class="fac-esp-r"><b>${escH(x.proveedor || 'Sin proveedor')}</b> · ${x.numero ? 'Nº ' + escH(x.numero) : '<i>sin nº</i>'} · ${coDate(x.fecha) || ''} · <b>${eur(x.total)}</b>
       ${x.pdf ? ` · <a class="lnk" target="_blank" rel="noopener" href="${ODOO}/web/content/${x.pdf}">PDF</a>` : ''}</div>`).join('');
