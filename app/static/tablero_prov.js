@@ -38,6 +38,7 @@ function tpPinta() {
       ? `<span style="position:relative"><input class="tp-spq" placeholder="¿De quién es? Buscar proveedor…" style="width:240px"><span class="tp-sps" style="position:absolute;left:0;top:100%;background:#fff;border:1px solid #ddd;border-radius:6px;z-index:5;min-width:260px"></span></span>`
       : `${f.cuadrada ? `<button class="btn tp-okv" style="background:#2b8a3e;color:#fff">✓ Cuadrada · OK → Mayte</button>`
           : `<button class="btn tp-okc" data-p="${provDe[f.id] || ''}" ${nalb ? '' : 'disabled title="Este proveedor no tiene albaranes pendientes"'}>📦 Cuadrar con albaranes${nalb ? ` (${nalb})` : ''}</button>`}
+         <button class="btn tp-ocp" title="Lee la factura y la cruza con los pedidos de compra abiertos del proveedor (como un albarán): dice qué estaba pedido y qué no">🔍 Comprobar con pedidos</button>
          <button class="btn tp-osc">🛒 Compra sin albarán</button><button class="btn tp-ogs">🧾 Gasto</button>`;
     return `<div class="tp-ok ${f.sinprov ? 'tp-sp' : ''}" data-f="${f.id}" style="background:#fff;border:1px solid #e4e1da;border-left:5px solid ${f.cuadrada ? '#2b8a3e' : f.sinprov ? '#c92a2a' : '#e8590c'};border-radius:8px;padding:8px 10px">
       <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
@@ -103,6 +104,12 @@ function tpEventosOk(box) {
     for (const b of bs) { try { await jpost(`/api/compras/facturas/${+b.closest('.tp-ok').dataset.f}/marcar`, { tipo: 'validada' }); tpQuitaOk(+b.closest('.tp-ok').dataset.f); } catch (e) { alertBox(e.message); } }
     all.textContent = '✓ Pasadas a Mayte';
   };
+  box.querySelectorAll('.tp-ocp').forEach(b => b.onclick = async () => {
+    b.disabled = true; const t = b.textContent; b.textContent = 'Abriendo…';
+    try { const r = await jpost(`/api/compras/facturas/${fid(b)}/doc`, {}); await coPasar(r.id); }
+    catch (e) { alertBox(e.message); }
+    b.disabled = false; b.textContent = t;
+  });
   box.querySelectorAll('.tp-osc').forEach(b => b.onclick = async () => {
     b.disabled = true;
     try { await jpost('/api/compras/tablero/sin_cruzar', { factura_id: fid(b), vence: vence(b), motivo: 'Compra sin albarán', pedido_ids: [] }); tpQuitaOk(fid(b)); } catch (e) { alertBox(e.message); b.disabled = false; }

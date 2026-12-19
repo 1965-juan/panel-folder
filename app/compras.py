@@ -2979,6 +2979,32 @@ th{{background:#f6f1fb}}tr.mal td{{background:#fdecea}}ul{{margin:4px 0;padding-
             return {"ok": True, "factura_id": nuevo, "ajuste": ajuste, "base": t["amount_untaxed"], "total": t["amount_total"], "pedido": res.get("pedido")}
         return guard(run)
 
+    @app.post("/api/compras/facturas/{mid}/doc")
+    def factura_doc(mid: int, request: Request):
+        """El documento del panel de esta factura (para cruzarla con el pedido de compra). Si entró por otra vía, se crea con su PDF de Odoo."""
+        u, _ = ctx(request, "all")
+        with con() as c:
+            r = c.execute("SELECT id FROM docs WHERE odoo_model='account.move' AND odoo_id=? AND estado!='descartado' ORDER BY subido DESC LIMIT 1", (mid,)).fetchone()
+        if r:
+            return {"id": r["id"]}
+
+        def run():
+            m = odoo.search_read("account.move", [("id", "=", mid)], ["company_id", "ref", "partner_id"], company_ids=TODAS)
+            if not m:
+                raise HTTPException(404, "No encuentro la factura")
+            at = odoo.search_read("ir.attachment", [("res_model", "=", "account.move"), ("res_id", "=", mid), ("mimetype", "=", "application/pdf")],
+                                  ["name", "datas"], company_ids=TODAS, limit=1)
+            if not at:
+                raise HTTPException(400, "La factura no tiene PDF en Odoo: no se puede leer")
+            did = secrets.token_hex(8)
+            carpeta.mkdir(parents=True, exist_ok=True)
+            (carpeta / f"{did}.pdf").write_bytes(base64.b64decode(at[0]["datas"]))
+            with lock, con() as c:
+                c.execute("INSERT INTO docs (id, tipo, nombre, fichero, empresa, subido, usuario, estado, odoo_model, odoo_id, nota) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                          (did, "factura", at[0]["name"] or "factura.pdf", f"{did}.pdf", m[0]["company_id"][0], time.time(), u, "en_odoo", "account.move", mid, None))
+            return {"id": did}
+        return guard(run)
+
     @app.post("/api/compras/tablero/quitar")
     async def tablero_quitar(request: Request):
         """{factura_id, motivo}: deja de salir en la lista sin tocarla en Odoo (sigue en «Pendiente OK Juan», Mayte no la ve)."""
