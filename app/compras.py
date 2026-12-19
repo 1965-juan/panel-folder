@@ -983,6 +983,26 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard, es_admin, de
                         "iva": _iva_de(l), "product_id": pid, "producto": nom, "como": como, "ia": l.get("ia"),
                         "po_line": pl["id"] if pl else None, "pedido_cant": pl["product_qty"] if pl else None,
                         "pedido_precio": pl["price_unit"] if pl else None, "pedido_dto": pl.get("discount") if pl else None})
+        # líneas sin identificar frente a lo pedido que no ha casado: si la ref del proveedor sale en el nombre del artículo,
+        # o coincide la cantidad y el precio neto (con descuento) se parece, es ese artículo
+        for o in out:
+            if o["product_id"]:
+                continue
+            libres = [x for x in pls if x.get("product_id") and x["id"] not in usados]
+            if not libres:
+                break
+            ref = re.sub(r"^0+", "", o["ref"] or "")
+            neto = o["precio"] * (1 - (o["descuento"] or 0) / 100)
+            def _pn(x):
+                return (x["price_unit"] or 0) * (1 - (x.get("discount") or 0) / 100)
+            pl = next((x for x in libres if len(ref) >= 4 and re.search(r"(?<!\d)0*" + re.escape(ref) + r"(?!\d)", x["product_id"][1] or "")), None)
+            if not pl:
+                cs = [x for x in libres if abs((x["product_qty"] or 0) - o["cantidad"]) < 0.001 and neto and _pn(x) and abs(_pn(x) - neto) / neto <= 0.15]
+                pl = cs[0] if len(cs) == 1 else None
+            if pl:
+                usados.add(pl["id"])
+                o.update(product_id=pl["product_id"][0], producto=pl["product_id"][1], como="lo pedido (misma cantidad y precio)",
+                         po_line=pl["id"], pedido_cant=pl["product_qty"], pedido_precio=pl["price_unit"], pedido_dto=pl.get("discount"))
         info["pedido"] = {"id": po["id"], "name": po["name"], "origen": po.get("origin") or "", "empresa": po["company_id"][0],
                           "lanzado": po.get("state") == "purchase"} if po else None
         info["lineas"] = out
