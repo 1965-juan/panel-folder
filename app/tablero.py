@@ -56,9 +56,13 @@ def setup(app, *, odoo, current_user, scope, guard, odoo_url, data_dir=None):
         return odoo.search_read("purchase.order", dom, ["name", "partner_id", "state", "origin", "amount_untaxed", "date_order", "order_line"],
                                 company_ids=[EMPRESA], order="id")
 
+    def es_pend(p):
+        """Borradores «Pendiente de Pxxxxx»: lo que no vino con un pedido. Van aparte (en rojo, informativo), no se juntan con lo que se acumula."""
+        return p["state"] == "draft" and (p.get("origin") or "").startswith("Pendiente de")
+
     def pedido_de(partner_id):
-        """El pedido en borrador de ese proveedor (el más antiguo); si no hay, se crea."""
-        ps = [p for p in pedidos_abiertos(partner_id) if p["state"] == "draft"] or pedidos_abiertos(partner_id)
+        """El pedido en borrador de ese proveedor (el más antiguo, sin contar los pendientes); si no hay, se crea."""
+        ps = [p for p in pedidos_abiertos(partner_id) if p["state"] == "draft" and not es_pend(p)] or [p for p in pedidos_abiertos(partner_id) if not es_pend(p)]
         if ps:
             return ps[0]["id"]
         r = odoo.call("purchase.order", "create", [EMPRESA], vals_list=[{"partner_id": int(partner_id), "company_id": EMPRESA}])
@@ -96,7 +100,7 @@ def setup(app, *, odoo, current_user, scope, guard, odoo_url, data_dir=None):
 
     def juntar(partner_id):
         """Junta en un solo pedido todos los borradores de un proveedor."""
-        ps = [p for p in pedidos_abiertos(partner_id) if p["state"] == "draft"]
+        ps = [p for p in pedidos_abiertos(partner_id) if p["state"] == "draft" and not es_pend(p)]
         if len(ps) < 2:
             return 0
         dest = ps[0]["id"]
@@ -157,9 +161,13 @@ def setup(app, *, odoo, current_user, scope, guard, odoo_url, data_dir=None):
             cols, lanzados = {}, {}
             for p in pos:
                 k = p["partner_id"][0]
-                col = cols.setdefault(k, {"partner_id": k, "proveedor": p["partner_id"][1], "pedidos": [], "lineas": [], "total": 0, "lanzados": [],
+                col = cols.setdefault(k, {"partner_id": k, "proveedor": p["partner_id"][1], "pedidos": [], "lineas": [], "total": 0, "lanzados": [], "pendientes": [],
                                           "grupo": k in prop, "mismo": prop.get(k) == EMPRESA, "empresa_grupo": prop.get(k)})
-                if p["state"] == "purchase":
+                if es_pend(p):
+                    pz = {"id": p["id"], "nombre": p["name"], "origen": p.get("origin") or "", "fecha": (p.get("date_order") or "")[:10], "lineas": []}
+                    col["pendientes"].append(pz)
+                    lanzados[p["id"]] = pz
+                elif p["state"] == "purchase":
                     lz = {"id": p["id"], "nombre": p["name"], "fecha": (p.get("date_approve") or "")[:10], "recepcion": p.get("receipt_status") or "",
                           "total": round(p.get("amount_untaxed") or 0, 2), "lineas": []}
                     col["lanzados"].append(lz)
@@ -190,6 +198,7 @@ def setup(app, *, odoo, current_user, scope, guard, odoo_url, data_dir=None):
                 c["total"] = round(c["total"], 2)
                 c["lineas"].sort(key=lambda x: x["articulo"].lower())
                 c["lanzados"] = [z for z in c["lanzados"] if z["lineas"]]   # sin nada por llegar: fuera
+                c["pendientes"] = [z for z in c["pendientes"] if z["lineas"]]
                 c["lanzados"].sort(key=lambda x: x["fecha"], reverse=True)
             return {"columnas": out, "odoo_url": odoo_url}
         return guard(run)
@@ -353,9 +362,10 @@ body.sin .s{{display:none}}
                     raise HTTPException(404, "Ese artículo ya no está en el pedido (recarga el tablero)")
                 l = ls[0]
                 orig = odoo.search_read("purchase.order", [("id", "=", l["order_id"][0])], ["state", "partner_id", "origin", "order_line"], company_ids=[EMPRESA])[0]
+                orig.setdefault("origin", orig.get("origin"))
                 if orig["state"] not in ABIERTOS:
                     raise HTTPException(400, "Ese pedido ya está confirmado: no se puede cambiar de proveedor")
-                if orig["partner_id"][0] == partner:
+                if orig["partner_id"][0] == partner and not es_pend(orig):
                     return {"ok": True, "igual": True}
                 if propias().get(partner) == EMPRESA:
                     raise HTTPException(400, "No se le puede pedir a Distriplus a sí misma")

@@ -51,6 +51,15 @@ function tbPinta() {
         <details><summary>ver artículos</summary>${z.lineas.map(l => `<div class="tb-card tb-fija"><b>${escH(l.articulo.replace(/^\[[^\]]*\]\s*/, ''))}</b>
           <div class="tb-cm">${l.ref ? escH(l.ref) + ' · ' : ''}${+l.cantidad} ${escH(l.ud)} · ${eur(l.precio)}${l.recibido ? ` · <b>recibidas ${+l.recibido}</b>` : ''}</div></div>`).join('')}</details>
       </div>`).join('')}
+      ${(c.pendientes || []).map(z => `<div class="tb-pend" style="border:2px solid #e02424;background:#fdf2f2;border-radius:10px;padding:6px 8px;margin-top:8px">
+        <div style="color:#9b1c1c;font-weight:700">⏳ Pendiente: no vino con ${escH(z.origen.replace('Pendiente de ', ''))}</div>
+        <small class="muted">Solo informativo: el proveedor lo debe. Si tarda, arrastra el artículo a otro proveedor, o pásalo al próximo pedido.</small>
+        ${z.lineas.map(l => `<div class="tb-card" draggable="true" data-l="${l.id}" data-p="${c.partner_id}" style="border-color:#f8b4b4">
+          <div class="tb-cn"><b>${escH(l.articulo.replace(/^\[[^\]]*\]\s*/, ''))}</b><button class="tb-x" data-x="${l.id}" title="Ya no hace falta: quitarlo">✕</button></div>
+          <div class="tb-cm">${l.ref ? escH(l.ref) + ' · ' : ''}${+l.cantidad} ${escH(l.ud)} · ${eur(l.precio)}</div>
+          ${l.para ? `<div class="tb-para">para ${escH(l.para)} · <b style="color:#9b1c1c">retraso</b></div>` : ''}
+          <a href="#" class="lnk tb-rp" data-rp="${l.id}" data-p="${c.partner_id}">➕ pedirlo en el próximo pedido</a></div>`).join('')}
+      </div>`).join('')}
     </div>`;
   }).join('') + `<div class="tb-col tb-add"><b>＋ Proveedor</b><input id="tb-np" placeholder="Buscar proveedor…" autocomplete="off"><div id="tb-nps"></div></div>`;
   tbEventos();
@@ -74,6 +83,10 @@ function tbEventos() {
       catch (err) { alertBox(err.message); }
       tbOpen(false);
     };
+  });
+  B.querySelectorAll('.tb-rp').forEach(a => a.onclick = async e => {
+    e.preventDefault();
+    try { await jpost('/api/tablero/mover', { line_id: +a.dataset.rp, partner_id: +a.dataset.p }); tbOpen(false); } catch (err) { alertBox(err.message); }
   });
   B.querySelectorAll('[data-q]').forEach(i => i.onchange = async () => {
     try { await jpost('/api/tablero/cantidad', { line_id: +i.dataset.q, cantidad: i.value }); tbOpen(false); } catch (e) { alertBox(e.message); }

@@ -1243,7 +1243,15 @@ def api_detalle(request: Request, oid: int, company: str = "all"):
                     if falta > 0.001 and (pl.get("partner_id") or [0])[0] not in propias:
                         pend.setdefault(pl["product_id"][0], []).append({"po": pl["order_id"][1], "proveedor": (pl.get("partner_id") or [0, ""])[1],
                                                                          "cantidad": round(falta, 2), "fecha": (pl.get("date_planned") or "")[:10],
-                                                                         "borrador": pl.get("state") not in ("purchase", "done"), "pol": pl["id"]})
+                                                                         "borrador": pl.get("state") not in ("purchase", "done"), "pol": pl["id"], "po_id": pl["order_id"][0]})
+                # los borradores «Pendiente de Pxxxxx» son lo que no vino con su pedido: se enseñan como retraso, no como «sin lanzar»
+                bids = list({x["po_id"] for v in pend.values() for x in v if x["borrador"]})
+                if bids:
+                    ori = {o["id"]: o.get("origin") or "" for o in odoo.search_read("purchase.order", [("id", "in", bids)], ["origin", "date_order"], allowed)}
+                    for v in pend.values():
+                        for x in v:
+                            if x["borrador"] and ori.get(x["po_id"], "").startswith("Pendiente de"):
+                                x["no_vino"] = ori[x["po_id"]].replace("Pendiente de ", "").split(" ")[0]
             except Exception:
                 pass
             for l in lines_ok:
