@@ -62,7 +62,7 @@ function sgLista() {
         <div class="sg-2"><b>${escH(i.asunto || '(sin asunto)')}</b>${i.que ? ` — ${escH(i.que)}` : ''} <small class="muted">${escH(i.nombre && i.nombre !== i.de ? i.nombre + ' · ' : '')}${escH(i.de)}</small></div>
         ${m && m.nota ? `<div class="sg-nota">📝 ${escH(m.nota)}</div>` : ''}
         <div class="sg-3"><button class="lnk" data-a="ver">✉️ Ver correo</button><button class="lnk" data-a="resp">↩️ Responder</button>
-          <button class="lnk" data-a="pres">📝 Crear presupuesto o pedido</button>${(i.pdfs || []).length ? `<button class="lnk" data-a="compras" title="${escH(i.pdfs.map(p => p.nombre).join(', '))}">🧾 Factura a Compras (${i.pdfs.length} PDF)</button>` : ''}<button class="lnk" data-a="rec">⏰ Recordar</button>
+          <button class="lnk" data-a="pres">📝 Crear presupuesto o pedido</button>${(i.pdfs || []).length ? `<button class="lnk" data-a="compras" title="${escH(i.pdfs.map(p => p.nombre).join(', '))}">🧾 Factura a Compras (${i.pdfs.length} PDF)</button>` : ''}<button class="lnk" data-a="alm">📦 Pasar a almacén</button><button class="lnk" data-a="rec">⏰ Recordar</button>
           ${SG_T === 'X' ? '<button class="lnk" data-a="abierto">↩ Sacar de archivados</button>' : '<button class="lnk del" data-a="archivado">🗄️ Archivar</button>'}</div>
         <div class="sg-x"></div></div></div>`; }).join('');
   box.querySelectorAll('.sg-i').forEach(d => {
@@ -138,6 +138,18 @@ async function sgAccion(it, a, d) {
     d.style.opacity = .3; d.style.pointerEvents = 'none';
     try { await jpost('/api/seg/marca', { claves: [it.clave], estado: 'hecho' }); d.remove(); SG.items = SG.items.filter(x => x.clave !== it.clave); SG.avisos = SG.avisos.filter(x => x.clave !== it.clave); sgTabs(); sgBadge(); }
     catch (e) { d.style.opacity = 1; d.style.pointerEvents = ''; alertBox(e.message); }
+    return;
+  }
+  if (a === 'alm') {
+    x.dataset.v = 'alm';
+    x.innerHTML = `<div class="sg-rec"><input class="sg-nt" style="flex:1" placeholder="Nota para almacén (opcional): qué preparar, para cuándo…"><button class="ac-go">📦 Pasar a almacén</button>
+      <small class="muted">Le sale directamente en su panel, con los adjuntos. Aquí queda como hecho.</small></div>`;
+    x.querySelector('.ac-go').onclick = async () => {
+      d.style.opacity = .3;
+      try { await jpost('/api/seg/a_almacen', { clave: it.clave, nota: x.querySelector('.sg-nt').value.trim() });
+        d.remove(); SG.items = SG.items.filter(k => k.clave !== it.clave); sgTabs(); sgBadge(); }
+      catch (e) { d.style.opacity = 1; alertBox(e.message); }
+    };
     return;
   }
   if (a === 'compras') {

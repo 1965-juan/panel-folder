@@ -40,7 +40,7 @@ ADMIN = "administrador"
 PERFILES = {
     ADMIN: {"empresas": ["*"], "modulos": None},
     "contabilidad": {"empresas": ["*"], "modulos": None},   # ve lo mismo que el administrador
-    "almacen": {"empresas": ["DISTRIPLUS"], "modulos": ["ventas", "pedidos", "articulos", "ac", "compras", "tablero", "tienda", "etiquetas", "inventario"], "sin_facturas": True},
+    "almacen": {"empresas": ["DISTRIPLUS"], "modulos": ["ventas", "pedidos", "articulos", "ac", "compras", "tablero", "tienda", "etiquetas", "inventario", "correoalm"], "sin_facturas": True},
     "compras": {"empresas": ["DISTRIPLUS", "LOGIPAPER"], "modulos": ["ventas", "pedidos", "articulos", "ac", "tablero"], "sin_facturas": True},
     "tienda1": {"empresas": ["DISTRIPLUS"], "modulos": ["tienda", "etiquetas", "inventario"], "tienda": "T1", "nombre": "TIENDA 1"},
     "tienda2": {"empresas": ["DISTRIPLUS"], "modulos": ["tienda", "etiquetas", "inventario"], "tienda": "T2", "nombre": "TIENDA 2"},
@@ -66,7 +66,7 @@ def sin_facturas(u):
 
 
 TODOS_MODULOS = ["ventas", "seguimiento", "web", "whatsapp", "presupuestos", "ac", "compras", "facturacion", "correo", "vencimientos", "etiquetas", "tablero", "tienda",
-                 "pedidos", "articulos", "inventario", "dashboard"]
+                 "pedidos", "articulos", "inventario", "dashboard", "correoalm"]
 
 
 def modulos_de(u):
@@ -94,12 +94,18 @@ app.add_middleware(SessionMiddleware, secret_key=SECRET_FILE.read_text(), max_ag
 # Permisos en el servidor (no solo en la pantalla): aunque a alguien le aparezca un menú que no es suyo,
 # los datos de administración y de contabilidad no se le sirven.
 SOLO_ADMIN = ("/api/seg", "/api/dashboard", "/api/odoo_estado", "/api/odoo_pausa", "/api/admin", "/api/actualizar", "/api/diag", "/api/fc/", "/api/dhl/")
+SEG_ALMACEN = ("/api/seg/almacen", "/api/seg/hilo", "/api/seg/adjunto", "/api/seg/responder")
 POR_MODULO = {"/api/bancos": "facturacion", "/api/entre_empresas": "facturacion", "/api/facturar": "facturacion",
               "/api/vencimientos": "vencimientos", "/api/correo": "correo"}
 
 
 def _permiso_ruta(request: Request):
     p = request.url.path
+    if p.startswith(SEG_ALMACEN):   # bandeja de almacén: cada endpoint comprueba que el correo sea suyo
+        u = current_user(request)
+        if not es_admin(u) and "correoalm" not in modulos_de(u):
+            raise HTTPException(403, "No tienes permiso para esto")
+        return
     if p.startswith(SOLO_ADMIN):
         if not es_admin(current_user(request)):
             raise HTTPException(403, "No tienes permiso para esto")

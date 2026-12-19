@@ -14,6 +14,7 @@
     <a href="#clientes" data-v="clientes" data-m="clientes">Clientes · todo lo comprado</a>
     <a href="#dashboard" data-v="dashboard" data-m="dashboard" hidden>📊 Dashboard</a>
     <a href="#cajas" data-v="cajas" data-m="dashboard" hidden>💶 Cajas de tiendas</a>
+    <a href="#correoalm" data-v="correoalm" data-m="correoalm" hidden>Correos sin atender <span class="nb" id="nb-ca" hidden></span></a>
     <a href="#seguimiento" data-v="seguimiento" data-m="seguimiento" hidden>Correo sin atender <span class="nb" id="nb-sg" hidden></span></a>
     <a href="#web" data-v="web" data-m="web">Web <span class="nb" id="nb-web" hidden></span></a>
     <a href="#whatsapp" data-v="whatsapp" data-m="whatsapp">WhatsApp <span class="nb" id="nb-wa" hidden></span></a>
@@ -265,6 +266,9 @@
     <div class="fc-wrap"><div><input id="fc-q" type="search" placeholder="Buscar cliente…" style="width:100%;margin-bottom:8px" oninput="fcPintaClientes()"><div id="fc-cl"></div></div>
       <div><div id="fc-ar"><p class="muted">Elige un cliente.</p></div><div id="fc-act"></div></div></div>
   </section>
+  <section id="v-ca" hidden><div id="ca-av"></div><div class="wa-tabs sg-tabs" id="ca-tabs"></div>
+    <div class="sg-bar"><input id="ca-q" type="search" placeholder="Buscar cliente, asunto…" oninput="caPinta()"><button class="lnk" onclick="caOpen()">↻ Actualizar</button></div>
+    <div id="ca-l"></div></section>
   <section id="v-dh" hidden><div id="dh-l"></div></section>
   <section id="v-ia" hidden>
     <style>
@@ -516,6 +520,7 @@
 <script src="/static/traspasos.js"></script>
 <script src="/static/factoria_adm.js"></script>
 <script src="/static/dhl.js"></script>
+<script src="/static/correoalm.js"></script>
 <script src="/static/albt.js"></script>
 <script src="/static/clientes.js"></script>
 <script src="/static/caja.js"></script>

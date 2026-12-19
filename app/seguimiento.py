@@ -84,6 +84,7 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard, es_admin):
         CREATE TABLE IF NOT EXISTS carpetas (cuenta TEXT, carpeta TEXT, uidvalidity TEXT, ultimo INTEGER, PRIMARY KEY(cuenta, carpeta));
         CREATE TABLE IF NOT EXISTS marcas (clave TEXT PRIMARY KEY, estado TEXT, recordar TEXT, nota TEXT, usuario TEXT, cuando REAL);
         CREATE TABLE IF NOT EXISTS ajustes (k TEXT PRIMARY KEY, v TEXT);
+        CREATE TABLE IF NOT EXISTS asignados (clave TEXT PRIMARY KEY, item TEXT, nota TEXT, usuario TEXT, cuando REAL, estado TEXT, hecho_por TEXT, hecho_cuando REAL);
         """)
         return c
 
@@ -712,6 +713,35 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard, es_admin):
             raise HTTPException(403, "Solo el administrador")
         return u
 
+    # ---- bandeja de ALMACÉN: lo que entra en almacen@ + lo que Juan le pasa desde su panel (sin pasar por el email) ----
+    ALM = "almacen@foldercastellon.es"
+    USU_ALM = {"almacen"}
+
+    def es_alm(u):
+        return u in USU_ALM
+
+    def asignados(estado=None):
+        with con() as c:
+            q = "SELECT * FROM asignados" + (" WHERE estado=?" if estado else "") + " ORDER BY cuando DESC"
+            return [dict(r) for r in c.execute(q, (estado,) if estado else ())]
+
+    def puede_ver(request, mid):
+        """Admin: todo. Almacén: correos de almacen@ y los hilos que se le han pasado."""
+        u = current_user(request)
+        if es_admin(u):
+            return u
+        if not es_alm(u):
+            raise HTTPException(403, "No tienes acceso a este correo")
+        filas = hilo_de(mid) or []
+        if any(f["cuenta"] == ALM for f in filas):
+            return u
+        ids = {f["id"] for f in filas} | {mid}
+        for a in asignados():
+            it = json.loads(a["item"] or "{}")
+            if it.get("mid") in ids or it.get("ultimo_id") in ids:
+                return u
+        raise HTTPException(403, "Este correo no está en la bandeja de almacén")
+
     CUENTA = {"t": 0, "n": {"n": 0, "sin": 0}}
 
     @app.get("/api/seg")
@@ -725,7 +755,7 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard, es_admin):
                 threading.Thread(target=calcular, daemon=True).start()
                 time.sleep(0.3)
         d = CACHE["datos"] or {"items": [], "calculado": 0, "desde": ajuste("desde") or "", "correos": 0}
-        vivos, avisos, archivados = con_marcas(d["items"])
+        vivos, avisos, archivados = con_marcas([it for it in d["items"] if it.get("cuenta") != ALM])
         # contar todo el histórico de correo tarda (tabla grande en el NAS): se guarda 10 minutos
         if time.time() - CUENTA["t"] > 600:
             with con() as c:
@@ -741,7 +771,7 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard, es_admin):
         u = current_user(request)
         if not es_admin(u) or not CACHE["datos"]:
             return {"n": 0}
-        vivos, avisos, _ = con_marcas(CACHE["datos"]["items"])
+        vivos, avisos, _ = con_marcas([it for it in CACHE["datos"]["items"] if it.get("cuenta") != ALM])
         nuevos = sum(1 for it in vivos if not it.get("marca") and not it.get("contestado"))
         return {"n": len(avisos) + nuevos, "avisos": len(avisos), "nuevos": nuevos}
 
@@ -820,7 +850,7 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard, es_admin):
 
     @app.get("/api/seg/hilo")
     def seg_hilo(mid: str, request: Request):
-        solo_admin(request)
+        puede_ver(request, mid)
         vistos, out = set(), []
         for f in hilo_de(mid):
             if f["msgid"] and f["msgid"] in vistos:
@@ -859,7 +889,7 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard, es_admin):
 
     @app.get("/api/seg/adjunto")
     def seg_adjunto(mid: str, i: int, request: Request):
-        solo_admin(request)
+        puede_ver(request, mid)
         from fastapi.responses import Response as _R
         from urllib.parse import quote
         msg = mensaje_entero(mid)
@@ -930,6 +960,108 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard, es_admin):
                 c.execute("INSERT OR REPLACE INTO marcas VALUES (?,?,?,?,?,?)", (b["clave"], "hecho", "", f"Reenviado a {para}", u, time.time()))
         return {"ok": True, "adjuntos": adj}
 
+    @app.post("/api/seg/a_almacen")
+    async def seg_a_almacen(request: Request):
+        """{clave, nota}: Juan pasa un correo ya leído a la bandeja de almacén (sin email). Sale de su lista como hecho."""
+        u = solo_admin(request)
+        b = await request.json()
+        k = b.get("clave") or ""
+        it = next((x for x in (CACHE["datos"] or {}).get("items") or [] if x["clave"] == k), None)
+        if not it:
+            raise HTTPException(404, "No encuentro ese correo; recarga la lista")
+        nota = (b.get("nota") or "").strip()[:1000]
+        with lock, con() as c:
+            c.execute("INSERT OR REPLACE INTO asignados VALUES (?,?,?,?,?,?,?,?)", (k, json.dumps(it, ensure_ascii=False, default=str), nota, u, time.time(), "pendiente", None, None))
+            c.execute("INSERT OR REPLACE INTO marcas VALUES (?,?,?,?,?,?)", (k, "hecho", "", "Pasado a almacén" + (": " + nota if nota else ""), u, time.time()))
+        try:
+            av = getattr(app.state, "tr_avisar", None)
+            if av:
+                av("AC", f"📧 Nuevo correo para preparar: {it.get('cliente') or it.get('de')} — {it.get('asunto') or ''}" + (f"\n{nota}" if nota else "") + "\nLo tienes en el panel → Correos sin atender")
+        except Exception:
+            pass
+        return {"ok": True}
+
+    def a_almacen_msgid(msgid, nota, u):
+        """Para «Correo» (pedidos@): pasa a almacén el hilo de ese Message-ID."""
+        with con() as c:
+            f = c.execute("SELECT * FROM hist WHERE msgid=? ORDER BY ts DESC LIMIT 1", (msgid,)).fetchone()
+        if not f:
+            raise HTTPException(404, "Ese correo aún no está leído en «Correo sin atender»; prueba dentro de unos minutos")
+        mapa = (CACHE["datos"] or {}).get("mapa") or {}
+        k = mapa.get(msgid) or f"h:{f['id']}"
+        it = next((x for x in (CACHE["datos"] or {}).get("items") or [] if x["clave"] == k), None) or {
+            "tipo": "C", "clave": k, "mid": f["id"], "ultimo_id": f["id"], "fecha": dt.datetime.fromtimestamp(f["ts"]).strftime("%Y-%m-%d"),
+            "asunto": f["asunto"], "que": f["que"] or "", "de": f["de"], "nombre": f["nombre"], "cuenta": f["cuenta"], "n": 1, "contestado": False,
+            "cliente": f["cli"] or f["nombre"] or f["de"], "dias": int((time.time() - f["ts"]) // 86400), "ref": f["ref"] or "", "ficha": None}
+        with lock, con() as c:
+            c.execute("INSERT OR REPLACE INTO asignados VALUES (?,?,?,?,?,?,?,?)", (k, json.dumps(it, ensure_ascii=False, default=str), nota, u, time.time(), "pendiente", None, None))
+            c.execute("INSERT OR REPLACE INTO marcas VALUES (?,?,?,?,?,?)", (k, "hecho", "", "Pasado a almacén" + (": " + nota if nota else ""), u, time.time()))
+        try:
+            av = getattr(app.state, "tr_avisar", None)
+            if av:
+                av("AC", f"📧 Nuevo correo para preparar: {it.get('cliente') or it.get('de')} — {it.get('asunto') or ''}" + (f"\n{nota}" if nota else "") + "\nLo tienes en el panel → Correos sin atender")
+        except Exception:
+            pass
+        return k
+    app.state.seg_a_almacen_msgid = a_almacen_msgid
+
+    @app.get("/api/seg/almacen")
+    def seg_almacen(request: Request):
+        u = current_user(request)
+        if not (es_admin(u) or es_alm(u)):
+            raise HTTPException(403, "Solo almacén")
+        d = CACHE["datos"] or {"items": []}
+        if not CACHE["datos"] and not CACHE["calculando"]:
+            threading.Thread(target=calcular, daemon=True).start()
+        propios = [dict(x, origen="almacen") for x in d["items"] if x.get("cuenta") == ALM]
+        vivos, avisos, archivados = con_marcas(propios)
+        out = []
+        for a in asignados():
+            it = json.loads(a["item"] or "{}")
+            it.update(origen="juan", nota_juan=a["nota"], pasado=a["cuando"], pasado_por=a["usuario"])
+            if a["estado"] == "pendiente":
+                out.append(it)
+            else:
+                it["marca"] = {"estado": a["estado"], "usuario": a["hecho_por"], "cuando": a["hecho_cuando"]}
+                archivados.append(it)
+        items = sorted(out, key=lambda x: -(x.get("pasado") or 0)) + [x for x in vivos if not x.get("dormido")]
+        return {"items": items, "avisos": avisos, "archivados": archivados[-100:], "calculado": d.get("calculado"),
+                "cuenta_puesta": any(x["usuario"] == ALM for x in leer_cuentas())}
+
+    @app.get("/api/seg/almacen/aviso")
+    def seg_almacen_aviso(request: Request):
+        u = current_user(request)
+        if not (es_admin(u) or es_alm(u)):
+            return {"n": 0}
+        d = CACHE["datos"] or {"items": []}
+        vivos, avisos, _ = con_marcas([x for x in d["items"] if x.get("cuenta") == ALM])
+        n = len(asignados("pendiente")) + sum(1 for x in vivos if not x.get("marca") and not x.get("contestado")) + len(avisos)
+        return {"n": n}
+
+    @app.post("/api/seg/almacen/marca")
+    async def seg_almacen_marca(request: Request):
+        """{claves, estado}: almacén marca como hecho / mañana / vuelve a abrir."""
+        u = current_user(request)
+        if not (es_admin(u) or es_alm(u)):
+            raise HTTPException(403, "Solo almacén")
+        b = await request.json()
+        est = b.get("estado")
+        if est not in ("hecho", "archivado", "recordar", "abierto"):
+            raise HTTPException(400, "Estado no válido")
+        asig = {a["clave"] for a in asignados()}
+        with lock, con() as c:
+            for k in b.get("claves") or []:
+                if k in asig:
+                    if est == "abierto":
+                        c.execute("UPDATE asignados SET estado='pendiente', hecho_por=NULL, hecho_cuando=NULL WHERE clave=?", (k,))
+                    elif est in ("hecho", "archivado"):
+                        c.execute("UPDATE asignados SET estado=?, hecho_por=?, hecho_cuando=? WHERE clave=?", (est, u, time.time(), k))
+                elif est == "abierto":
+                    c.execute("DELETE FROM marcas WHERE clave=?", (k,))
+                else:
+                    c.execute("INSERT OR REPLACE INTO marcas VALUES (?,?,?,?,?,?)", (k, est, (b.get("recordar") or "")[:10], "almacén", u, time.time()))
+        return {"ok": True}
+
     @app.post("/api/seg/a_compras")
     async def seg_a_compras(request: Request):
         """{clave, mid, nombre?}: los PDF del correo pasan a la bandeja de Compras como factura (se leen y se crea el borrador) y el correo queda hecho."""
@@ -997,11 +1129,11 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard, es_admin):
     @app.post("/api/seg/responder")
     async def seg_responder(request: Request):
         """Responde desde la misma cuenta en la que entró el correo, en el mismo hilo, y deja copia en Enviados (se ve en Spark)."""
-        solo_admin(request)
         from email.message import EmailMessage
         from email.utils import formatdate, make_msgid, formataddr
         form = await request.form()
         mid = form.get("mid") or ""
+        quien = puede_ver(request, mid)
         para = (form.get("para") or "").strip()
         if not para or not re.fullmatch(r"\s*[\w.+\-]+@[\w\-]+\.[\w.\-]+(\s*,\s*[\w.+\-]+@[\w\-]+\.[\w.\-]+)*\s*", para):
             raise HTTPException(400, "Revisa el correo del destinatario")
@@ -1011,6 +1143,8 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard, es_admin):
         if not o:
             raise HTTPException(404, "No encuentro el correo original")
         cuenta = form.get("cuenta") or o["cuenta"]
+        if not es_admin(quien):   # almacén contesta desde almacen@ (o desde info@ si aún no está puesta)
+            cuenta = ALM if any(x["usuario"] == ALM for x in leer_cuentas()) else "info@foldercastellon.es"
         cta = next((x for x in leer_cuentas() if x["usuario"] == cuenta), None)
         if not cta:
             raise HTTPException(400, "Esa cuenta ya no está en el panel")

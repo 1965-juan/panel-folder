@@ -503,6 +503,23 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard):
             c.execute("UPDATE mensajes SET estado='hecho', usuario=? WHERE id=?", (u, mid))
         return {"ok": True, "adjuntos": len(att)}
 
+    @app.post("/api/correo/{mid}/a_almacen")
+    async def a_almacen(mid: str, request: Request):
+        """Pasa este correo a la bandeja de almacén del panel (sin email) y lo deja como hecho aquí."""
+        u = current_user(request)
+        b = await request.json()
+        with con() as c:
+            m = c.execute("SELECT msgid FROM mensajes WHERE id=?", (mid,)).fetchone()
+        if not m or not m["msgid"]:
+            raise HTTPException(404)
+        f = getattr(app.state, "seg_a_almacen_msgid", None)
+        if not f:
+            raise HTTPException(503, "Correo sin atender no está en marcha")
+        f(m["msgid"], (b.get("nota") or "").strip()[:1000], u)
+        with lock, con() as c:
+            c.execute("UPDATE mensajes SET estado='hecho', usuario=? WHERE id=?", (u, mid))
+        return {"ok": True}
+
     @app.post("/api/correo/{mid}/estado")
     async def estado(mid: str, request: Request):
         u = current_user(request)
