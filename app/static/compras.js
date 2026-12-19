@@ -175,7 +175,7 @@ async function coPasar(did, opts = {}) {
         ${d.pedidos_abiertos.length > 1 ? `<select id="pc-po">${d.pedidos_abiertos.map(p => `<option value="${p.id}" ${po && p.id === po.id ? 'selected' : ''}>${escH(p.name)} · ${coDate(p.fecha)} · ${eu(p.base)} ${escH(p.origen)}</option>`).join('')}</select>` : ''}</div>
       ${d.confirmados && d.confirmados.length ? `<div class="pc-aviso">Este proveedor también tiene pedidos ya confirmados esperando mercancía: <b>${d.confirmados.map(escH).join(', ')}</b>. Si el documento es de uno de ellos, no lo cuadres aquí: recíbelo en Recepciones.</div>` : ''}
       <table class="co-t pc-t"><thead><tr><th>Ref. / EAN</th><th>Documento</th><th>Cant.</th><th>Precio</th><th>Dto</th><th>Artículo en Odoo</th><th>Qué pasa</th></tr></thead><tbody>
-      ${L.map((l, i) => { const [et, ec] = ESTADO(l); return `<tr class="${l.saltar ? 'pc-off' : ''}"><td>${escH(l.ref)}<br><small class="muted">${escH(l.ean)}</small></td><td>${escH(l.descripcion)}</td>
+      ${L.map((l, i) => { const [et, ec] = ESTADO(l); return `<tr class="${l.saltar ? 'pc-off' : ''}"><td>${escH(l.ref)}<br><small class="muted">${escH(l.ean)}</small></td><td>${escH(l.descripcion)}${l.conversion ? `<br><small style="color:${/⚠️/.test(l.conversion) ? '#b00020' : '#1e7a3c'};font-weight:600">${/⚠️/.test(l.conversion) ? '' : '🔁 '}${escH(l.conversion)}</small>` : ''}</td>
         <td><input type="number" step="any" min="0" data-i="${i}" data-k="cantidad" value="${l.cantidad}"></td>
         <td><input type="number" step="any" min="0" data-i="${i}" data-k="precio" value="${l.precio}"></td>
         <td>${l.descuento ? l.descuento + '%' : ''}</td>

@@ -866,6 +866,29 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard, es_admin, de
             c.execute("UPDATE docs SET lectura=? WHERE id=?", (json.dumps(lec, ensure_ascii=False), did))
         return len(res)
 
+    PACK_RE = re.compile(r"\b(EXPOSITOR(?:ES)?|EXP\.?|CUBO|CAJA|CJ\.?|PACK|ESTUCHE|BLISTER|DISPLAY|EXPO)\s*(?:DE\s*)?(\d{1,4})\b", re.I)
+
+    def pack_de(desc):
+        m = PACK_RE.search(desc or "")
+        if not m:
+            return None
+        n = int(m.group(2))
+        return (n, m.group(1).rstrip(".").upper()) if n > 1 else None
+
+    def unidades_pack(l, pl):
+        """Si el documento va por expositores/cajas y el pedido por unidades: (cantidad×n, precio÷n) cuando cuadra con lo pedido."""
+        pk = pack_de(l.get("descripcion"))
+        if not pk or not pl:
+            return None
+        n, que = pk
+        q, p = _num(l.get("cantidad")), _num(l.get("precio"))
+        pq, pp = pl.get("product_qty") or 0, pl.get("price_unit") or 0
+        if q <= 0:
+            return None
+        if abs(q * n - pq) < 0.01 or (pp and abs(p / n - pp) / pp < 0.3 and abs(q - pq) > 0.01):
+            return {"cantidad": round(q * n, 4), "precio": round(p / n, 5), "nota": f"{q:g} {que.lower()} × {n} = {q * n:g} unidades a {p / n:.4f} €"}
+        return None
+
     def _pedidos_abiertos(partner_id, cids):
         return odoo.search_read("purchase.order", [("partner_id", "child_of", partner_id), ("state", "in", ["draft", "sent", "to approve"])],
                                 ["name", "date_order", "amount_untaxed", "origin", "company_id", "partner_ref"], company_ids=cids, order="id asc")
@@ -945,7 +968,13 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard, es_admin, de
             pl = next((x for x in pls if x.get("product_id") and x["product_id"][0] == pid and x["id"] not in usados), None)
             if pl:
                 usados.add(pl["id"])
-            out.append({"ref": str(l.get("ref") or ""), "ean": str(l.get("ean") or ""), "descripcion": l.get("descripcion") or "",
+            # siempre en unidades: «EXPOSITOR 16», «CUBO 40», «PACK 8», «CAJA 100»… se pasa a unidades si cuadra con lo pedido
+            cv = unidades_pack(l, pl)
+            if cv:
+                l = dict(l, cantidad=cv["cantidad"], precio=cv["precio"], _conv=cv["nota"])
+            elif pack_de(l.get("descripcion")) and not pl:
+                l = dict(l, _conv=f"⚠️ va por {pack_de(l.get('descripcion'))[1].lower()}s de {pack_de(l.get('descripcion'))[0]}: revisa las unidades a mano")
+            out.append({"conversion": l.get("_conv") or "", "ref": str(l.get("ref") or ""), "ean": str(l.get("ean") or ""), "descripcion": l.get("descripcion") or "",
                         "cantidad": _num(l.get("cantidad")), "precio": _num(l.get("precio")), "descuento": _num(l.get("descuento")),
                         "iva": _iva_de(l), "product_id": pid, "producto": nom, "como": como, "ia": l.get("ia"),
                         "po_line": pl["id"] if pl else None, "pedido_cant": pl["product_qty"] if pl else None,
