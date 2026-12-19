@@ -1238,7 +1238,11 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard, es_admin, de
         if r["odoo_model"] == "account.move" and r["odoo_id"]:
             try:
                 en = enlazar_factura(r["odoo_id"], po["id"], u)
-                res["factura"] = f"Factura enlazada con {en['pedido']}"
+                res["factura"] = f"Factura enlazada con {en['pedido']} y pasada a Mayte"
+                # la ha cuadrado Juan: no hace falta otro OK, pasa directa a contabilidad
+                with lock, con() as c:
+                    c.execute("INSERT OR REPLACE INTO factura_marcas VALUES (?,?,?,?,?)", (r["odoo_id"], "validada", u, time.time(), json.dumps({"pedido_ids": [po["id"]], "cuadre": did})))
+                ok_juan(r["odoo_id"])
             except Exception as e:
                 res["avisos"].append(f"No se pudo enlazar la factura con el pedido: {str(e)[:150]}")
         with lock, con() as c:
