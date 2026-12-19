@@ -1013,16 +1013,20 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard, es_admin):
     def info_llamada(mid):
         with con() as c:
             r = c.execute("SELECT datos FROM llamadas WHERE mid=?", (mid,)).fetchone()
-            if r:
+            if r and json.loads(r["datos"]).get("v") == 2:
                 return json.loads(r["datos"])
-            f = c.execute("SELECT texto FROM hist WHERE id=?", (mid,)).fetchone()
+            f = c.execute("SELECT texto, cli FROM hist WHERE id=?", (mid,)).fetchone()
+            if f and "Resumen" not in (f["texto"] or ""):   # en el hilo hay respuestas: el aviso es el correo de la secretaria
+                g = [x for x in hilo_de(mid) if "Resumen" in (x["texto"] or "") and "secretaria" in f"{x['nombre'] or ''} {x['de'] or ''}".lower()]
+                if g:
+                    f = c.execute("SELECT texto, cli FROM hist WHERE id=?", (g[-1]["id"],)).fetchone()
         texto = (f["texto"] if f else "") or ""
         texto = texto.partition("[mensaje citado]")[0]
         mt = re.search(r"Tel[eé]fono[^:+\d]*:?\s*(\+?[\d\s]{9,16})", texto)
         mr = re.search(r"Resumen:\s*(.+?)(?:\n\s*\n|Tel[eé]fono de origen|$)", texto, re.S)
         tel = re.sub(r"\D", "", mt.group(1)) if mt else ""
         d = {"telefono": ("+" + tel if len(tel) > 9 else ("+34" + tel if tel else "")), "resumen": (mr.group(1).strip() if mr else texto.strip())[:1500],
-             "oculto": not tel, "cliente": "", "cliente_id": None, "whatsapp": "", "email": "", "es_movil": False}
+             "v": 2, "oculto": not tel, "cliente": "", "cliente_id": None, "whatsapp": "", "email": "", "es_movil": False}
         if tel:
             try:
                 info = app.state.contacto_whatsapp(tel)
@@ -1030,6 +1034,15 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard, es_admin):
             except Exception as e:
                 print("[seguimiento] cliente de la llamada:", e, flush=True)
                 return d          # sin guardar: se reintenta la próxima vez
+        # no lo tenemos por el teléfono: probar por el nombre que dijo en la llamada
+        nom = ((f["cli"] if f else "") or "").strip()
+        if not d.get("cliente_id") and len(nom) > 3:
+            try:
+                ps = odoo.search_read("res.partner", [("name", "ilike", nom), ("parent_id", "=", False)], ["name", "email", "mobile", "phone"], company_ids=[1, 2, 4, 5], limit=3)
+                if len(ps) == 1:
+                    d.update(cliente=ps[0]["name"], cliente_id=ps[0]["id"], por_nombre=True, email=d.get("email") or ps[0].get("email") or "")
+            except Exception as e:
+                print("[seguimiento] cliente por nombre:", e, flush=True)
         with lock, con() as c:
             c.execute("INSERT OR REPLACE INTO llamadas VALUES (?,?,?)", (mid, json.dumps(d, ensure_ascii=False), time.time()))
         return d
