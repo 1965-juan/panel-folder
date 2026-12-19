@@ -489,21 +489,31 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard, es_admin):
                 padre[rb] = ra
         mias = propias()
         por_msgid = {}
+        # cada aviso de la secretaria IA (llamadas) es un hilo suyo, aunque lleguen todos con el mismo asunto y cabeceras encadenadas
+        secre = {f["id"] for f in filas if "secretaria" in f"{f['nombre'] or ''} {f['de'] or ''}".lower()}
         for f in filas:
             k = f["id"]
             padre.setdefault(k, k)
             if f["msgid"]:
                 if f["msgid"] in por_msgid:
-                    une(por_msgid[f["msgid"]], k)
+                    if k not in secre and por_msgid[f["msgid"]] not in secre:
+                        une(por_msgid[f["msgid"]], k)
                 else:
                     por_msgid[f["msgid"]] = k
         for f in filas:
-            for r in re.findall(r"<[^>]+>", (f["inreply"] or "") + " " + (f["refs"] or "")):
+            if f["id"] in secre:
+                continue
+            refs = re.findall(r"<[^>]+>", (f["inreply"] or "") + " " + (f["refs"] or ""))
+            if any(por_msgid.get(r) in secre for r in refs):   # respuesta a una llamada: solo con la que contesta
+                refs = re.findall(r"<[^>]+>", f["inreply"] or "")[:1] or refs[-1:]
+            for r in refs:
                 if r in por_msgid:
                     une(por_msgid[r], f["id"])
         # respuestas sin cabeceras: mismo asunto y mismo interlocutor en 30 días
         ultimo = {}
         for f in sorted(filas, key=lambda x: x["ts"]):
+            if f["id"] in secre:
+                continue
             na = norm_asunto(f["asunto"])
             otros = [a for a in ([f["de"]] if not f["enviado"] else [a.strip().lower() for a in (f["para"] or "").split(",")]) if a and a not in mias]
             for o in otros:
