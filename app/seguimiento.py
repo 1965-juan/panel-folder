@@ -87,6 +87,11 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard, es_admin):
         CREATE TABLE IF NOT EXISTS llamadas (mid TEXT PRIMARY KEY, datos TEXT, ts REAL);
         CREATE TABLE IF NOT EXISTS asignados (clave TEXT PRIMARY KEY, item TEXT, nota TEXT, usuario TEXT, cuando REAL, estado TEXT, hecho_por TEXT, hecho_cuando REAL);
         """)
+        for col in ("msgs TEXT", "reclamado REAL", "nuevo_juan INTEGER DEFAULT 0", "nuevo_alm INTEGER DEFAULT 0"):
+            try:
+                c.execute(f"ALTER TABLE asignados ADD COLUMN {col}")
+            except sqlite3.OperationalError:
+                pass
         return c
 
     con().close()
@@ -982,7 +987,7 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard, es_admin):
             raise HTTPException(404, "No encuentro ese correo; recarga la lista")
         nota = (b.get("nota") or "").strip()[:1000]
         with lock, con() as c:
-            c.execute("INSERT OR REPLACE INTO asignados VALUES (?,?,?,?,?,?,?,?)", (k, json.dumps(it, ensure_ascii=False, default=str), nota, u, time.time(), "pendiente", None, None))
+            c.execute("INSERT OR REPLACE INTO asignados (clave,item,nota,usuario,cuando,estado,hecho_por,hecho_cuando,msgs,reclamado,nuevo_juan,nuevo_alm) VALUES (?,?,?,?,?,?,?,?,'[]',NULL,0,1)", (k, json.dumps(it, ensure_ascii=False, default=str), nota, u, time.time(), "pendiente", None, None))
             c.execute("INSERT OR REPLACE INTO marcas VALUES (?,?,?,?,?,?)", (k, "hecho", "", "Pasado a almacén" + (": " + nota if nota else ""), u, time.time()))
         try:
             av = getattr(app.state, "tr_avisar", None)
@@ -1005,7 +1010,7 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard, es_admin):
             "asunto": f["asunto"], "que": f["que"] or "", "de": f["de"], "nombre": f["nombre"], "cuenta": f["cuenta"], "n": 1, "contestado": False,
             "cliente": f["cli"] or f["nombre"] or f["de"], "dias": int((time.time() - f["ts"]) // 86400), "ref": f["ref"] or "", "ficha": None}
         with lock, con() as c:
-            c.execute("INSERT OR REPLACE INTO asignados VALUES (?,?,?,?,?,?,?,?)", (k, json.dumps(it, ensure_ascii=False, default=str), nota, u, time.time(), "pendiente", None, None))
+            c.execute("INSERT OR REPLACE INTO asignados (clave,item,nota,usuario,cuando,estado,hecho_por,hecho_cuando,msgs,reclamado,nuevo_juan,nuevo_alm) VALUES (?,?,?,?,?,?,?,?,'[]',NULL,0,1)", (k, json.dumps(it, ensure_ascii=False, default=str), nota, u, time.time(), "pendiente", None, None))
             c.execute("INSERT OR REPLACE INTO marcas VALUES (?,?,?,?,?,?)", (k, "hecho", "", "Pasado a almacén" + (": " + nota if nota else ""), u, time.time()))
         try:
             av = getattr(app.state, "tr_avisar", None)
@@ -1154,7 +1159,9 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard, es_admin):
         out = []
         for a in asignados():
             it = json.loads(a["item"] or "{}")
-            it.update(origen="juan", nota_juan=a["nota"], pasado=a["cuando"], pasado_por=a["usuario"])
+            it.update(origen="juan", nota_juan=a["nota"], pasado=a["cuando"], pasado_por=a["usuario"], msgs=json.loads(a["msgs"] or "[]"),
+                      reclamado=a["reclamado"], nuevo_juan=bool(a["nuevo_juan"]), nuevo_alm=bool(a["nuevo_alm"]), estado_alm=a["estado"],
+                      hecho_por=a["hecho_por"], hecho_cuando=a["hecho_cuando"])
             if a["estado"] == "pendiente":
                 out.append(it)
             else:
@@ -1169,10 +1176,56 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard, es_admin):
         u = current_user(request)
         if not (es_admin(u) or es_alm(u)):
             return {"n": 0}
+        if es_admin(u) and not es_alm(u):   # Juan: solo lo que almacén le ha contestado o ha terminado y aún no ha visto
+            return {"n": sum(1 for a in asignados() if a["nuevo_juan"])}
         d = CACHE["datos"] or {"items": []}
         vivos, avisos, _ = con_marcas([x for x in d["items"] if x.get("cuenta") == ALM])
-        n = len(asignados("pendiente")) + sum(1 for x in vivos if not x.get("marca") and not x.get("contestado")) + len(avisos)
+        n = sum(1 for a in asignados() if a["estado"] == "pendiente" or a["nuevo_alm"]) + sum(1 for x in vivos if not x.get("marca") and not x.get("contestado")) + len(avisos)
         return {"n": n}
+
+    @app.post("/api/seg/almacen/mensaje")
+    async def seg_almacen_mensaje(request: Request):
+        """{clave, texto, reclamar?}: notas entre Juan y almacén sobre un correo pasado a almacén. Juan puede reclamar (vuelve a pendiente y avisa)."""
+        u = current_user(request)
+        if not (es_admin(u) or es_alm(u)):
+            raise HTTPException(403, "Solo almacén")
+        b = await request.json()
+        k, txt = b.get("clave") or "", (b.get("texto") or "").strip()[:2000]
+        rec = bool(b.get("reclamar")) and es_admin(u)
+        if not txt and not rec:
+            raise HTTPException(400, "Escribe el mensaje")
+        de_juan = es_admin(u) and not es_alm(u)
+        with lock, con() as c:
+            a = c.execute("SELECT * FROM asignados WHERE clave=?", (k,)).fetchone()
+            if not a:
+                raise HTTPException(404, "Ese correo no está en almacén")
+            ms = json.loads(a["msgs"] or "[]")
+            ms.append({"de": "juan" if de_juan else "almacen", "usuario": u, "texto": txt or "¿Cómo va esto? Sigue sin resolver.", "cuando": time.time(), "reclamo": rec})
+            if de_juan:
+                c.execute("UPDATE asignados SET msgs=?, nuevo_alm=1, reclamado=COALESCE(?, reclamado), estado=CASE WHEN ? THEN 'pendiente' ELSE estado END WHERE clave=?",
+                          (json.dumps(ms, ensure_ascii=False), time.time() if rec else None, 1 if rec else 0, k))
+            else:
+                c.execute("UPDATE asignados SET msgs=?, nuevo_juan=1, nuevo_alm=0 WHERE clave=?", (json.dumps(ms, ensure_ascii=False), k))
+        if de_juan:
+            try:
+                it = json.loads(a["item"] or "{}")
+                av = getattr(app.state, "tr_avisar", None)
+                if av:
+                    av("AC", f"{'🔔 Juan reclama' if rec else '💬 Juan te escribe'}: {it.get('cliente') or it.get('de')} — {it.get('asunto') or ''}\n{ms[-1]['texto']}\nMíralo en el panel → Correos sin atender")
+            except Exception:
+                pass
+        return {"ok": True}
+
+    @app.post("/api/seg/almacen/visto")
+    async def seg_almacen_visto(request: Request):
+        """Quien abre la bandeja ha visto las respuestas nuevas."""
+        u = current_user(request)
+        b = await request.json()
+        col = "nuevo_juan" if es_admin(u) and not es_alm(u) else "nuevo_alm"
+        with lock, con() as c:
+            for k in b.get("claves") or []:
+                c.execute(f"UPDATE asignados SET {col}=0 WHERE clave=?", (k,))
+        return {"ok": True}
 
     @app.post("/api/seg/almacen/marca")
     async def seg_almacen_marca(request: Request):
@@ -1191,7 +1244,7 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard, es_admin):
                     if est == "abierto":
                         c.execute("UPDATE asignados SET estado='pendiente', hecho_por=NULL, hecho_cuando=NULL WHERE clave=?", (k,))
                     elif est in ("hecho", "archivado"):
-                        c.execute("UPDATE asignados SET estado=?, hecho_por=?, hecho_cuando=? WHERE clave=?", (est, u, time.time(), k))
+                        c.execute("UPDATE asignados SET estado=?, hecho_por=?, hecho_cuando=?, nuevo_juan=?, nuevo_alm=0 WHERE clave=?", (est, u, time.time(), 0, k))
                 elif est == "abierto":
                     c.execute("DELETE FROM marcas WHERE clave=?", (k,))
                 else:

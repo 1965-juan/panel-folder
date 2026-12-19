@@ -9,14 +9,27 @@ async function caOpen() {
   try { CA = await api('/api/seg/almacen'); } catch (e) { box.innerHTML = `<p class="err">${escH(e.message)}</p>`; return; }
   caPinta(); caBadge();
 }
+const CA_JUAN = () => ADMIN && !((window.YO || {}).usuario === 'almacen');
 function caDe(t) {
+  const deJuan = CA.items.filter(i => i.origen === 'juan').concat(CA.archivados.filter(i => i.origen === 'juan'));
+  if (CA_JUAN()) {
+    if (t === 'P') return deJuan.filter(i => i.estado_alm === 'pendiente');
+    if (t === 'X') return deJuan.filter(i => i.estado_alm !== 'pendiente').sort((a, b) => (b.hecho_cuando || 0) - (a.hecho_cuando || 0));
+    if (t === 'A') return CA.items.filter(i => i.origen !== 'juan');
+    return [];
+  }
   if (t === 'X') return CA.archivados.slice().reverse();
   if (t === 'J') return CA.items.filter(i => i.origen === 'juan');
   if (t === 'A') return CA.items.filter(i => i.origen !== 'juan');
   return CA.items.concat(CA.avisos.filter(a => !CA.items.some(i => i.clave === a.clave)));
 }
+function caHilo(i) {
+  const ms = i.msgs || [];
+  return ms.length ? `<div style="margin:6px 0;padding:6px 9px;border-left:3px solid #7c3aed;background:#faf7fd;border-radius:6px">${ms.map(m =>
+    `<div style="margin:2px 0">${m.de === 'juan' ? (m.reclamo ? '🔔 <b>Juan reclama</b>' : '💬 <b>Juan</b>') : '📦 <b>Almacén</b>'} <small class="muted">${new Date(m.cuando * 1000).toLocaleString('es-ES', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}</small>: ${escH(m.texto)}</div>`).join('')}</div>` : '';
+}
 function caPinta() {
-  const T = [['P', '📥 Por preparar'], ['J', '👤 Pasados por Juan'], ['A', '✉️ Entrados en almacén@'], ['X', '✓ Hechos']];
+  const T = CA_JUAN() ? [['P', '📤 En almacén, sin terminar'], ['A', '✉️ Entrados en almacén@'], ['X', '✅ Gestionados']] : [['P', '📥 Por preparar'], ['J', '👤 Pasados por Juan'], ['A', '✉️ Entrados en almacén@'], ['X', '✓ Hechos']];
   $('#ca-tabs').innerHTML = T.map(([k, n]) => `<button data-t="${k}" class="${k === CA_T ? 'on' : ''}">${n} <b>${caDe(k).length}</b></button>`).join('');
   $('#ca-tabs').querySelectorAll('button').forEach(b => b.onclick = () => { CA_T = b.dataset.t; caPinta(); });
   $('#ca-av').innerHTML = CA.cuenta_puesta ? '' : '<p class="muted">ℹ️ La cuenta de correo de almacén todavía no está conectada al panel: de momento aquí salen solo los correos que te pasa Juan.</p>';
@@ -31,10 +44,18 @@ function caPinta() {
         <span class="muted">${i.pasado ? 'pasado el ' + new Date(i.pasado * 1000).toLocaleString('es-ES', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : sgF(i.fecha) + ' · hace ' + i.dias + ' d'}</span></div>
       <div class="sg-2"><b>${escH(i.asunto || '(sin asunto)')}</b>${i.que ? ` — ${escH(i.que)}` : ''} <small class="muted">${escH(i.de || '')}</small></div>
       ${i.nota_juan ? `<div class="sg-nota">📝 Juan: ${escH(i.nota_juan)}</div>` : ''}
-      ${i.marca && i.marca.usuario && CA_T === 'X' ? `<div class="muted">✓ hecho${i.marca.cuando ? ' el ' + new Date(i.marca.cuando * 1000).toLocaleDateString('es-ES') : ''}</div>` : ''}
+      ${i.origen === 'juan' ? (i.estado_alm && i.estado_alm !== 'pendiente'
+          ? `<div style="color:#1e7a3c;font-weight:600">✅ Hecho por almacén${i.hecho_cuando ? ' el ' + new Date(i.hecho_cuando * 1000).toLocaleString('es-ES', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : ''}</div>`
+          : `<div style="color:#8a6d00;font-weight:600">📤 Enviado a almacén · pendiente de preparar${i.reclamado ? ' · 🔔 reclamado el ' + new Date(i.reclamado * 1000).toLocaleString('es-ES', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : ''}</div>`) : ''}
+      ${caHilo(i)}
+      ${i.marca && i.marca.usuario && CA_T === 'X' && i.origen !== 'juan' ? `<div class="muted">✓ hecho${i.marca.cuando ? ' el ' + new Date(i.marca.cuando * 1000).toLocaleDateString('es-ES') : ''}</div>` : ''}
       <div class="sg-3"><button class="lnk" data-a="ver">✉️ Ver correo y adjuntos</button><button class="lnk" data-a="resp">↩️ Responder al cliente</button>
-        ${CA_T === 'X' ? '<button class="lnk" data-a="abierto">↩ Volver a pendientes</button>' : '<button class="ac-go" data-a="hecho">✓ Preparado / hecho</button>'}</div>
+        ${i.origen === 'juan' ? `<button class="lnk" data-a="msg">💬 ${CA_JUAN() ? 'Escribir a almacén' : 'Contestar a Juan'}</button>` : ''}
+        ${CA_JUAN() && i.origen === 'juan' && i.estado_alm === 'pendiente' ? '<button class="lnk" data-a="reclamar">🔔 Reclamar</button>' : ''}
+        ${CA_T === 'X' ? (CA_JUAN() ? '<button class="lnk" data-a="reclamar">🔔 Reclamar (sigue sin resolver)</button>' : '<button class="lnk" data-a="abierto">↩ Volver a pendientes</button>') : (CA_JUAN() ? '' : '<button class="ac-go" data-a="hecho">✓ Preparado / hecho</button>')}</div>
       <div class="sg-x"></div></div></div>`).join('');
+  const nuevos = l.filter(i => CA_JUAN() ? i.nuevo_juan : i.nuevo_alm).map(i => i.clave);
+  if (nuevos.length) jpost('/api/seg/almacen/visto', { claves: nuevos }).then(caBadge).catch(() => {});
   box.querySelectorAll('.sg-i').forEach(d => {
     const it = l.find(x => x.clave === d.dataset.k);
     d.querySelectorAll('[data-a]').forEach(b => b.onclick = () => caAccion(it, b.dataset.a, d));
@@ -44,6 +65,16 @@ async function caAccion(it, a, d) {
   const x = d.querySelector('.sg-x');
   if (a === 'ver') { if (x.dataset.v === 'ver' && x.innerHTML) { x.innerHTML = ''; x.dataset.v = ''; return; } x.dataset.v = 'ver'; return sgVer(it, x); }
   if (a === 'resp') { if (x.dataset.v === 'resp' && x.innerHTML) { x.innerHTML = ''; x.dataset.v = ''; return; } x.dataset.v = 'resp'; return caResp(it, x); }
+  if (a === 'msg' || a === 'reclamar') {
+    x.innerHTML = `<div class="sg-rec"><input class="sg-nt" style="flex:1" placeholder="${a === 'reclamar' ? '¿Qué pasa con esto? (opcional)' : (CA_JUAN() ? 'Mensaje para almacén' : 'Contesta a Juan: qué falta, cuándo sale…')}">
+      <button class="ac-go">${a === 'reclamar' ? '🔔 Reclamar' : 'Enviar'}</button></div>`;
+    const inp = x.querySelector('.sg-nt'); inp.focus();
+    x.querySelector('button').onclick = async () => {
+      try { await jpost('/api/seg/almacen/mensaje', { clave: it.clave, texto: inp.value.trim(), reclamar: a === 'reclamar' }); caOpen(); }
+      catch (e) { alertBox(e.message); }
+    };
+    return;
+  }
   if (a === 'hecho' || a === 'abierto') {
     d.style.opacity = .3;
     try { await jpost('/api/seg/almacen/marca', { claves: [it.clave], estado: a }); caOpen(); }
