@@ -142,6 +142,19 @@ function pePinta() {
   if (n) n.textContent = nArt ? `Nuevo pedido (${nArt})` : 'Nuevo pedido';
 }
 
+// tras elegir un artículo: se cierra el buscador y se va a su línea con las unidades listas para escribir
+function peFocoLinea(pid) {
+  const i = PE.lin.map((l, k) => [l, k]).reverse().find(([l]) => !l.tipo && l.product_id === pid);
+  const tr = i && $('#pe-lin').children[i[1]];
+  if (!tr) return;
+  tr.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  tr.style.transition = 'background 1.5s'; tr.style.background = '#fff3c4'; setTimeout(() => tr.style.background = '', 1600);
+  const n = tr.querySelector('.pe-n'), p = tr.querySelector('.pe-p');
+  if (n) { setTimeout(() => { n.focus(); n.select(); }, 250);
+    n.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); n.dispatchEvent(new Event('change')); if (p) { p.focus(); p.select(); } } };
+    if (p) p.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); p.dispatchEvent(new Event('change')); $('#pe-aq').scrollIntoView({ block: 'center' }); $('#pe-aq').focus(); } };
+  }
+}
 function peAnade(a) {
   if (PE.reemplazar != null && PE.lin[PE.reemplazar]) {   // cambiar una línea «por validar» por el artículo elegido, con su cantidad
     const v = PE.lin[PE.reemplazar]; PE.reemplazar = null;
@@ -219,7 +232,7 @@ $('#pe-aq').oninput = peDebounce(async () => {
     const r = (await api(`/api/articulos?q=${encodeURIComponent(q)}`)).articulos;
     box.innerHTML = (r.map((a, i) => `<a href="#" data-i="${i}"><b>${escH(a.nombre)}</b> <small class="muted">${escH(a.ref)}${a.ref_fab ? ' · ' + escH(a.ref_fab) : ''} · ${eur(a.pvp)} · stock ${a.stock.map(s => `${s.donde.replace('Tienda ', 'T')} ${+s.hay}`).join(' / ')}</small></a>`).join('') || '<small class="muted">Ningún artículo</small>')
       + `<a href="#" data-nuevo="1" style="color:#1e8e3e"><b>➕ Crear artículo nuevo «${escH(q)}»</b> <small class="muted">si no lo tenemos dado de alta (luego se completa en Odoo)</small></a>`;
-    box.querySelectorAll('a[data-i]').forEach(x => x.onclick = e => { e.preventDefault(); peAnade(r[+x.dataset.i]); });
+    box.querySelectorAll('a[data-i]').forEach(x => x.onclick = e => { e.preventDefault(); const art = r[+x.dataset.i]; peAnade(art); box.innerHTML = ''; $('#pe-aq').value = ''; peFocoLinea(art.id); });
     box.querySelector('a[data-nuevo]').onclick = e => { e.preventDefault(); peNuevoArt(q); };
   } catch (e) { box.innerHTML = `<small class="err">${escH(e.message)}</small>`; }
 });
