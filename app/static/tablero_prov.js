@@ -29,6 +29,7 @@ function tpFacturas() {
 function tpPinta() {
   const box = $('#co-cua'), R = TP.resumen;
   const { L, provDe } = tpFacturas();
+  const LC = L.filter(f => f.cuadrada && !f.sinprov), LN = L.filter(f => !(f.cuadrada && !f.sinprov));
   const albs = TP.proveedores.flatMap(p => p.albaranes.map(a => ({ ...a, proveedor: p.nombre, pid: p.id }))).sort((a, b) => (a.fecha || '').localeCompare(b.fecha || ''));
   const fila = f => {
     const p = TP.proveedores.find(x => x.id === provDe[f.id]);
@@ -50,13 +51,16 @@ function tpPinta() {
   };
   box.innerHTML = `
   <div style="display:flex;gap:10px;flex-wrap:wrap;margin:0 0 12px;align-items:center">
-    <div style="font-size:1.15em;font-weight:700">📥 Facturas por decidir: ${L.length}</div>
+    <div style="font-size:1.15em;font-weight:700">📥 Facturas por decidir: ${LN.length}</div>
     <span class="muted">Mayte no las ve hasta que elijas qué es cada una</span>
     ${R.parejas ? `<span style="background:#e7f1fb;border-radius:10px;padding:6px 12px">${R.alb_con_pareja} albaranes ya facturados en Odoo sin enlazar <button class="btn" id="tp-todas">✅ Enlazarlos</button></span>` : ''}
     <div id="tp-correo"></div>
     <div style="margin-left:auto;font-size:.9em">Margen para cuadrar aunque no cuadre: <input id="tp-tol" type="number" min="0" step="0.5" value="${TP.tolerancia}" style="width:64px"> €</div>
   </div>
-  <div style="display:flex;flex-direction:column;gap:6px">${L.map(fila).join('') || '<p style="background:#ebfbee;border-radius:10px;padding:10px">✅ No hay facturas por decidir.</p>'}</div>
+  ${LC.length ? `<details style="margin-bottom:10px;background:#ebfbee;border:1px solid #b2f2bb;border-radius:12px;padding:8px 12px"><summary style="cursor:pointer;font-weight:600">✅ Ya cuadradas con sus albaranes (${LC.length} · ${tpEur(LC.reduce((a, f) => a + f.total, 0))}) <small class="muted" style="font-weight:normal">pulsa para verlas y darles el OK</small></summary>
+    <div style="margin:8px 0"><button class="btn tp-okall" style="background:#2b8a3e;color:#fff">✓ OK a todas → Mayte</button></div>
+    <div style="display:flex;flex-direction:column;gap:6px">${LC.map(fila).join('')}</div></details>` : ''}
+  <div style="display:flex;flex-direction:column;gap:6px">${LN.map(fila).join('') || '<p style="background:#ebfbee;border-radius:10px;padding:10px">✅ No hay facturas por decidir.</p>'}</div>
   <details style="margin-top:16px;background:#fff;border:1px solid #e4e1da;border-radius:12px;padding:8px 14px" ${albs.length && albs.length < 40 ? 'open' : ''}>
     <summary style="cursor:pointer;font-weight:600">📦 Albaranes esperando su factura (${albs.length} · ${tpEur(albs.reduce((a, x) => a + x.base, 0))})</summary>
     ${albs.map(a => `<label style="display:flex;gap:8px;align-items:center;border-bottom:1px solid #f0eef3;padding:5px 0;font-size:.9em;cursor:pointer"><input type="checkbox" class="tp-ga" value="${a.id}">
@@ -91,6 +95,14 @@ function tpPinta() {
 function tpEventosOk(box) {
   const fid = b => +b.closest('.tp-ok').dataset.f, vence = b => (b.closest('.tp-ok').querySelector('.tp-ov') || {}).value || '';
   box.querySelectorAll('.tp-ov').forEach(v => v.onchange = async () => { try { await jpost('/api/compras/tablero/vence', { factura_id: fid(v), vence: v.value }); } catch (e) { alertBox(e.message); } });
+  const all = box.querySelector('.tp-okall');
+  if (all) all.onclick = async () => {
+    const bs = [...box.querySelectorAll('.tp-okv')];
+    if (!confirm(`¿Dar el OK a las ${bs.length} facturas cuadradas? Pasan a Mayte para contabilizar.`)) return;
+    all.disabled = true;
+    for (const b of bs) { try { await jpost(`/api/compras/facturas/${+b.closest('.tp-ok').dataset.f}/marcar`, { tipo: 'validada' }); tpQuitaOk(+b.closest('.tp-ok').dataset.f); } catch (e) { alertBox(e.message); } }
+    all.textContent = '✓ Pasadas a Mayte';
+  };
   box.querySelectorAll('.tp-osc').forEach(b => b.onclick = async () => {
     b.disabled = true;
     try { await jpost('/api/compras/tablero/sin_cruzar', { factura_id: fid(b), vence: vence(b), motivo: 'Compra sin albarán', pedido_ids: [] }); tpQuitaOk(fid(b)); } catch (e) { alertBox(e.message); b.disabled = false; }
