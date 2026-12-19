@@ -1073,7 +1073,7 @@ $('#company').onchange = e => { company = e.target.value; try { localStorage.set
     showErr('No se ha podido cargar tu usuario (el panel u Odoo no responden). Recarga la página dentro de un momento.');
     return;
   }
-  route(); if (MODS.includes('web')) loadWeb(true); if (MODS.includes('whatsapp')) waBadge(); if (MODS.includes('compras')) coBadge(); if (MODS.includes('correoalm') && typeof caBadge === 'function') { caBadge(); setInterval(caBadge, 3 * 60 * 1000); } if (ADMIN && typeof sgBadge === 'function') { sgBadge(); setInterval(sgBadge, 5 * 60 * 1000); }
+  route(); if (MODS.includes('web')) loadWeb(true); if (MODS.includes('whatsapp')) waBadge(); if (MODS.includes('compras')) coBadge(); if (ADMIN) { const l = document.querySelector('a[data-v="correoalm"]'); if (l && l.firstChild) l.firstChild.textContent = '📦 Correos almacén '; } if (MODS.includes('correoalm') && typeof caBadge === 'function') { caBadge(); setInterval(caBadge, 3 * 60 * 1000); } if (ADMIN && typeof sgBadge === 'function') { sgBadge(); setInterval(sgBadge, 5 * 60 * 1000); }
   if ((ADMIN || MODS.includes('facturacion')) && typeof crAvisos === 'function') { crAvisos(); setInterval(crAvisos, 2 * 60 * 1000); window.addEventListener('focus', crAvisos); }
 })();
 

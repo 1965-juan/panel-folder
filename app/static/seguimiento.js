@@ -59,9 +59,9 @@ function sgLista() {
         <span class="bdg ${i.tipo === 'C' ? 'b-prov' : 'b-warn'}">${i.tipo === 'C' ? '🛒 pide material' : '💬 pide precio'}</span>
         ${i.reabierto ? '<span class="bdg b-bad">el cliente ha vuelto a escribir</span>' : ''}
         <span class="muted">${sgF(i.fecha)} · hace ${i.dias} d${i.n > 1 ? ` · ${i.n} correos` : ''}</span>${m && m.estado === 'recordar' ? `<span class="bdg b-warn">⏰ ${fdate(m.recordar)}</span>` : ''}</div>
-        <div class="sg-2"><b>${escH(i.asunto || '(sin asunto)')}</b>${i.que ? ` — ${escH(i.que)}` : ''} <small class="muted">${escH(i.nombre && i.nombre !== i.de ? i.nombre + ' · ' : '')}${escH(i.de)}</small></div>
+        ${i.llamada ? sgLlamadaHtml(i) : `<div class="sg-2"><b>${escH(i.asunto || '(sin asunto)')}</b>${i.que ? ` — ${escH(i.que)}` : ''} <small class="muted">${escH(i.nombre && i.nombre !== i.de ? i.nombre + ' · ' : '')}${escH(i.de)}</small></div>`}
         ${m && m.nota ? `<div class="sg-nota">📝 ${escH(m.nota)}</div>` : ''}
-        <div class="sg-3"><button class="lnk" data-a="ver">✉️ Ver correo</button><button class="lnk" data-a="resp">↩️ Responder</button>
+        <div class="sg-3">${i.llamada ? sgLlamadaBotones(i) : '<button class="lnk" data-a="ver">✉️ Ver correo</button><button class="lnk" data-a="resp">↩️ Responder</button>'}
           <button class="lnk" data-a="pres">📝 Crear presupuesto o pedido</button>${(i.pdfs || []).length ? `<button class="lnk" data-a="compras" title="${escH(i.pdfs.map(p => p.nombre).join(', '))}">🧾 Factura a Compras (${i.pdfs.length} PDF)</button>` : ''}<button class="lnk" data-a="alm">📦 Pasar a almacén</button><button class="lnk" data-a="rec">⏰ Recordar</button>
           ${SG_T === 'X' ? '<button class="lnk" data-a="abierto">↩ Sacar de archivados</button>' : '<button class="lnk del" data-a="archivado">🗄️ Archivar</button>'}</div>
         <div class="sg-x"></div></div></div>`; }).join('');
@@ -121,19 +121,47 @@ function sgResp(it, x) {
     } catch (er) { f.querySelector('.sg-rr').innerHTML = `<span class="err-t">❌ ${escH(er.message)}</span>`; bt.disabled = false; }
   };
 }
+// ---- llamadas de la secretaria IA ----
+function sgLlamadaHtml(i) {
+  const d = i.llamada;
+  return `<div class="sg-2" style="background:#f3efff;border-radius:8px;padding:6px 9px;margin:4px 0">
+    <b>📞 Llamada</b> · ${d.telefono ? `<a href="tel:${escH(d.telefono)}">${escH(d.telefono)}</a>` : '<span class="bdg b-bad">número oculto</span>'}
+    ${d.cliente ? ` · <b>${escH(d.cliente)}</b>${d.contacto && d.contacto !== d.cliente ? ' (' + escH(d.contacto) + ')' : ''}` : (d.telefono ? ' · <span class="bdg">no lo tenemos como cliente</span>' : '')}
+    ${d.telefono && !d.es_movil ? ` · <span class="muted">es un fijo${d.whatsapp ? ' — WhatsApp al móvil de ' + escH(d.whatsapp_de || 'la empresa') : ''}</span>` : ''}
+    <div style="margin-top:3px">${escH(d.resumen || '')}</div></div>`;
+}
+function sgLlamadaBotones(i) {
+  const d = i.llamada, w = !!d.whatsapp;
+  return (w ? `<button class="ac-go" data-a="wa_llamada" title="Desde el WhatsApp del panel">💬 WhatsApp: «hemos recibido su llamada»</button>
+      <button class="lnk" data-a="wa_pedido">✅ WhatsApp: pedido recibido</button><button class="lnk" data-a="wa_presupuesto">✅ WhatsApp: presupuesto recibido</button>` : '')
+    + (d.telefono ? `<a class="lnk" href="tel:${escH(d.telefono)}">📞 Llamar</a>` : '')
+    + (d.email ? `<a class="lnk" href="mailto:${escH(d.email)}">✉️ Email</a>` : '')
+    + '<button class="lnk" data-a="ver">🔎 Ver aviso</button>';
+}
+async function sgLlamadaWa(it, tipo, d) {
+  const q = { llamada: 'el mensaje de «hemos recibido su llamada»', pedido: '«hemos recibido correctamente su pedido»', presupuesto: '«hemos recibido correctamente su solicitud de presupuesto»' }[tipo];
+  if (!confirm(`¿Enviar por WhatsApp ${q} a ${it.llamada.cliente || it.llamada.telefono}?`)) return;
+  d.style.opacity = .4;
+  try {
+    const r = await jpost('/api/seg/llamada/whatsapp', { clave: it.clave, tipo });
+    d.remove(); SG.items = SG.items.filter(k => k.clave !== it.clave); sgTabs(); sgBadge();
+    alertBox('✅ Enviado por WhatsApp' + (r.como === 'plantilla' ? ' (plantilla). Cuando conteste, lo verás en WhatsApp del panel.' : '.'));
+  } catch (e) { d.style.opacity = 1; alertBox(e.message); }
+}
 function sgPres(it) {
   if ((PE.lin.length || PE.cli) && !confirm('En «Nuevo pedido» hay otro pedido a medias. ¿Lo cambio por este cliente?')) return;
   PE = { cli: null, lin: [], emp: PE.emp, ref: it.ref || '', nota: '', sg: { clave: it.clave, cliente: it.cliente, que: it.que, asunto: it.asunto, de: it.de } };
-  if (it.ficha) PE.cli = { id: it.ficha.contacto || it.ficha.id, nombre: it.ficha.nombre, email: it.de };
+  if (it.ficha) PE.cli = { id: it.ficha.contacto || it.ficha.id, nombre: it.ficha.nombre, email: it.llamada ? (it.llamada.email || '') : it.de };
   peGuarda();
   location.hash = '#pedidos';
-  if (!it.ficha) setTimeout(() => { const q = $('#pe-cq'); if (q) { q.value = (it.cli || it.nombre || it.de.split('@')[1] || '').slice(0, 40); q.dispatchEvent(new Event('input')); q.focus(); } }, 400);
+  if (!it.ficha) setTimeout(() => { const q = $('#pe-cq'); if (q) { q.value = (it.llamada ? (it.llamada.telefono || '').replace(/^\+34/, '') : (it.cli || it.nombre || it.de.split('@')[1] || '')).slice(0, 40); q.dispatchEvent(new Event('input')); q.focus(); } }, 400);
 }
 async function sgAccion(it, a, d) {
   const x = d.querySelector('.sg-x');
   if (a === 'ver') { if (x.dataset.v === 'ver' && x.innerHTML) { x.innerHTML = ''; x.dataset.v = ''; return; } x.dataset.v = 'ver'; return sgVer(it, x); }
   if (a === 'resp') { if (x.dataset.v === 'resp' && x.innerHTML) { x.innerHTML = ''; x.dataset.v = ''; return; } x.dataset.v = 'resp'; return sgResp(it, x); }
   if (a === 'pres') return sgPres(it);
+  if (a.startsWith('wa_')) return sgLlamadaWa(it, a.slice(3), d);
   if (a === 'rapido') {   // hecho sin abrir: se quita al momento y se guarda por detrás
     d.style.opacity = .3; d.style.pointerEvents = 'none';
     try { await jpost('/api/seg/marca', { claves: [it.clave], estado: 'hecho' }); d.remove(); SG.items = SG.items.filter(x => x.clave !== it.clave); SG.avisos = SG.avisos.filter(x => x.clave !== it.clave); sgTabs(); sgBadge(); }

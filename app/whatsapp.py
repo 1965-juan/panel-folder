@@ -714,6 +714,22 @@ def setup(app, *, data_dir: Path, odoo, current_user, es_admin, demo):
 
     app.state.wa_aviso = wa_aviso
 
+    def wa_enviar(wa_id, texto, plantilla, variables, usuario):
+        """Escribir a un cliente desde el número del panel: texto normal si nos ha escrito en las últimas 24 h; si no, la plantilla aprobada."""
+        if not conectado():
+            raise HTTPException(503, "El WhatsApp del panel no está conectado")
+        with con() as c:
+            r = c.execute("SELECT ultimo_entrante FROM contactos WHERE wa_id=?", (wa_id,)).fetchone()
+        if r and r["ultimo_entrante"] and time.time() - r["ultimo_entrante"] < 23.5 * 3600:
+            enviar_texto(wa_id, texto, usuario)
+            return {"como": "texto"}
+        try:
+            enviar_plantilla(wa_id, plantilla, "es", variables, None)
+        except Exception as e:
+            raise HTTPException(400, f"WhatsApp no ha dejado enviar la plantilla «{plantilla}» (¿está creada y aprobada en Meta?): {str(e)[:300]}")
+        return {"como": "plantilla"}
+    app.state.wa_enviar = wa_enviar
+
     @app.get("/api/wa/telegram")
     def wa_tg(request: Request):
         solo_admin(request)

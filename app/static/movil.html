@@ -148,7 +148,7 @@ async function correo(){setTit('Correo');SEL.clear();barraSel();
     if(CSEG==='sin'){SG=await api('/api/seg');const it=(SG.avisos||[]).concat((SG.items||[]).filter(i=>!(i.marca&&i.marca.estado==='recordar'))).filter((x,k,a)=>a.findIndex(y=>y.clave===x.clave)===k);
       it.sort((a,b)=>(b.reabierto?1:0)-(a.reabierto?1:0)||(a.contestado?1:0)-(b.contestado?1:0)||(b.fecha>a.fecha?1:-1));
       L.innerHTML=it.length?it.map(i=>tarjeta(i.clave,!i.contestado,esc(i.cliente),
-        `${i.tipo==='C'?'🛒 pide material':'💬 pide precio'} · hace ${i.dias} d${i.contestado?' · ✉️ contestado':''}${i.reabierto?' · <b style="color:var(--bad)">ha vuelto a escribir</b>':''}`,
+        `${i.llamada?'📞 llamada · ':''}${i.tipo==='C'?'🛒 pide material':'💬 pide precio'} · hace ${i.dias} d${i.contestado?' · ✉️ contestado':''}${i.reabierto?' · <b style="color:var(--bad)">ha vuelto a escribir</b>':''}`,
         `<b>${esc(i.asunto||'(sin asunto)')}</b>${i.que?' — '+esc(i.que):''}`)).join(''):'<p class="empty">Nada sin atender 👍</p>';
       engancharLista(k=>verSeg(it.find(x=>x.clave===k)));
     }else{CP=await api('/api/correo?estado=pendientes');
@@ -160,6 +160,18 @@ async function correo(){setTit('Correo');SEL.clear();barraSel();
   }catch(e){L.innerHTML=`<p class="empty err">${esc(e.message)}</p>`}
   badges();
 }
+function bloqueLlamada(it){const d=it.llamada,w=!!d.whatsapp;
+  return `<div class="card"><h2>📞 Llamada${d.cliente?' de '+esc(d.cliente):''}</h2>
+   <p class="mu">${d.telefono?esc(d.telefono)+(d.es_movil?'':' · fijo'):'Número oculto'}${d.cliente?'':' · no lo tenemos como cliente'}</p>
+   <p>${esc(d.resumen||'')}</p>
+   ${w?`<div class="btns" style="flex-direction:column"><button class="btn" data-wa="llamada">💬 WhatsApp: «hemos recibido su llamada»</button>
+     <button class="btn sec" data-wa="pedido">✅ WhatsApp: pedido recibido</button><button class="btn sec" data-wa="presupuesto">✅ WhatsApp: presupuesto recibido</button></div>
+     <p class="mu">Sale del WhatsApp del panel${d.es_movil?'':' (al móvil de '+esc(d.whatsapp_de||'la empresa')+')'}.</p>`:'<p class="mu">Sin móvil para WhatsApp.</p>'}
+   <div class="btns">${d.telefono?`<a class="btn sec" href="tel:${esc(d.telefono)}">📞 Llamar</a>`:''}${d.email?`<a class="btn sec" href="mailto:${esc(d.email)}">✉️ Email</a>`:''}</div></div>`}
+function engancharLlamada(it){V.querySelectorAll('[data-wa]').forEach(b=>b.onclick=async()=>{
+  if(!confirm('¿Enviar este WhatsApp a '+(it.llamada.cliente||it.llamada.telefono)+'?'))return;
+  b.disabled=true;try{const r=await post('/api/seg/llamada/whatsapp',{clave:it.clave,tipo:b.dataset.wa});toast('✅ WhatsApp enviado');setTimeout(()=>correo(),700)}
+  catch(e){toast('❌ '+e.message);b.disabled=false}})}
 function bloqueAlmacen(){return `<div class="card"><h2>📦 Pasar a almacén</h2>
   <textarea id="an" rows="3" placeholder="Nota para almacén (opcional): qué preparar, para cuándo…"></textarea>
   <div class="btns"><button class="btn" id="as">📦 Pasar a almacén</button></div><p class="mu">Le sale directamente en su panel (Correos sin atender), con los adjuntos. Aquí queda como hecho.</p>
@@ -180,10 +192,12 @@ async function verSeg(it){setTit(it.cliente,()=>correo());SEL.clear();barraSel()
    <div class="card"><div class="mu">${esc(it.de)} · en ${esc(it.cuenta)}</div><div style="font-weight:700;font-size:19px;margin:4px 0">${esc(it.asunto||'')}</div>
     ${H.map(m=>`<div class="msg ${m.enviado?'env':''}"><div class="mu"><b>${m.enviado?'➡️ Nosotros':esc(m.nombre||m.de)}</b> · ${esc(m.fecha)}</div>${esc(m.texto||'(sin texto)')}
       ${m.adjuntos.length?'<div style="margin-top:6px">'+m.adjuntos.map((a,k)=>`<a target="_blank" href="/api/seg/adjunto?mid=${encodeURIComponent(m.id)}&i=${k}">📎 ${esc(a)}</a>`).join('<br>')+'</div>':''}</div>`).join('')}</div>
-   <div class="card"><h2>Responder al cliente</h2><div class="chips">${RAP.map((r,k)=>`<button data-r="${k}">${esc(r[0])}</button>`).join('')}</div>
+   ${it.llamada?bloqueLlamada(it):''}
+   <div class="card" ${it.llamada?'hidden':''}><h2>Responder al cliente</h2><div class="chips">${RAP.map((r,k)=>`<button data-r="${k}">${esc(r[0])}</button>`).join('')}</div>
     <textarea id="rt" rows="6" placeholder="Escribe la respuesta…"></textarea><label class="l">Para</label><input id="rp" value="${esc(it.de)}" inputmode="email">
     <div class="btns"><button class="btn" id="rs">Enviar</button></div><p class="mu">Sale desde ${esc(it.cuenta)}, en el mismo hilo, con tu firma.</p></div>
    ${bloqueAlmacen()}`;
+  if(it.llamada)engancharLlamada(it);
   V.querySelectorAll('[data-r]').forEach(b=>b.onclick=()=>{$('#rt').value=RAP[+b.dataset.r][1];$('#rt').focus()});
   $('#rs').onclick=async()=>{const t=$('#rt').value.trim();if(!t)return toast('Escribe la respuesta');if(!confirm('¿Enviar la respuesta a '+$('#rp').value+'?'))return;
     const fd=new FormData();fd.set('mid',it.ultimo_id||it.mid);fd.set('para',$('#rp').value.trim());fd.set('cuenta',it.cuenta);

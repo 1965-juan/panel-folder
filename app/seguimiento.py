@@ -84,6 +84,7 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard, es_admin):
         CREATE TABLE IF NOT EXISTS carpetas (cuenta TEXT, carpeta TEXT, uidvalidity TEXT, ultimo INTEGER, PRIMARY KEY(cuenta, carpeta));
         CREATE TABLE IF NOT EXISTS marcas (clave TEXT PRIMARY KEY, estado TEXT, recordar TEXT, nota TEXT, usuario TEXT, cuando REAL);
         CREATE TABLE IF NOT EXISTS ajustes (k TEXT PRIMARY KEY, v TEXT);
+        CREATE TABLE IF NOT EXISTS llamadas (mid TEXT PRIMARY KEY, datos TEXT, ts REAL);
         CREATE TABLE IF NOT EXISTS asignados (clave TEXT PRIMARY KEY, item TEXT, nota TEXT, usuario TEXT, cuando REAL, estado TEXT, hecho_por TEXT, hecho_cuando REAL);
         """)
         return c
@@ -755,7 +756,7 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard, es_admin):
                 threading.Thread(target=calcular, daemon=True).start()
                 time.sleep(0.3)
         d = CACHE["datos"] or {"items": [], "calculado": 0, "desde": ajuste("desde") or "", "correos": 0}
-        vivos, avisos, archivados = con_marcas([it for it in d["items"] if it.get("cuenta") != ALM])
+        vivos, avisos, archivados = con_marcas(con_llamadas([it for it in d["items"] if it.get("cuenta") != ALM]))
         # contar todo el histórico de correo tarda (tabla grande en el NAS): se guarda 10 minutos
         if time.time() - CUENTA["t"] > 600:
             with con() as c:
@@ -1004,6 +1005,88 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard, es_admin):
             pass
         return k
     app.state.seg_a_almacen_msgid = a_almacen_msgid
+
+    # ---------- llamadas de la secretaria IA (entran en info@ como «Resumen llamada») ----------
+    def es_llamada(it):
+        return "secretaria" in f"{it.get('nombre') or ''} {it.get('de') or ''}".lower() or (it.get("asunto") or "").lower().startswith("resumen llamada")
+
+    def info_llamada(mid):
+        with con() as c:
+            r = c.execute("SELECT datos FROM llamadas WHERE mid=?", (mid,)).fetchone()
+            if r:
+                return json.loads(r["datos"])
+            f = c.execute("SELECT texto FROM hist WHERE id=?", (mid,)).fetchone()
+        texto = (f["texto"] if f else "") or ""
+        texto = texto.partition("[mensaje citado]")[0]
+        mt = re.search(r"Tel[eé]fono[^:+\d]*:?\s*(\+?[\d\s]{9,16})", texto)
+        mr = re.search(r"Resumen:\s*(.+?)(?:\n\s*\n|Tel[eé]fono de origen|$)", texto, re.S)
+        tel = re.sub(r"\D", "", mt.group(1)) if mt else ""
+        d = {"telefono": ("+" + tel if len(tel) > 9 else ("+34" + tel if tel else "")), "resumen": (mr.group(1).strip() if mr else texto.strip())[:1500],
+             "oculto": not tel, "cliente": "", "cliente_id": None, "whatsapp": "", "email": "", "es_movil": False}
+        if tel:
+            try:
+                info = app.state.contacto_whatsapp(tel)
+                d.update({k: info.get(k) for k in ("cliente", "cliente_id", "contacto", "whatsapp", "whatsapp_de", "email", "es_movil")})
+            except Exception as e:
+                print("[seguimiento] cliente de la llamada:", e, flush=True)
+                return d          # sin guardar: se reintenta la próxima vez
+        with lock, con() as c:
+            c.execute("INSERT OR REPLACE INTO llamadas VALUES (?,?,?)", (mid, json.dumps(d, ensure_ascii=False), time.time()))
+        return d
+
+    def con_llamadas(items):
+        """Añade a cada llamada el teléfono, el resumen y el cliente de Odoo (se guarda; solo se busca una vez)."""
+        for it in items:
+            if not es_llamada(it) or it.get("llamada"):
+                continue
+            try:
+                d = info_llamada(it.get("ultimo_id") or it["mid"])
+            except Exception as e:
+                print("[seguimiento] llamada:", e, flush=True)
+                continue
+            it["llamada"] = d
+            it["cliente"] = d.get("cliente") or (d.get("telefono") or "número oculto")
+            if d.get("resumen"):
+                it["que"] = d["resumen"][:300]
+            if d.get("cliente_id"):
+                it["ficha"] = {"id": d["cliente_id"], "nombre": d["cliente"]}
+        return items
+    app.state.seg_con_llamadas = con_llamadas
+
+    TXT_ACUSE = {
+        "pedido": ("pedido", "Lo estamos preparando y le avisaremos cuando esté listo."),
+        "presupuesto": ("solicitud de presupuesto", "En breve le enviaremos el presupuesto."),
+    }
+
+    @app.post("/api/seg/llamada/whatsapp")
+    async def seg_llamada_wa(request: Request):
+        """{clave, tipo: llamada|pedido|presupuesto}: WhatsApp al cliente desde el número del panel (plantilla aprobada; si nos ha escrito en las últimas 24 h, texto normal)."""
+        u = solo_admin(request)
+        b = await request.json()
+        it = next((x for x in (CACHE["datos"] or {}).get("items") or [] if x["clave"] == b.get("clave")), None)
+        if not it:
+            raise HTTPException(404, "No encuentro esa llamada; recarga la lista")
+        con_llamadas([it])
+        d = it.get("llamada") or {}
+        wa = re.sub(r"\D", "", b.get("whatsapp") or d.get("whatsapp") or "")
+        if not wa:
+            raise HTTPException(400, "No hay móvil para WhatsApp: es un fijo y el cliente no tiene móvil en Odoo. Llámale o escríbele un email.")
+        tipo = b.get("tipo") or "llamada"
+        w = getattr(app.state, "wa_enviar", None)
+        if not w:
+            raise HTTPException(503, "El WhatsApp del panel no está en marcha")
+        if tipo == "llamada":
+            texto = ("Hemos recibido una llamada al teléfono de Folder. Para darle mejor atención le podemos atender a través de este WhatsApp "
+                     "o, si lo prefiere, por correo electrónico en pedidos@foldercastellon.es")
+            r = w(wa, texto, "llamada_recibida", [], u)
+        else:
+            q, sig = TXT_ACUSE.get(tipo) or TXT_ACUSE["pedido"]
+            texto = f"Hola, somos Folder Castellón. Hemos recibido correctamente su {q} por teléfono. {sig} Si necesita algo más, puede escribirnos por aquí o a pedidos@foldercastellon.es"
+            r = w(wa, texto, "llamada_acuse", [q, sig], u)
+        nota = {"llamada": "💬 WhatsApp enviado: hemos recibido su llamada", "pedido": "💬 WhatsApp: pedido recibido", "presupuesto": "💬 WhatsApp: presupuesto recibido"}.get(tipo, "")
+        with lock, con() as c:
+            c.execute("INSERT OR REPLACE INTO marcas VALUES (?,?,?,?,?,?)", (it["clave"], "hecho", "", nota + (" (sigue en WhatsApp)" if tipo == "llamada" else ""), u, time.time()))
+        return {"ok": True, **r}
 
     @app.get("/api/seg/almacen")
     def seg_almacen(request: Request):
