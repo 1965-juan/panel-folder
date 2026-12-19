@@ -311,7 +311,11 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard, es_admin, de
             cid = m[0]["company_id"][0]
             dest = diario(cid, not si)
             if dest and m[0]["journal_id"][0] != dest:
-                odoo.call("account.move", "write", [cid], ids=[int(mid)], vals={"journal_id": dest})
+                try:
+                    odoo.call("account.move", "write", [cid], ids=[int(mid)], vals={"journal_id": dest})
+                except Exception:
+                    # borrador que ya tuvo número (se publicó y volvió a borrador): Odoo no deja cambiar el diario sin quitarle el nombre
+                    odoo.call("account.move", "write", [cid], ids=[int(mid)], vals={"name": "/", "journal_id": dest})
         except Exception as e:
             print("[compras] ok_juan", mid, e, flush=True)
 

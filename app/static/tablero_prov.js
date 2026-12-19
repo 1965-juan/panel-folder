@@ -100,9 +100,8 @@ function tpEventosOk(box) {
   if (all) all.onclick = async () => {
     const bs = [...box.querySelectorAll('.tp-okv')];
     if (!confirm(`¿Dar el OK a las ${bs.length} facturas cuadradas? Pasan a Mayte para contabilizar.`)) return;
-    all.disabled = true;
-    for (const b of bs) { try { await jpost(`/api/compras/facturas/${+b.closest('.tp-ok').dataset.f}/marcar`, { tipo: 'validada' }); tpQuitaOk(+b.closest('.tp-ok').dataset.f); } catch (e) { alertBox(e.message); } }
-    all.textContent = '✓ Pasadas a Mayte';
+    all.disabled = true; all.textContent = '✓ Pasadas a Mayte';
+    bs.forEach(b => tpYa(b, `/api/compras/facturas/${+b.closest('.tp-ok').dataset.f}/marcar`, { tipo: 'validada' }));
   };
   box.querySelectorAll('.tp-ocp').forEach(b => b.onclick = async () => {
     b.disabled = true; const t = b.textContent; b.textContent = 'Abriendo…';
@@ -110,14 +109,8 @@ function tpEventosOk(box) {
     catch (e) { alertBox(e.message); }
     b.disabled = false; b.textContent = t;
   });
-  box.querySelectorAll('.tp-osc').forEach(b => b.onclick = async () => {
-    b.disabled = true;
-    try { await jpost('/api/compras/tablero/sin_cruzar', { factura_id: fid(b), vence: vence(b), motivo: 'Compra sin albarán', pedido_ids: [] }); tpQuitaOk(fid(b)); } catch (e) { alertBox(e.message); b.disabled = false; }
-  });
-  box.querySelectorAll('.tp-ogs').forEach(b => b.onclick = async () => {
-    b.disabled = true;
-    try { await jpost('/api/compras/tablero/gasto', { factura_id: fid(b), vence: vence(b) }); tpQuitaOk(fid(b)); } catch (e) { alertBox(e.message); b.disabled = false; }
-  });
+  box.querySelectorAll('.tp-osc').forEach(b => b.onclick = () => tpYa(b, '/api/compras/tablero/sin_cruzar', { factura_id: fid(b), vence: vence(b), motivo: 'Compra sin albarán', pedido_ids: [] }, 'compra sin albarán'));
+  box.querySelectorAll('.tp-ogs').forEach(b => b.onclick = () => tpYa(b, '/api/compras/tablero/gasto', { factura_id: fid(b), vence: vence(b) }, 'gasto'));
   box.querySelectorAll('.tp-oq').forEach(b => b.onclick = () => { const q = b.closest('.tp-ok').querySelector('.tp-oqb'); q.hidden = !q.hidden; if (!q.hidden) q.querySelector('input').focus(); });
   box.querySelectorAll('.tp-oq1, .tp-oq2').forEach(b => b.onclick = async () => {
     const f = b.closest('.tp-ok'), id = +f.dataset.f, motivo = f.querySelector('.tp-oqm').value.trim(), anular = b.classList.contains('tp-oq2');
@@ -126,10 +119,7 @@ function tpEventosOk(box) {
       f.style.opacity = .35; f.querySelectorAll('button,input').forEach(x => x.disabled = true); f.querySelector('.tp-oqb').insertAdjacentHTML('beforeend', ` <b style="color:#c92a2a">${anular ? 'anulada' : 'quitada'}</b>`); }
     catch (e) { alertBox(e.message); }
   });
-  box.querySelectorAll('.tp-okv').forEach(b => b.onclick = async () => {
-    const id = +b.closest('.tp-ok').dataset.f; b.disabled = true;
-    try { await jpost(`/api/compras/facturas/${id}/marcar`, { tipo: 'validada' }); tpQuitaOk(id); } catch (e) { alertBox(e.message); b.disabled = false; }
-  });
+  box.querySelectorAll('.tp-okv').forEach(b => b.onclick = () => tpYa(b, `/api/compras/facturas/${fid(b)}/marcar`, { tipo: 'validada' }));
   box.querySelectorAll('.tp-okg').forEach(b => b.onclick = async () => {
     const id = +b.closest('.tp-ok').dataset.f; b.disabled = true;
     try { await jpost('/api/compras/tablero/gasto', { factura_id: id, vence: '' }); tpQuitaOk(id); } catch (e) { alertBox(e.message); b.disabled = false; }
@@ -141,10 +131,17 @@ function tpEventosOk(box) {
   });
 }
 
-function tpQuitaOk(id) {
+// la fila se da por hecha al momento y el aviso a Odoo va por detrás; si falla, la fila vuelve como estaba
+function tpYa(b, url, body, que) {
+  const f = b.closest('.tp-ok'), id = +f.dataset.f, antes = f.innerHTML;
+  tpQuitaOk(id, que);
+  jpost(url, body).catch(e => { f.innerHTML = antes; f.style.opacity = 1; tpEventosOk(f.parentElement); alertBox('No se pudo pasar la factura: ' + e.message); });
+}
+
+function tpQuitaOk(id, que) {
   TP.por_ok = (TP.por_ok || []).filter(f => f.id !== id);
   const el = document.querySelector(`.tp-ok[data-f="${id}"]`);
-  if (el) { el.style.opacity = .4; el.querySelector('div div').insertAdjacentHTML('beforeend', ' <b style="color:#2b8a3e">→ enviada a Mayte</b>'); el.querySelectorAll('button,input').forEach(x => x.remove()); }
+  if (el) { el.style.opacity = .4; el.querySelector('div div').insertAdjacentHTML('beforeend', ` <b style="color:#2b8a3e">→ ${que ? que + ', ' : ''}enviada a Mayte</b>`); el.querySelectorAll('button,input').forEach(x => x.remove()); }
 }
 
 function tpDetalle(p) {
