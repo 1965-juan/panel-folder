@@ -973,7 +973,7 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard, es_admin, de
             if cv:
                 l = dict(l, cantidad=cv["cantidad"], precio=cv["precio"], _conv=cv["nota"])
             elif pack_de(l.get("descripcion")) and not pl:
-                l = dict(l, _conv=f"⚠️ va por {pack_de(l.get('descripcion'))[1].lower()}s de {pack_de(l.get('descripcion'))[0]}: revisa las unidades a mano")
+                l = dict(l, _conv=f"⚠️ va por {pack_de(l.get('descripcion'))[1].lower()} de {pack_de(l.get('descripcion'))[0]} unidades: revisa las unidades a mano")
             out.append({"conversion": l.get("_conv") or "", "ref": str(l.get("ref") or ""), "ean": str(l.get("ean") or ""), "descripcion": l.get("descripcion") or "",
                         "cantidad": _num(l.get("cantidad")), "precio": _num(l.get("precio")), "descuento": _num(l.get("descuento")),
                         "iva": _iva_de(l), "product_id": pid, "producto": nom, "como": como, "ia": l.get("ia"),
