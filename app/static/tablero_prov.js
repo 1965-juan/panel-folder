@@ -59,9 +59,10 @@ function tpPinta() {
   <div style="display:flex;flex-direction:column;gap:6px">${L.map(fila).join('') || '<p style="background:#ebfbee;border-radius:10px;padding:10px">✅ No hay facturas por decidir.</p>'}</div>
   <details style="margin-top:16px;background:#fff;border:1px solid #e4e1da;border-radius:12px;padding:8px 14px" ${albs.length && albs.length < 40 ? 'open' : ''}>
     <summary style="cursor:pointer;font-weight:600">📦 Albaranes esperando su factura (${albs.length} · ${tpEur(albs.reduce((a, x) => a + x.base, 0))})</summary>
-    ${albs.map(a => `<div style="display:flex;gap:8px;align-items:center;border-bottom:1px solid #f0eef3;padding:5px 0;font-size:.9em">
+    ${albs.map(a => `<label style="display:flex;gap:8px;align-items:center;border-bottom:1px solid #f0eef3;padding:5px 0;font-size:.9em;cursor:pointer"><input type="checkbox" class="tp-ga" value="${a.id}">
       <b style="min-width:200px">${escH(a.proveedor)}</b><span style="flex:1">${escH(a.albaran || a.pedido)} <span class="muted">${escH(a.pedido)} · ${coDate(a.fecha)} · ${escH(a.empresa)}${a.dias > 30 ? ` · hace ${a.dias} días` : ''}</span>${a.recibido !== 'full' ? ' <small style="color:#a35a00">(recibido en parte)</small>' : ''}</span>
-      <b>${tpEur(a.base)}</b> <a href="#" class="lnk tp-pas2" data-po="${a.id}" title="Ya facturado o no hace falta cruzarlo">✖ Quitar</a></div>`).join('') || '<p class="muted">Ninguno</p>'}
+      <b>${tpEur(a.base)}</b></label>`).join('') || '<p class="muted">Ninguno</p>'}
+    ${albs.length ? `<div style="margin-top:6px;font-size:.9em"><a href="#" class="lnk tp-gtodos">marcar todos</a> · <a href="#" class="lnk tp-gpas">✖ Quitar los marcados</a></div>` : ''}
   </details>
   <details id="tp-plz" style="margin-top:14px;background:#fff;border:1px solid #e4e1da;border-radius:12px;padding:8px 14px"><summary style="cursor:pointer;font-weight:600">📅 Plazos de pago de los proveedores</summary><div id="tp-plz-b"><p class="muted">Cargando…</p></div></details>`;
   $('#tp-plz').ontoggle = () => { if ($('#tp-plz').open) tpPlazos(); };
@@ -79,9 +80,12 @@ function tpPinta() {
   if (sel && $('#tp-det')) { TP_SEL = sel.id; tpEventos(sel); tpEventosContab(); ['#tp-gasto', '#tp-sc'].forEach(k => { const x = $(k); if (x) x.hidden = true; }); }   // esas opciones ya están en la fila
   tpEventosGastos();
   tpEventosOk(box);
-  box.querySelectorAll('.tp-pas2').forEach(x => x.onclick = async e => { e.preventDefault();
-    if (!confirm('¿Quitar este albarán de la lista? (ya está facturado o no hace falta cruzarlo)')) return;
-    try { await jpost('/api/compras/pedidos/ocultar', { pedido_ids: [+x.dataset.po] }); x.closest('div').style.opacity = .35; x.textContent = '✓ quitado'; } catch (er) { alertBox(er.message); } });
+  const gt = box.querySelector('.tp-gtodos'); if (gt) gt.onclick = e => { e.preventDefault(); const cs = [...box.querySelectorAll('.tp-ga')]; const t = cs.every(c => c.checked); cs.forEach(c => c.checked = !t); };
+  const gp = box.querySelector('.tp-gpas'); if (gp) gp.onclick = async e => { e.preventDefault();
+    const ids = [...box.querySelectorAll('.tp-ga:checked')].map(x => +x.value);
+    if (!ids.length) return alertBox('Marca primero los albaranes');
+    if (!confirm(`¿Quitar ${ids.length} albarán(es) de la lista? (ya facturados o no hace falta cruzarlos)`)) return;
+    try { await jpost('/api/compras/pedidos/ocultar', { pedido_ids: ids }); tpOpen(); } catch (er) { alertBox(er.message); } };
 }
 
 function tpEventosOk(box) {
@@ -136,8 +140,8 @@ function tpDetalle(p) {
         ${p.albaranes.map(a => `<label style="display:flex;gap:6px;align-items:center;border-bottom:1px solid #f0eef3;padding:5px 0;font-size:.9em;cursor:pointer">
           <input type="checkbox" class="tp-a" value="${a.id}" data-b="${a.base}" data-e="${a.empresa_id}">
           <span style="flex:1"><b>${escH(a.albaran || a.pedido)}</b> <span class="muted">${escH(a.pedido)} · ${coDate(a.fecha)} · ${escH(a.empresa)}</span>${a.recibido !== 'full' ? ' <small style="color:#a35a00">(recibido en parte)</small>' : ''}</span>
-          <b>${tpEur(a.base)}</b> <a href="#" class="lnk tp-pas" data-po="${a.id}" title="Ya está facturado o no hace falta cruzarlo: que deje de salir" style="font-size:.8em">dar por pasado</a></label>`).join('') || '<p class="muted" style="font-size:.9em">No hay albaranes pendientes de este proveedor. Si la factura es de algo sin albarán, márcala como gasto.</p>'}
-        ${p.albaranes.length ? `<div style="margin-top:6px;font-size:.9em"><a href="#" class="lnk tp-todos">marcar todos</a> · Marcados: <b id="tp-sum">0,00 €</b></div>` : ''}
+          <b>${tpEur(a.base)}</b></label>`).join('') || '<p class="muted" style="font-size:.9em">No hay albaranes pendientes de este proveedor. Si la factura es de algo sin albarán, márcala como gasto.</p>'}
+        ${p.albaranes.length ? `<div style="margin-top:6px;font-size:.9em"><a href="#" class="lnk tp-todos">marcar todos</a> · Marcados: <b id="tp-sum">0,00 €</b> · <a href="#" class="lnk tp-pasm" title="Ya están facturados o no hace falta cruzarlos: que dejen de salir">✖ Dar por pasados los marcados</a></div>` : ''}
       </div>
       <div><div class="muted" style="font-size:.85em;margin-bottom:4px">🧾 Facturas por cuadrar</div>
         ${pend.map((f, i) => `<label style="display:block;border:1px solid #e4e1da;border-radius:8px;padding:7px 9px;margin-bottom:6px;cursor:pointer">
@@ -190,6 +194,12 @@ function tpEventos(p) {
       setTimeout(tpOpen, 1800);
     } catch (e) { msg('⚠️ ' + e.message); cua.disabled = false; cua.textContent = '⚖️ Cuadrar y pasar a contabilidad'; }
   };
+  const pm = det.querySelector('.tp-pasm');
+  if (pm) pm.onclick = async e => { e.preventDefault();
+    const ids = [...det.querySelectorAll('.tp-a:checked')].map(x => +x.value);
+    if (!ids.length) return alertBox('Marca primero los albaranes');
+    if (!confirm(`¿Dar por pasados ${ids.length} albarán(es)? Dejarán de salir para cuadrar.`)) return;
+    try { await jpost('/api/compras/pedidos/ocultar', { pedido_ids: ids }); tpOpen(); } catch (er) { alertBox(er.message); } };
   det.querySelectorAll('.tp-pas').forEach(x => x.onclick = async e => { e.preventDefault(); e.stopPropagation();
     try { await jpost('/api/compras/pedidos/ocultar', { pedido_ids: [+x.dataset.po] }); x.closest('label').style.opacity = .35; x.textContent = '✓ pasado'; setTimeout(tpOpen, 900); } catch (er) { alertBox(er.message); } });
   const sc = $('#tp-sc');
