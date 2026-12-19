@@ -1,3 +1,5 @@
+from pathlib import Path
+import base64
 """GestProv ⇄ panel ⇄ Odoo (solo INGRAF).
 
 GestProv (lucky-tanuki-5a3a81.netlify.app) es el portal donde Juan pide precio y trabajos a sus proveedores
@@ -369,6 +371,50 @@ def setup(app, *, odoo, data_dir, current_user, es_admin):
             pass
         return {"ok": True, "ref": nuevo["ref"], "gp_id": nuevo["id"]}
 
+    FICH = Path(data_dir) / "gestprov_ficheros"
+
+    def ficheros_de(gid):
+        d = FICH / str(int(gid))
+        return sorted(p for p in d.iterdir() if p.is_file()) if d.exists() else []
+
+    @app.get("/api/gestprov/proveedores")
+    def gp_proveedores(request: Request):
+        current_user(request)
+        try:
+            d, _ = leer(("p",))
+        except Exception as e:
+            raise HTTPException(502, f"No puedo leer GestProv: {str(e)[:120]}")
+        return {"proveedores": [{"id": p["id"], "nombre": p.get("nombre") or "", "categoria": p.get("categoria") or "",
+                                 "email": bool("@" in (p.get("email") or "")), "telefono": bool(p.get("telefono"))} for p in d.get("p") or []], "web": WEB}
+
+    @app.post("/api/gestprov/{gid}/ficheros")
+    async def gp_ficheros(gid: int, request: Request):
+        """Ficheros del trabajo (PDF, AI, fotos…) para el proveedor: se guardan en el NAS y van adjuntos en el email de la petición."""
+        current_user(request)
+        form = await request.form()
+        d = FICH / str(int(gid))
+        d.mkdir(parents=True, exist_ok=True)
+        nombres = []
+        for f in form.getlist("ficheros"):
+            if not getattr(f, "filename", None):
+                continue
+            nom = re.sub(r"[^\w.\- ()]+", "_", Path(f.filename).name)[:120] or "fichero"
+            datos = await f.read()
+            if len(datos) > 20 * 1024 * 1024:
+                raise HTTPException(400, f"«{nom}» pasa de 20 MB: mándalo por WeTransfer y pon el enlace en las notas")
+            (d / nom).write_bytes(datos)
+            nombres.append(nom)
+        if nombres:
+            def cambio(dd):
+                for x in dd["ped"]:
+                    if x.get("id") == int(gid):
+                        x["notas"] = ((x.get("notas") or "") + "\n📎 Ficheros (van por email): " + ", ".join(nombres)).strip()
+            try:
+                escribir(cambio)
+            except Exception:
+                pass
+        return {"ok": True, "ficheros": [p.name for p in ficheros_de(gid)]}
+
     @app.post("/api/gestprov/avisar")
     async def gp_avisar(request: Request):
         """{gp_id, via:'email'|'whatsapp'}: email desde info@ al proveedor, o datos para abrir WhatsApp. Se apunta en GestProv."""
@@ -381,17 +427,24 @@ def setup(app, *, odoo, data_dir, current_user, es_admin):
             raise HTTPException(404, "Ese pedido ya no está en GestProv")
         pv = next((p for p in d.get("p") or [] if p.get("id") == x.get("proveedorId")), {})
         texto = (f"Hola {pv.get('contacto') or pv.get('nombre') or ''}, te pasamos un trabajo para que nos des precio:\n\n"
-                 f"{x['ref']} · {x['descripcion']}\nFecha límite: {x.get('fechaLimite') or '-'}\n\n"
-                 f"Pon el precio en el portal de proveedores: {WEB}\n\nGracias. Folder Castellón")
+                 f"{x['ref']} · {x['descripcion']}\nFecha límite: {x.get('fechaLimite') or '-'}\n"
+                 + (f"Notas: {x.get('notas').split(chr(10) + 'Pedido Odoo')[0]}\n" if (x.get("notas") or "").split("\nPedido Odoo")[0].strip() else "")
+                 + (f"Ficheros: {', '.join(p.name for p in ficheros_de(gid))}" + (" (adjuntos)" if b.get("via") == "email" else " (te los mandamos por email)") + "\n" if ficheros_de(gid) else "")
+                 + f"\nPon el precio en el portal de proveedores: {WEB}\n\nGracias. Folder Castellón")
         if b.get("via") == "email":
             em = (pv.get("email") or "").strip()
             if "@" not in em:
                 raise HTTPException(400, "Ese proveedor no tiene email en GestProv")
             e = lambda t: str(t).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
             html = "<div style='font-family:Arial,sans-serif;font-size:15px;line-height:1.5'>" + "".join(f"<p>{e(p).replace(chr(10), '<br>')}</p>" for p in texto.split("\n\n")) + "</div>"
+            adj = []
+            for p in ficheros_de(gid):
+                a_ = odoo.call("ir.attachment", "create", [INGRAF], vals_list=[{"name": p.name, "datas": base64.b64encode(p.read_bytes()).decode(), "res_model": "mail.compose.message", "res_id": 0}])
+                adj.append(a_[0] if isinstance(a_, list) else a_)
             r = odoo.call("mail.mail", "create", [INGRAF], vals_list=[{"email_to": em, "subject": f"Petición de precio {x['ref']} · Folder Castellón",
                                                                         "body_html": html, "email_from": "Folder Castellón <info@foldercastellon.es>",
-                                                                        "reply_to": "info@foldercastellon.es", "auto_delete": False}])
+                                                                        "reply_to": "info@foldercastellon.es", "auto_delete": False,
+                                                                        **({"attachment_ids": [[6, 0, adj]]} if adj else {})}])
             odoo.call("mail.mail", "send", [INGRAF], ids=[r[0] if isinstance(r, list) else r])
             res = {"ok": True, "enviado": em}
         else:

@@ -241,6 +241,32 @@ async function pagoAviso(box, pid, q, cb) {
   pinta();
 }
 
+// GestProv: ficheros y aviso al proveedor (lo usan Ventas y Nuevo pedido)
+function gpExtraHtml() {
+  return `<label style="display:block;margin:4px 0">📎 Ficheros para el proveedor <input type="file" class="gp-fi" multiple> <small class="muted">PDF, AI, fotos… (van adjuntos en el email)</small></label>
+    <label style="display:block;margin:4px 0">Avisar al proveedor <select class="gp-via"><option value="email">📧 por email (con los ficheros)</option><option value="whatsapp">📲 por WhatsApp (los ficheros por email)</option><option value="no">no avisar ahora</option></select></label>`;
+}
+async function gpDespues(r, files, via) {
+  let msg = '';
+  if (files.length) {
+    const fd = new FormData(); files.forEach(f => fd.append('ficheros', f));
+    const x = await fetch(`/api/gestprov/${r.gp_id}/ficheros`, { method: 'POST', body: fd, credentials: 'same-origin' });
+    const j = await x.json().catch(() => ({}));
+    msg += x.ok ? ` 📎 ${files.length} fichero(s) guardados.` : ` ⚠️ Ficheros: ${j.detail || x.status}.`;
+  }
+  try {
+    if (via === 'email' || (via === 'whatsapp' && files.length)) {
+      const a = await jpost('/api/gestprov/avisar', { gp_id: r.gp_id, via: 'email' }); msg += ` 📧 Email enviado a ${a.enviado}.`;
+    }
+    if (via === 'whatsapp') {
+      const a = await jpost('/api/gestprov/avisar', { gp_id: r.gp_id, via: 'whatsapp' });
+      window.open(`https://wa.me/${a.telefono}?text=${encodeURIComponent(a.texto)}`, '_blank'); msg += ' 📲 WhatsApp abierto.';
+    }
+    if (via === 'no') msg += ' Avisa al proveedor con 📲 WhatsApp o 📧 email cuando quieras.';
+  } catch (e) { msg += ` ⚠️ No se pudo avisar: ${e.message}`; }
+  return msg;
+}
+
 // GestProv: cada línea de un presupuesto/pedido de INGRAF puede ir a un proveedor (PED-xxx en el portal de proveedores)
 async function dGestProv(c, d) {
   let g; try { g = await api(`/api/gestprov/pedido/${c.id}`); } catch (e) { return; }
@@ -260,6 +286,7 @@ async function dGestProv(c, d) {
         <label>Fecha límite <input type="date" class="gp-fl" value="${new Date(Date.now() + 7 * 864e5).toISOString().slice(0, 10)}"></label>
         <label>Prioridad <select class="gp-pr"><option value="normal">normal</option><option value="alta">alta</option><option value="urgente">urgente</option></select></label>
         <label style="display:block;margin:4px 0">Notas para el proveedor <input class="gp-n" style="width:100%;box-sizing:border-box" placeholder="medidas, papel, acabados…"></label>
+        ${gpExtraHtml()}
         <button class="ac-go gp-ok">Crear en GestProv</button></div></td>`;
     tr.after(row);
     row.querySelector('.gp-t').onclick = e => { e.preventDefault(); row.querySelector('.gp-f').hidden = !row.querySelector('.gp-f').hidden; };
@@ -268,7 +295,8 @@ async function dGestProv(c, d) {
       try {
         const r = await jpost('/api/gestprov/pedir', { line_id: l.id, proveedor_id: +row.querySelector('.gp-p').value, descripcion: row.querySelector('.gp-d').value,
           fecha_limite: row.querySelector('.gp-fl').value, prioridad: row.querySelector('.gp-pr').value, notas: row.querySelector('.gp-n').value });
-        alertBox(`${r.ref} creado en GestProv. Avisa al proveedor con 📲 WhatsApp o 📧 email.`); openDetail(c);
+        const msg = await gpDespues(r, [...(row.querySelector('.gp-fi').files || [])], row.querySelector('.gp-via').value);
+        alertBox(`${r.ref} creado en GestProv.${msg}`); openDetail(c);
       } catch (e) { alertBox(e.message); b.disabled = false; b.textContent = 'Crear en GestProv'; }
     };
     row.querySelectorAll('.gp-av').forEach(a => a.onclick = async e => {

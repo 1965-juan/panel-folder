@@ -111,7 +111,9 @@ function pePinta() {
     tr.querySelector('.pe-del').onclick = () => { PE.lin.splice(i, 1); peGuarda(); pePinta(); };
     tr.querySelector('.pe-up').onclick = () => mover(i, -1);
     tr.querySelector('.pe-dw').onclick = () => mover(i, 1);
+    tr.dataset.i = i;
     tb.appendChild(tr);
+    if (peEsIngraf() && (l.tipo === 'libre' || (!l.tipo && l.product_id))) peGpFila(l, i, tr, tb);
   });
   let mas = $('#pe-mas');
   if (!mas) {
@@ -143,10 +145,60 @@ function pePinta() {
   if (n) n.textContent = nArt ? `Nuevo pedido (${nArt})` : 'Nuevo pedido';
 }
 
+// ---- pedir a proveedor (GestProv) desde Nuevo pedido: se deja preparado en la línea y se crea al guardar el presupuesto/pedido ----
+let PE_GPROV = null; const PE_GFILES = new WeakMap();
+const peEsIngraf = () => { const e = $('#pe-emp'); return !!e && /INGRAF/i.test(e.options[e.selectedIndex]?.text || ''); };
+function peGpFila(l, i, tr, tb) {
+  const fila = document.createElement('tr'); fila.className = 'd-gp';
+  const g = l.gp;
+  const pn = g && PE_GPROV ? (PE_GPROV.find(p => String(p.id) === String(g.prov)) || {}).nombre : '';
+  fila.innerHTML = `<td colspan="5" style="font-size:.9em;padding-top:0"><a href="#" class="lnk pe-gpt">🏭 ${g ? `Se pedirá precio a <b>${escH(pn || 'proveedor')}</b> al guardar${(PE_GFILES.get(l) || []).length ? ` · 📎 ${PE_GFILES.get(l).length}` : ''} (cambiar)` : 'Pedir precio a proveedor (GestProv)'}</a>
+    ${g ? ' <a href="#" class="lnk pe-gpq">quitar</a>' : ''}<div class="gp-f" hidden style="border:1px solid #d9cde8;border-radius:10px;padding:8px 10px;margin:6px 0;background:#faf7fd"><small class="muted">Cargando proveedores…</small></div></td>`;
+  tb.appendChild(fila);
+  const f = fila.querySelector('.gp-f');
+  fila.querySelector('.pe-gpt').onclick = async e => {
+    e.preventDefault(); f.hidden = !f.hidden; if (f.hidden) return;
+    if (!PE_GPROV) { try { PE_GPROV = (await api('/api/gestprov/proveedores')).proveedores; } catch (er) { f.innerHTML = `<p class="err">${escH(er.message)}</p>`; return; } }
+    const cli = ((PE.cli && PE.cli.nombre) || '').split(/[ ,]/)[0].toUpperCase();
+    const desc = g ? g.desc : `${cli} :${l.cantidad} ${l.tipo === 'libre' ? (l.texto || '') : l.nombre}${l.tipo !== 'libre' && l.texto ? ' · ' + l.texto : ''}`.replace(/\s+/g, ' ');
+    f.innerHTML = `<label>Proveedor <select class="gp-p">${PE_GPROV.map(p => `<option value="${p.id}" ${g && String(g.prov) === String(p.id) ? 'selected' : ''}>${escH(p.nombre)}${p.categoria ? ' · ' + escH(p.categoria) : ''}</option>`).join('')}</select></label>
+      <label style="display:block;margin:4px 0">Trabajo <input class="gp-d" style="width:100%;box-sizing:border-box"></label>
+      <label>Fecha límite <input type="date" class="gp-fl" value="${g ? g.fl : new Date(Date.now() + 7 * 864e5).toISOString().slice(0, 10)}"></label>
+      <label>Prioridad <select class="gp-pr">${['normal', 'alta', 'urgente'].map(x => `<option ${g && g.pr === x ? 'selected' : ''}>${x}</option>`).join('')}</select></label>
+      <label style="display:block;margin:4px 0">Notas para el proveedor <input class="gp-n" style="width:100%;box-sizing:border-box" placeholder="medidas, papel, acabados…"></label>
+      ${gpExtraHtml()}
+      <button class="ac-go gp-ok">✔ Dejarlo preparado</button> <small class="muted">Se crea en GestProv y se avisa al proveedor cuando guardes el presupuesto o el pedido.</small>`;
+    f.querySelector('.gp-d').value = desc; f.querySelector('.gp-n').value = g ? g.notas || '' : '';
+    if (g) f.querySelector('.gp-via').value = g.via || 'email';
+    f.querySelector('.gp-ok').onclick = () => {
+      l.gp = { prov: f.querySelector('.gp-p').value, desc: f.querySelector('.gp-d').value, fl: f.querySelector('.gp-fl').value, pr: f.querySelector('.gp-pr').value,
+        notas: f.querySelector('.gp-n').value, via: f.querySelector('.gp-via').value };
+      const fs = [...(f.querySelector('.gp-fi').files || [])]; if (fs.length) PE_GFILES.set(l, fs);
+      peGuarda(); pePinta();
+    };
+  };
+  const q = fila.querySelector('.pe-gpq'); if (q) q.onclick = e => { e.preventDefault(); delete l.gp; PE_GFILES.delete(l); peGuarda(); pePinta(); };
+  if (g && !PE_GPROV) api('/api/gestprov/proveedores').then(r => { PE_GPROV = r.proveedores; pePinta(); }).catch(() => {});
+}
+async function peGpCrear(r) {
+  const out = [];
+  for (const [k, l] of PE.lin.entries()) {
+    if (!l.gp) continue;
+    const ln = (r.lineas || []).find(x => x.k === k);
+    if (!ln) { out.push(`⚠️ ${l.gp.desc}: no encuentro la línea, pídelo desde Ventas`); continue; }
+    try {
+      const g = await jpost('/api/gestprov/pedir', { line_id: ln.id, proveedor_id: +l.gp.prov, descripcion: l.gp.desc, fecha_limite: l.gp.fl, prioridad: l.gp.pr, notas: l.gp.notas });
+      const m = await gpDespues(g, PE_GFILES.get(l) || [], l.gp.via || 'email');
+      out.push(`🏭 ${g.ref} creado.${m}`);
+    } catch (e) { out.push(`⚠️ ${l.gp.desc}: ${e.message}`); }
+  }
+  return out;
+}
+
 // tras elegir un artículo: se cierra el buscador y se va a su línea con las unidades listas para escribir
 function peFocoLinea(pid) {
   const i = PE.lin.map((l, k) => [l, k]).reverse().find(([l]) => !l.tipo && l.product_id === pid);
-  const tr = i && $('#pe-lin').children[i[1]];
+  const tr = i && $('#pe-lin').querySelector(`tr[data-i="${i[1]}"]`);
   if (!tr) return;
   tr.scrollIntoView({ block: 'center', behavior: 'smooth' });
   tr.style.transition = 'background 1.5s'; tr.style.background = '#fff3c4'; setTimeout(() => tr.style.background = '', 1600);
@@ -259,10 +311,14 @@ async function peCrea(confirmar) {
   try {
     const r = await jpost('/api/pedidos/crear', { empresa: +emp.value, partner_id: PE.cli.id, ref: $('#pe-ref').value, nota: $('#pe-nota').value, confirmar,
       entrega: PE.dir || 0, nota_entrega: $('#pe-nent').value, avisar: !!avi, email: para.join(','),
-      lineas: PE.lin.map(l => ({ tipo: l.tipo || '', product_id: l.product_id || 0, cantidad: l.cantidad, precio: l.precio, dto: l.dto || 0, texto: l.texto || '' })) });
+      lineas: PE.lin.map((l, k) => ({ k, tipo: l.tipo || '', product_id: l.product_id || 0, cantidad: l.cantidad, precio: l.precio, dto: l.dto || 0, texto: l.texto || '' })) });
     $('#pe-res').innerHTML = `<div class="pe-ok"><b>✅ ${r.estado === 'sale' ? 'Pedido' : 'Presupuesto'} ${escH(r.nombre)} creado</b>${r.avisado ? ' · 📧 confirmación enviada al cliente' : ''}${r.aviso ? ' · ⚠️ ' + escH(r.aviso) : ''} · ${escH(PE.cli.nombre)} · ${eur(r.base)} + IVA = <b>${eur(r.total)}</b>
       <table class="pe-t">${r.lineas.map(l => l.nota ? `<tr><td colspan="4"><i>${escH(l.articulo)}</i></td></tr>` : `<tr><td>${escH(l.articulo)}</td><td>${+l.cantidad}</td><td>${eur(l.precio)}${l.dto ? ` −${l.dto}%` : ''}</td><td>${eur(l.subtotal)}</td></tr>`).join('')}</table>
       <a class="btn" target="_blank" rel="noopener" href="${r.odoo}">Abrir en Odoo ↗</a> <a class="btn" href="#ventas">Ver en Ventas</a></div>`;
+    if (PE.lin.some(l => l.gp)) {   // lo que se dejó preparado para pedir a proveedor
+      const gp = await peGpCrear(r);
+      if (gp.length) $('#pe-res').querySelector('.pe-ok').insertAdjacentHTML('beforeend', `<div style="margin-top:6px">${gp.map(escH).join('<br>')}</div>`);
+    }
     if (envPre) {   // el presupuesto en PDF al que escribió el correo
       try { await jpost(`/api/ventas/${r.id}/email?company=${r.cid}`, { tipo: 'presupuesto', para, nota: $('#pe-env-nota').value });
         $('#pe-res').querySelector('.pe-ok b').insertAdjacentHTML('afterend', ` · 📧 enviado a ${escH(para.join(', '))}`); }

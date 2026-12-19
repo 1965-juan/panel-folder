@@ -342,9 +342,11 @@ Ejemplo:
                         except Exception as e:
                             aviso = f"no se pudo enviar la confirmación: {str(e)[:150]}"
             so = odoo.search_read("sale.order", [("id", "=", so_id)], ["name", "amount_untaxed", "amount_total", "state"], [emp])[0]
-            ln = odoo.search_read("sale.order.line", [("order_id", "=", so_id)], ["product_id", "name", "display_type", "product_uom_qty", "price_unit", "discount", "price_subtotal"], [emp], order="sequence, id")
+            ln = odoo.search_read("sale.order.line", [("order_id", "=", so_id)], ["product_id", "name", "display_type", "product_uom_qty", "price_unit", "discount", "price_subtotal", "sequence"], [emp], order="sequence, id")
+            kmap = {10 + i: l.get("k") for i, l in enumerate(ls)}
             return {"aviso": aviso, "avisado": bool(b.get("confirmar") and b.get("avisar") and not aviso), "id": so_id, "nombre": so["name"], "estado": so["state"], "base": so["amount_untaxed"], "total": so["amount_total"], "cid": emp,
                     "lineas": [{"articulo": l["name"] if l.get("display_type") or not l.get("product_id") else l["name"].replace("\n", " · "), "nota": bool(l.get("display_type")),
-                                "cantidad": l["product_uom_qty"], "precio": l["price_unit"], "dto": l.get("discount") or 0, "subtotal": l["price_subtotal"]} for l in ln],
+                                "cantidad": l["product_uom_qty"], "precio": l["price_unit"], "dto": l.get("discount") or 0, "subtotal": l["price_subtotal"],
+                                "id": l["id"], "k": kmap.get(l.get("sequence"))} for l in ln],
                     "odoo": f"{odoo_url}/odoo/sales/{so_id}"}
         return guard(run)
