@@ -947,9 +947,37 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard, es_admin, de
                         "pedido_precio": pl["price_unit"] if pl else None, "pedido_dto": pl.get("discount") if pl else None})
         info["pedido"] = {"id": po["id"], "name": po["name"], "origen": po.get("origin") or "", "empresa": po["company_id"][0]} if po else None
         info["lineas"] = out
+        try:
+            margenes(out)
+        except Exception as e:
+            print("[compras] margen:", e, flush=True)
         info["no_vienen"] = [{"id": x["id"], "producto": x["product_id"][1] if x.get("product_id") else x["name"], "cantidad": x["product_qty"],
                               "precio": x["price_unit"]} for x in pls if x["id"] not in usados]
         return info
+
+    MARGEN_MIN = 30.0
+
+    def margenes(lineas):
+        """Beneficio de cada línea: PVP del artículo (sin IVA) frente al precio de compra del documento. Aviso si baja del 30 %,
+        salvo artículos del catálogo de Folder (ahí manda el PVP de Folder)."""
+        pids = list({l["product_id"] for l in lineas if l.get("product_id")})
+        if not pids:
+            return
+        pp = {x["id"]: x for x in odoo.search_read("product.product", [("id", "in", pids)], ["list_price", "product_tmpl_id", "type"], [1])}
+        tms = list({x["product_tmpl_id"][0] for x in pp.values()})
+        fol = {s["product_tmpl_id"][0] for s in odoo.search_read("product.supplierinfo", [("product_tmpl_id", "in", tms), ("partner_id", "=", 7007)],
+                                                                 ["product_tmpl_id"], TODAS)}
+        for l in lineas:
+            x = pp.get(l.get("product_id"))
+            coste = _num(l.get("precio")) * (1 - _num(l.get("descuento")) / 100)
+            if not x or coste <= 0 or x.get("type") == "service":
+                continue
+            pvp = x.get("list_price") or 0
+            l["pvp"] = round(pvp, 2)
+            l["margen"] = round((pvp - coste) / coste * 100, 1) if pvp else None
+            l["cat_folder"] = x["product_tmpl_id"][0] in fol
+            l["margen_bajo"] = (l["margen"] is None or l["margen"] < MARGEN_MIN) and not l["cat_folder"]
+            l["pvp_minimo"] = round(coste * (1 + MARGEN_MIN / 100), 2)
 
     def aplicar_cuadre(r, cids, u, partner_id, po_id, lineas, no_vienen="pendiente"):
         """Deja el pedido igual que el documento, crea lo nuevo con EAN, pasa lo que no viene a pendiente, confirma y enlaza la factura."""
@@ -1127,6 +1155,20 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard, es_admin, de
                 avisos.append(f"Ficha de {l.get('producto')}: {str(e)[:120]}")
         if creados:
             avisos.append(f"{len(creados)} artículos nuevos creados: revisad su precio de venta y completad las fichas (botón 📷 Fichas)")
+        try:   # beneficio mínimo del 30 % (salvo catálogo Folder): aviso y nota en el pedido
+            margenes(lineas)
+            bajos = [l for l in lineas if l.get("margen_bajo") and l.get("product_id") and not l.get("saltar")]
+            if bajos:
+                txt = "; ".join(f"{(l.get('producto') or l.get('descripcion') or '')[:45]} (compra {_num(l.get('precio')):.2f} €, PVP {l.get('pvp') or 0:.2f} €, "
+                                f"{l.get('margen') if l.get('margen') is not None else '—'} %, mínimo {l.get('pvp_minimo') or 0:.2f} €)" for l in bajos[:15])
+                avisos.append("⚠️ Margen por debajo del 30 %: " + txt)
+                try:
+                    odoo.call("purchase.order", "message_post", [pod.get("company_id", [1])[0] if isinstance(pod.get("company_id"), list) else 1], ids=[po["id"]],
+                              message_type="comment", subtype_xmlid="mail.mt_note", body="⚠️ Margen por debajo del 30 %: " + txt)
+                except Exception:
+                    pass
+        except Exception as e:
+            print("[compras] margen:", e, flush=True)
         res = {"pedido": pod["name"], "pedido_id": po["id"], "estado": pod["state"], "recepciones": [p["name"] for p in picks], "creados": creados,
                "pendiente": pendiente, "base": pod["amount_untaxed"], "total": pod["amount_total"], "anadidas": nuevas,
                "cambios": cambios, "a_pendiente": a_pendiente, "proveedor": odoo.search_read("res.partner", [("id", "=", partner_id)], ["name"], company_ids=cids)[0]["name"],

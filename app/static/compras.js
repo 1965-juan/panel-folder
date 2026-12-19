@@ -176,6 +176,7 @@ async function coPasar(did, opts = {}) {
         <td><input type="number" step="any" min="0" data-i="${i}" data-k="precio" value="${l.precio}"></td>
         <td>${l.descuento ? l.descuento + '%' : ''}</td>
         <td>${l.product_id ? `${escH(l.producto)} <small class="muted">(${escH(l.como || '')})</small>` : ''} <a href="#" data-cam="${i}">${l.product_id ? 'cambiar' : '🔎 buscar'}</a>
+          ${l.product_id && l.margen !== undefined ? `<br><small style="${l.margen_bajo ? 'color:#b00020;font-weight:600' : 'color:#1e7a3c'}" title="PVP del artículo sin IVA frente a este precio de compra. Mínimo 30 % salvo catálogo Folder">${l.margen_bajo ? '⚠️ ' : ''}PVP ${eu(l.pvp)} · margen ${l.margen == null ? '—' : l.margen + ' %'}${l.cat_folder ? ' · catálogo Folder' : ''}${l.margen_bajo ? ` · PVP mínimo ${eu(l.pvp_minimo)}` : ''}</small>` : ''}
           ${!l.product_id && !l.saltar ? ` · <a href="#" class="pc-sal" data-i="${i}">no meter</a>` : ''}
           ${!l.product_id && !l.saltar ? ` · <a href="#" class="pc-crea2" data-i="${i}">${l.crear ? 'no crear' : '＋ es nuevo, crearlo'}</a>` : ''}
           ${l.ia ? `<br><small class="muted">🌐 ${l.ia.error ? 'web: ' + escH(l.ia.error) : escH([l.ia.nombre, l.ia.ean && 'EAN ' + l.ia.ean, l.ia.nota].filter(Boolean).join(' · '))}${l.ia.url_ficha ? ` <a target="_blank" rel="noopener" href="${escH(l.ia.url_ficha)}">ficha</a>` : ''}</small>` : ''}${l.saltar ? ` · <a href="#" class="pc-sal" data-i="${i}">meter</a>` : ''}

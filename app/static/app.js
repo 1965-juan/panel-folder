@@ -469,7 +469,7 @@ async function openDetail(c) {
       }
       if (l.stock || (l.pendiente && l.pendiente.length)) {
         const t2 = document.createElement('tr'); t2.className = 'd-stk';
-        t2.innerHTML = `<td colspan="5">${(l.stock || []).map(s => `<span class="${s.hay > 0 ? 'si' : 'no'}">${escH(s.donde)} <b>${+s.hay}</b></span>`).join('')}
+        t2.innerHTML = `<td colspan="5">${l.margen != null ? `<span class="${l.margen < 30 && !l.cat_folder ? 'no' : 'si'}" title="Precio neto frente al coste del artículo (${eur(l.coste)}). Mínimo 30 % salvo catálogo Folder">${l.margen < 30 && !l.cat_folder ? '⚠️ ' : ''}margen <b>${l.margen} %</b>${l.cat_folder ? ' · catálogo Folder' : ''}</span>` : ''}${(l.stock || []).map(s => `<span class="${s.hay > 0 ? 'si' : 'no'}">${escH(s.donde)} <b>${+s.hay}</b></span>`).join('')}
           ${(l.pendiente || []).map(p => p.borrador
             ? `<span class="pd pd-b" title="Está en el pedido en borrador del proveedor: falta lanzarlo desde Compras">🛒 ${+p.cantidad} pedido a ${escH(p.proveedor.split(' ').slice(0, 2).join(' '))} (${escH(p.po)}, sin lanzar)${p.pol && d.estado === 'sale' ? ` <a href="#" class="lnk d-cp" data-pol="${p.pol}" data-q="${+p.cantidad}" data-pv="${escH(p.proveedor)}" data-po="${escH(p.po)}">🔁 cambiar de proveedor</a>` : ''}</span>`
             : `<span class="pd" title="Ya está pedido a proveedor y aún no ha llegado">🚚 Pedido a proveedor: ${+p.cantidad} ud a ${escH(p.proveedor.split(' ').slice(0, 2).join(' '))} · compra ${escH(p.po)}${p.fecha ? ` · llega prev. ${fdate(p.fecha)}${p.fecha.slice(0, 10) < new Date().toISOString().slice(0, 10) ? ' <b style="color:#b00020">⚠️ retrasado</b>' : ''}` : ''}${p.pol && d.estado === 'sale' ? ` <a href="#" class="lnk d-cp" data-pol="${p.pol}" data-q="${+p.cantidad}" data-pv="${escH(p.proveedor)}" data-po="${escH(p.po)}">🔁 cambiar de proveedor</a>` : ''}</span>`).join('')}
@@ -819,6 +819,8 @@ function dAcciones(c, d) {
   });
   A.querySelectorAll('[data-ac]').forEach(x => x.onclick = async () => {
     const sf = $('#s-fec'), fs = x.dataset.ac === 'servir' && sf ? sf.value : '';
+    const bajos = x.dataset.ac === 'servir' ? (d.lineas || []).filter(l => l.margen != null && l.margen < 30 && !l.cat_folder) : [];
+    if (bajos.length && !confirm(`⚠️ Margen por debajo del 30 %:\n\n${bajos.map(l => `· ${(l.product_id || [0, l.name])[1]}: ${l.margen} % (coste ${(+l.coste).toFixed(2)} €, vendes a ${(+l.price_unit).toFixed(2)} €)`).join('\n')}\n\n¿Seguir igualmente? (Cancelar para corregir el precio antes)`)) return;
     if (!confirm(x.dataset.q + (fs && fs !== new Date().toISOString().slice(0, 10) ? `\n\nEl albarán saldrá con fecha ${fdate(fs)}.` : ''))) return;
     x.disabled = true;
     try { const r = await jpost(`/api/ventas/${c.id}/accion?company=${company}`, { accion: x.dataset.ac, fecha: fs });

@@ -1250,6 +1250,24 @@ def api_detalle(request: Request, oid: int, company: str = "all"):
                 p = l["product_id"][0]
                 l["stock"] = [{"donde": nom, "hay": round(stk.get((p, nom), 0), 2)} for nom, emp, loc in _ped.STOCKS if emp in allowed]
                 l["pendiente"] = pend.get(p, [])
+            # margen de cada línea (solo para administración): precio neto frente al coste del artículo; mínimo 30 % salvo catálogo Folder
+            if es_admin(u):
+                try:
+                    emp = so["company_id"][0]
+                    cs = {x["id"]: x for x in odoo.search_read("product.product", [("id", "in", pids)], ["standard_price", "product_tmpl_id"], [emp])}
+                    tms = list({x["product_tmpl_id"][0] for x in cs.values()})
+                    fol = {s["product_tmpl_id"][0] for s in odoo.search_read("product.supplierinfo", [("product_tmpl_id", "in", tms), ("partner_id", "=", 7007)],
+                                                                             ["product_tmpl_id"], [1, 2, 3, 4, 5])}
+                    for l in lines_ok:
+                        x = cs.get(l["product_id"][0]) or {}
+                        coste = x.get("standard_price") or 0
+                        neto = (l.get("price_unit") or 0) * (1 - (l.get("discount") or 0) / 100)
+                        if coste > 0 and neto > 0 and l.get("product_type") != "service":
+                            l["coste"] = round(coste, 4)
+                            l["margen"] = round((neto - coste) / coste * 100, 1)
+                            l["cat_folder"] = x.get("product_tmpl_id", [0])[0] in fol
+                except Exception as e:
+                    print("[ventas] margen:", e, flush=True)
         # las notas (líneas de texto de Odoo) se enseñan debajo del artículo que tienen encima
         ult = None
         for l in lines:
