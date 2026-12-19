@@ -1216,6 +1216,19 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard, es_admin):
                 pass
         return {"ok": True}
 
+    @app.post("/api/seg/almacen/devolver")
+    async def seg_almacen_devolver(request: Request):
+        """{clave}: Juan lo pasó a almacén por error: se le quita a almacén y vuelve a «Correo sin atender» de Juan."""
+        u = solo_admin(request)
+        b = await request.json()
+        k = b.get("clave") or ""
+        with lock, con() as c:
+            if not c.execute("SELECT 1 FROM asignados WHERE clave=?", (k,)).fetchone():
+                raise HTTPException(404, "Ese correo no está en almacén")
+            c.execute("DELETE FROM asignados WHERE clave=?", (k,))
+            c.execute("DELETE FROM marcas WHERE clave=?", (k,))
+        return {"ok": True}
+
     @app.post("/api/seg/almacen/visto")
     async def seg_almacen_visto(request: Request):
         """Quien abre la bandeja ha visto las respuestas nuevas."""

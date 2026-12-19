@@ -52,6 +52,7 @@ function caPinta() {
       <div class="sg-3"><button class="lnk" data-a="ver">✉️ Ver correo y adjuntos</button><button class="lnk" data-a="resp">↩️ Responder al cliente</button>
         ${i.origen === 'juan' ? `<button class="lnk" data-a="msg">💬 ${CA_JUAN() ? 'Escribir a almacén' : 'Contestar a Juan'}</button>` : ''}
         ${CA_JUAN() && i.origen === 'juan' && i.estado_alm === 'pendiente' ? '<button class="lnk" data-a="reclamar">🔔 Reclamar</button>' : ''}
+        ${CA_JUAN() && i.origen === 'juan' && i.estado_alm === 'pendiente' ? '<button class="lnk" data-a="devolver" style="color:#b00020">✖ Quitar de almacén (enviado por error)</button>' : ''}
         ${CA_T === 'X' ? (CA_JUAN() ? '<button class="lnk" data-a="reclamar">🔔 Reclamar (sigue sin resolver)</button>' : '<button class="lnk" data-a="abierto">↩ Volver a pendientes</button>') : (CA_JUAN() ? '' : '<button class="ac-go" data-a="hecho">✓ Preparado / hecho</button>')}</div>
       <div class="sg-x"></div></div></div>`).join('');
   const nuevos = l.filter(i => CA_JUAN() ? i.nuevo_juan : i.nuevo_alm).map(i => i.clave);
@@ -65,6 +66,12 @@ async function caAccion(it, a, d) {
   const x = d.querySelector('.sg-x');
   if (a === 'ver') { if (x.dataset.v === 'ver' && x.innerHTML) { x.innerHTML = ''; x.dataset.v = ''; return; } x.dataset.v = 'ver'; return sgVer(it, x); }
   if (a === 'resp') { if (x.dataset.v === 'resp' && x.innerHTML) { x.innerHTML = ''; x.dataset.v = ''; return; } x.dataset.v = 'resp'; return caResp(it, x); }
+  if (a === 'devolver') {
+    if (!confirm(`¿Quitar «${it.asunto || ''}» de almacén? Vuelve a tu «Correo sin atender».`)) return;
+    try { await jpost('/api/seg/almacen/devolver', { clave: it.clave }); caOpen(); if (typeof sgBadge === 'function') sgBadge(); }
+    catch (e) { alertBox(e.message); }
+    return;
+  }
   if (a === 'msg' || a === 'reclamar') {
     x.innerHTML = `<div class="sg-rec"><input class="sg-nt" style="flex:1" placeholder="${a === 'reclamar' ? '¿Qué pasa con esto? (opcional)' : (CA_JUAN() ? 'Mensaje para almacén' : 'Contesta a Juan: qué falta, cuándo sale…')}">
       <button class="ac-go">${a === 'reclamar' ? '🔔 Reclamar' : 'Enviar'}</button></div>`;
