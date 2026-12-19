@@ -141,7 +141,10 @@ function tpYa(b, url, body, que) {
 function tpQuitaOk(id, que) {
   TP.por_ok = (TP.por_ok || []).filter(f => f.id !== id);
   const el = document.querySelector(`.tp-ok[data-f="${id}"]`);
-  if (el) { el.style.opacity = .4; el.querySelector('div div').insertAdjacentHTML('beforeend', ` <b style="color:#2b8a3e">→ ${que ? que + ', ' : ''}enviada a Mayte</b>`); el.querySelectorAll('button,input').forEach(x => x.remove()); }
+  if (el) { el.style.opacity = .4; el.querySelector('div div').insertAdjacentHTML('beforeend', ` <b style="color:#2b8a3e">→ ${que ? que + ', ' : ''}enviada a Mayte</b>`); el.querySelectorAll('button,input').forEach(x => x.remove());
+    // a los 2 s desaparece de la lista (ya está en el diario de Mayte)
+    setTimeout(() => { if (el.style.opacity !== '0.4') return; el.style.transition = 'opacity .4s'; el.style.opacity = 0;
+      setTimeout(() => { const det = el.closest('details'); el.remove(); if (det && !det.querySelector('.tp-ok')) det.remove(); }, 450); }, 2000); }
 }
 
 function tpDetalle(p) {
