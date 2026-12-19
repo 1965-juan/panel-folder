@@ -896,6 +896,11 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard, es_admin, de
         if not prov:
             return info
         abiertos = _pedidos_abiertos(prov["id"], cids)
+        if r["tipo"] == "factura":
+            # una factura que llega antes que el material: también se cruza con los pedidos ya lanzados que aún no han llegado
+            abiertos = abiertos + odoo.search_read("purchase.order", [("partner_id", "child_of", prov["id"]), ("state", "=", "purchase"), ("receipt_status", "=", "pending"),
+                                                                     ("invoice_status", "!=", "invoiced")],
+                                                   ["name", "date_order", "amount_untaxed", "origin", "company_id", "partner_ref", "state"], company_ids=cids, order="id asc")
         info["pedidos_abiertos"] = [{"id": p["id"], "name": p["name"], "fecha": (p["date_order"] or "")[:10], "base": p["amount_untaxed"],
                                      "origen": p.get("origin") or "", "empresa": p["company_id"][1]} for p in abiertos]
         info["confirmados"] = [p["name"] for p in odoo.search_read("purchase.order", [("partner_id", "child_of", prov["id"]), ("state", "=", "purchase"),
@@ -918,7 +923,7 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard, es_admin, de
         conf = odoo.search_read("purchase.order", [("partner_id", "child_of", prov["id"]), ("state", "in", ["purchase", "done"]),
                                                    "|", ("receipt_status", "in", ["pending", "partial"]), ("invoice_status", "=", "to invoice")],
                                 ["name", "picking_ids"], company_ids=cids, limit=8, order="id desc")
-        for p in conf:
+        for p in (conf if r["tipo"] != "factura" else []):
             pls_c = _lineas_pedido(p["id"], cids)
             ids_c = {pl["product_id"][0] for pl in pls_c if pl.get("product_id")}
             res_c = [(l,) + _identificar(l, prov["id"], cids, pls_c) for l in lineas_doc]
@@ -945,7 +950,8 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard, es_admin, de
                         "iva": _iva_de(l), "product_id": pid, "producto": nom, "como": como, "ia": l.get("ia"),
                         "po_line": pl["id"] if pl else None, "pedido_cant": pl["product_qty"] if pl else None,
                         "pedido_precio": pl["price_unit"] if pl else None, "pedido_dto": pl.get("discount") if pl else None})
-        info["pedido"] = {"id": po["id"], "name": po["name"], "origen": po.get("origin") or "", "empresa": po["company_id"][0]} if po else None
+        info["pedido"] = {"id": po["id"], "name": po["name"], "origen": po.get("origin") or "", "empresa": po["company_id"][0],
+                          "lanzado": po.get("state") == "purchase"} if po else None
         info["lineas"] = out
         try:
             margenes(out)
@@ -1038,8 +1044,9 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard, es_admin, de
                     avisos.append(f"Foto de {vals['name']}: {str(e)[:80]}")
             creados.append(vals["name"] + ("" if len(ean) >= 8 else " (sin EAN)"))
         if po_id:
-            po = odoo.search_read("purchase.order", [("id", "=", po_id)], ["name", "state", "company_id", "picking_type_id", "origin"], company_ids=cids)
-            if not po or po[0]["state"] not in ("draft", "sent", "to approve"):
+            po = odoo.search_read("purchase.order", [("id", "=", po_id)], ["name", "state", "company_id", "picking_type_id", "origin", "receipt_status"], company_ids=cids)
+            lanzado_ok = bool(po) and r["tipo"] == "factura" and po[0]["state"] == "purchase" and po[0].get("receipt_status") == "pending"
+            if not po or (po[0]["state"] not in ("draft", "sent", "to approve") and not lanzado_ok):
                 raise HTTPException(400, "El pedido ya no está abierto: vuelve a abrir el documento")
             po = po[0]
             cid = po["company_id"][0]
@@ -1129,7 +1136,8 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard, es_admin, de
         if _num(lec.get("portes")):
             avisos.append(f"El documento lleva {_num(lec['portes']):.2f} € de portes: no se han metido en el pedido")
         # 4) confirmar: crea la entrada para almacén
-        odoo.call("purchase.order", "button_confirm", cids, ids=[po["id"]])
+        if odoo.search_read("purchase.order", [("id", "=", po["id"])], ["state"], company_ids=cids)[0]["state"] in ("draft", "sent", "to approve"):
+            odoo.call("purchase.order", "button_confirm", cids, ids=[po["id"]])
         pod = odoo.search_read("purchase.order", [("id", "=", po["id"])], ["name", "state", "picking_ids", "amount_untaxed", "amount_total"], company_ids=cids)[0]
         picks = odoo.search_read("stock.picking", [("id", "in", pod["picking_ids"]), ("state", "not in", ["done", "cancel"])], ["name"], company_ids=cids) if pod["picking_ids"] else []
         poner_pdf("purchase.order", po["id"], r["nombre"] or "documento.pdf", (carpeta / r["fichero"]).read_bytes(), cids)
