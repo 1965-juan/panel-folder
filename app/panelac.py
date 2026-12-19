@@ -1,3 +1,4 @@
+import re
 """Panel AC (almacén): pedidos de clientes y reposición de tiendas, con stock por ubicación.
 
 Usa las mismas funciones que el Panel AC que Nextdoo instaló en Odoo (módulo folder_AC_panel),
@@ -465,6 +466,73 @@ def setup(app, *, odoo, current_user, scope, guard, odoo_url):
                 odoo.call("product.supplierinfo", "create", [1], vals_list=[{"partner_id": part, "product_tmpl_id": t, "min_qty": 0, "company_id": 1,
                                                                               "price": precio or tm.get("standard_price") or 0}])
             return {"ok": True}
+        return guard(run)
+
+    @app.post("/api/ac/proveedor_alta")
+    async def ac_proveedor_alta(request: Request):
+        """{nombre}: da de alta un proveedor nuevo (empresa, visible en todas las empresas del grupo). Si ya existe con ese nombre, lo devuelve."""
+        ctx(request, "all")
+        b = await body(request)
+        nom = re.sub(r"\s+", " ", b.get("nombre") or "").strip()
+        if len(nom) < 2:
+            raise HTTPException(400, "Escribe el nombre del proveedor")
+
+        def run():
+            ya = odoo.search_read("res.partner", [("name", "=ilike", nom)], ["display_name"], company_ids=[1, 2, 3, 4, 5], limit=1)
+            if ya:
+                odoo.call("res.partner", "write", [1], ids=[ya[0]["id"]], vals={"supplier_rank": 1})
+                return {"id": ya[0]["id"], "nombre": ya[0]["display_name"], "nuevo": False}
+            r = odoo.call("res.partner", "create", [1], vals_list=[{"name": nom.upper(), "is_company": True, "supplier_rank": 1, "company_id": False,
+                                                                    "comment": "Alta desde el panel (cambio de proveedor)"}])
+            nid = r[0] if isinstance(r, list) else r
+            return {"id": nid, "nombre": nom.upper(), "nuevo": True}
+        return guard(run)
+
+    @app.post("/api/ac/cambiar_proveedor")
+    async def ac_cambiar_proveedor(request: Request, company: str = "all"):
+        """{pol_id, partner_id, qty, price?, line_id?}: lo que falta por llegar de una compra se quita de ese proveedor y se pide a otro.
+        La línea de la compra vieja se queda con lo ya recibido (Compras y almacén dejan de esperarlo) y va a la compra del nuevo proveedor."""
+        u, cids = ctx(request, company)
+        b = await body(request)
+        pol_id, part = int(b.get("pol_id") or 0), int(b.get("partner_id") or 0)
+        qty = float(str(b.get("qty") or 0).replace(",", "."))
+        if not pol_id or not part or qty <= 0:
+            raise HTTPException(400, "Falta la compra, el proveedor o la cantidad")
+
+        def run():
+            pl = odoo.search_read("purchase.order.line", [("id", "=", pol_id)], ["product_id", "product_qty", "qty_received", "order_id", "partner_id", "company_id", "state"],
+                                  company_ids=[1, 2, 3, 4, 5])
+            if not pl:
+                raise HTTPException(404, "No encuentro esa línea de compra")
+            pl = pl[0]
+            emp = pl["company_id"][0]
+            falta = (pl["product_qty"] or 0) - (pl["qty_received"] or 0)
+            mover = min(qty, falta)
+            if mover <= 0:
+                raise HTTPException(400, "De esa compra ya no falta nada por llegar")
+            if pl["partner_id"][0] == part:
+                raise HTTPException(400, "Es el mismo proveedor")
+            pid = pl["product_id"][0]
+            precio = float(str(b.get("price") or 0).replace(",", ".") or 0)
+            # que el nuevo proveedor esté en la ficha del artículo (con su precio) para poder pedírselo
+            t = odoo.search_read("product.product", [("id", "=", pid)], ["product_tmpl_id", "standard_price"], company_ids=[emp])[0]
+            si = odoo.search_read("product.supplierinfo", [("product_tmpl_id", "=", t["product_tmpl_id"][0]), ("partner_id", "=", part)], ["id"], company_ids=[1, 2, 3, 4, 5], limit=1)
+            if si and precio:
+                odoo.call("product.supplierinfo", "write", [emp], ids=[si[0]["id"]], vals={"price": precio})
+            elif not si:
+                odoo.call("product.supplierinfo", "create", [emp], vals_list=[{"partner_id": part, "product_tmpl_id": t["product_tmpl_id"][0], "min_qty": 0,
+                                                                               "company_id": emp, "price": precio or t.get("standard_price") or 0}])
+            # 1) quitarlo de la compra vieja
+            odoo.call("purchase.order.line", "write", [emp], ids=[pol_id], vals={"product_qty": (pl["product_qty"] or 0) - mover})
+            # 2) pedirlo al nuevo (se añade a su borrador o crea uno)
+            r = odoo.call_kw("sale.order", "ac_create_purchase_order", [pid, part, mover, int(b["line_id"]) if b.get("line_id") else False], company_ids=[emp])
+            nuevo_po = (r or {}).get("po_name") or ""
+            try:
+                odoo.call("purchase.order", "message_post", [emp], ids=[pl["order_id"][0]], message_type="comment", subtype_xmlid="mail.mt_note",
+                          body=f"{mover:g} ud de {pl['product_id'][1]} pasadas a otro proveedor ({nuevo_po}) desde el panel por {u}: no llegaban.")
+            except Exception:
+                pass
+            return {"ok": True, "movido": mover, "po_viejo": pl["order_id"][1], "po_nuevo": nuevo_po, "is_new": (r or {}).get("is_new")}
         return guard(run)
 
     @app.post("/api/ac/pedir")

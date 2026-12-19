@@ -1243,7 +1243,7 @@ def api_detalle(request: Request, oid: int, company: str = "all"):
                     if falta > 0.001 and (pl.get("partner_id") or [0])[0] not in propias:
                         pend.setdefault(pl["product_id"][0], []).append({"po": pl["order_id"][1], "proveedor": (pl.get("partner_id") or [0, ""])[1],
                                                                          "cantidad": round(falta, 2), "fecha": (pl.get("date_planned") or "")[:10],
-                                                                         "borrador": pl.get("state") not in ("purchase", "done")})
+                                                                         "borrador": pl.get("state") not in ("purchase", "done"), "pol": pl["id"]})
             except Exception:
                 pass
             for l in lines_ok:

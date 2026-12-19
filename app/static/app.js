@@ -471,12 +471,13 @@ async function openDetail(c) {
         const t2 = document.createElement('tr'); t2.className = 'd-stk';
         t2.innerHTML = `<td colspan="5">${(l.stock || []).map(s => `<span class="${s.hay > 0 ? 'si' : 'no'}">${escH(s.donde)} <b>${+s.hay}</b></span>`).join('')}
           ${(l.pendiente || []).map(p => p.borrador
-            ? `<span class="pd pd-b" title="Está en el pedido en borrador del proveedor: falta lanzarlo desde Compras">🛒 ${+p.cantidad} pedido a ${escH(p.proveedor.split(' ').slice(0, 2).join(' '))} (${escH(p.po)}, sin lanzar)</span>`
-            : `<span class="pd" title="Ya está pedido a proveedor y aún no ha llegado">🚚 Pedido a proveedor: ${+p.cantidad} ud a ${escH(p.proveedor.split(' ').slice(0, 2).join(' '))} · compra ${escH(p.po)}${p.fecha ? ` · llega prev. ${fdate(p.fecha)}${p.fecha.slice(0, 10) < new Date().toISOString().slice(0, 10) ? ' <b style="color:#b00020">⚠️ retrasado</b>' : ''}` : ''}</span>`).join('')}
+            ? `<span class="pd pd-b" title="Está en el pedido en borrador del proveedor: falta lanzarlo desde Compras">🛒 ${+p.cantidad} pedido a ${escH(p.proveedor.split(' ').slice(0, 2).join(' '))} (${escH(p.po)}, sin lanzar)${p.pol && d.estado === 'sale' ? ` <a href="#" class="lnk d-cp" data-pol="${p.pol}" data-q="${+p.cantidad}" data-pv="${escH(p.proveedor)}" data-po="${escH(p.po)}">🔁 cambiar de proveedor</a>` : ''}</span>`
+            : `<span class="pd" title="Ya está pedido a proveedor y aún no ha llegado">🚚 Pedido a proveedor: ${+p.cantidad} ud a ${escH(p.proveedor.split(' ').slice(0, 2).join(' '))} · compra ${escH(p.po)}${p.fecha ? ` · llega prev. ${fdate(p.fecha)}${p.fecha.slice(0, 10) < new Date().toISOString().slice(0, 10) ? ' <b style="color:#b00020">⚠️ retrasado</b>' : ''}` : ''}${p.pol && d.estado === 'sale' ? ` <a href="#" class="lnk d-cp" data-pol="${p.pol}" data-q="${+p.cantidad}" data-pv="${escH(p.proveedor)}" data-po="${escH(p.po)}">🔁 cambiar de proveedor</a>` : ''}</span>`).join('')}
           ${d.estado === 'sale' && l.product_id ? '<a href="#" class="lnk d-pv-t">🛒 Pedir a proveedor</a><div class="d-pv" hidden></div>' : ''}</td>`;
         tb.appendChild(t2);
         const tg = t2.querySelector('.d-pv-t');
         if (tg) tg.onclick = e => { e.preventDefault(); const bx = t2.querySelector('.d-pv'); bx.hidden = !bx.hidden; if (!bx.hidden && !bx.dataset.ok) dPedirProv(bx, c, l); };
+        t2.querySelectorAll('.d-cp').forEach(a => a.onclick = e => { e.preventDefault(); dCambiarProv(t2, a, c, l); });
       }
     });
     if (c.cid === 5 && ['draft', 'sent', 'sale'].includes(d.estado)) dGestProv(c, d);   // INGRAF: trabajos a proveedores por GestProv
@@ -576,6 +577,58 @@ async function dLinea(c, b) {
 // el PDF del albarán se abre en la empresa del pedido (si no, Odoo da «403 registros ultrasecretos» con otra empresa activa)
 const albPdf = (id, cid) => `${ODOO}/report/pdf/stock.report_delivery_document_copy_2/${id}` + (cid ? `?context=${encodeURIComponent(JSON.stringify({ allowed_company_ids: [cid] }))}` : '');
 
+// proveedor que no está en Odoo: se da de alta desde el mismo buscador
+function provAltaHtml(q, r) {
+  const ya = (r || []).some(p => (p.nombre || '').trim().toLowerCase() === q.trim().toLowerCase());
+  return ya ? '' : `<div style="margin-top:4px"><small class="muted">${(r || []).length ? '' : 'No está dado de alta. '}</small><button type="button" class="btn p-alta">➕ Dar de alta «${escH(q.toUpperCase())}» como proveedor</button></div>`;
+}
+function provAltaEnganche(box, q, elegir) {
+  const b = box.querySelector('.p-alta'); if (!b) return;
+  b.onclick = async e => {
+    e.preventDefault();
+    if (!confirm(`¿Dar de alta «${q.toUpperCase()}» como proveedor nuevo en Odoo?`)) return;
+    b.disabled = true;
+    try { const p = await jpost('/api/ac/proveedor_alta', { nombre: q }); elegir(p); }
+    catch (x) { alertBox(x.message); b.disabled = false; }
+  };
+}
+
+// lo pedido a un proveedor que no llega: se quita de esa compra y se pide a otro (Compras deja de esperarlo del primero)
+function dCambiarProv(t2, a, c, l) {
+  let bx = t2.querySelector('.d-cpb');
+  if (bx) { bx.remove(); return; }
+  bx = document.createElement('div'); bx.className = 'd-cpb';
+  bx.style.cssText = 'border:1px solid #d9cde8;border-radius:10px;padding:8px 10px;margin:6px 0;background:#faf7fd';
+  bx.innerHTML = `<b>🔁 Pedir a otro proveedor</b> <small class="muted">Se quita de ${escH(a.dataset.po)} (${escH(a.dataset.pv)}) y se pide al nuevo. Lo que ya haya llegado se queda.</small>
+    <div style="margin:6px 0"><input class="d-cpq" placeholder="Buscar proveedor (p. ej. AMAZON)…" autocomplete="off" style="width:100%;box-sizing:border-box"><div class="d-cps"></div></div>
+    <div class="d-cpf" hidden>Nuevo proveedor: <b class="d-cpn"></b><br>
+      <label>Cantidad <input type="number" class="d-cpc" min="1" step="any" value="${escH(a.dataset.q)}" style="width:70px"></label>
+      <label>Precio de compra <input type="number" class="d-cpp" min="0" step="0.01" placeholder="€" style="width:80px"></label>
+      <button class="ac-go d-cpok">Pasar a este proveedor</button></div>`;
+  a.closest('td').appendChild(bx);
+  let pid = 0, T;
+  const elegir = p => { pid = p.id; bx.querySelector('.d-cpn').textContent = p.nombre; bx.querySelector('.d-cpf').hidden = false; bx.querySelector('.d-cps').innerHTML = ''; bx.querySelector('.d-cpp').focus(); };
+  bx.querySelector('.d-cpq').oninput = ev => { clearTimeout(T); T = setTimeout(async () => {
+    const q = ev.target.value.trim(), sg = bx.querySelector('.d-cps'); if (q.length < 2) return sg.innerHTML = '';
+    try { const r = await api(`/api/tablero/proveedores?q=${encodeURIComponent(q)}`);
+      sg.innerHTML = r.map(p => `<a href="#" data-id="${p.id}" style="display:block">${escH(p.nombre)}</a>`).join('') + provAltaHtml(q, r);
+      sg.querySelectorAll('a[data-id]').forEach(x => x.onclick = e => { e.preventDefault(); elegir({ id: +x.dataset.id, nombre: x.textContent }); });
+      provAltaEnganche(sg, q, elegir);
+    } catch (x) { sg.innerHTML = `<small class="err">${escH(x.message)}</small>`; } }, 300); };
+  bx.querySelector('.d-cpok').onclick = async ev => {
+    const qty = parseFloat(bx.querySelector('.d-cpc').value), nom = bx.querySelector('.d-cpn').textContent;
+    if (!pid || !(qty > 0)) return alertBox('Elige el proveedor y la cantidad');
+    if (!confirm(`¿Quitar ${qty} ud de ${a.dataset.po} (${a.dataset.pv}) y pedírselas a ${nom}?`)) return;
+    const b = ev.target; b.disabled = true; b.textContent = 'Cambiando…';
+    try {
+      const r = await jpost(`/api/ac/cambiar_proveedor?company=${c.cid || company}`, { pol_id: +a.dataset.pol, partner_id: pid, qty, price: bx.querySelector('.d-cpp').value, line_id: l.id });
+      alertBox(`✅ ${r.movido} ud quitadas de ${r.po_viejo} y ${r.is_new ? 'pedidas en la compra nueva ' : 'añadidas a la compra '}${r.po_nuevo} de ${nom}. Si ya lo has comprado (p. ej. en la web), lánzala/confírmala en Compras.`);
+      openDetail(c);
+    } catch (x) { alertBox(x.message); b.disabled = false; b.textContent = 'Pasar a este proveedor'; }
+  };
+  bx.querySelector('.d-cpq').focus();
+}
+
 // desplegable dentro de cada línea del pedido: proveedores de la ficha con su precio y pedirlo (se añade al borrador de ese proveedor)
 async function dPedirProv(bx, c, l) {
   bx.innerHTML = '<small class="muted">Cargando proveedores…</small>';
@@ -596,9 +649,10 @@ async function dPedirProv(bx, c, l) {
     bx.querySelector('.d-npq').oninput = ev => { clearTimeout(npT); npT = setTimeout(async () => {
       const q = ev.target.value.trim(), sg = bx.querySelector('.d-nps'); if (q.length < 2) return sg.innerHTML = '';
       try { const r = await api(`/api/tablero/proveedores?q=${encodeURIComponent(q)}`);
-        sg.innerHTML = r.map(p => `<a href="#" data-id="${p.id}">${escH(p.nombre)}</a>`).join('') || '<small class="muted">Nada</small>';
-        sg.querySelectorAll('a').forEach(a => a.onclick = x => { x.preventDefault(); npId = +a.dataset.id; bx.querySelector('.d-npn').textContent = a.textContent;
+        sg.innerHTML = r.map(p => `<a href="#" data-id="${p.id}">${escH(p.nombre)}</a>`).join('') + provAltaHtml(q, r);
+        sg.querySelectorAll('a[data-id]').forEach(a => a.onclick = x => { x.preventDefault(); npId = +a.dataset.id; bx.querySelector('.d-npn').textContent = a.textContent;
           bx.querySelector('.d-npf').hidden = false; sg.innerHTML = ''; bx.querySelector('.d-npp').focus(); });
+        provAltaEnganche(sg, q, p => { npId = p.id; bx.querySelector('.d-npn').textContent = p.nombre; bx.querySelector('.d-npf').hidden = false; sg.innerHTML = ''; bx.querySelector('.d-npp').focus(); });
       } catch (x) { sg.innerHTML = `<small class="err">${escH(x.message)}</small>`; } }, 300); };
     bx.querySelector('.d-npok').onclick = async () => {
       if (!npId) return;
