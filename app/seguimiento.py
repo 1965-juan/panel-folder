@@ -490,7 +490,7 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard, es_admin):
         mias = propias()
         por_msgid = {}
         # cada aviso de la secretaria IA (llamadas) es un hilo suyo, aunque lleguen todos con el mismo asunto y cabeceras encadenadas
-        secre = {f["id"] for f in filas if "secretaria" in f"{f['nombre'] or ''} {f['de'] or ''}".lower()}
+        secre = {f["id"] for f in filas if "secretariaia" in f"{f['nombre'] or ''} {f['de'] or ''}".lower()}
         for f in filas:
             k = f["id"]
             padre.setdefault(k, k)
@@ -1018,7 +1018,7 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard, es_admin):
 
     # ---------- llamadas de la secretaria IA (entran en info@ como «Resumen llamada») ----------
     def es_llamada(it):
-        return "secretaria" in f"{it.get('nombre') or ''} {it.get('de') or ''}".lower()
+        return "secretariaia" in f"{it.get('nombre') or ''} {it.get('de') or ''}".lower()
 
     def info_llamada(mid):
         with con() as c:
@@ -1027,7 +1027,7 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard, es_admin):
                 return json.loads(r["datos"])
             f = c.execute("SELECT texto, cli FROM hist WHERE id=?", (mid,)).fetchone()
             if f and "Resumen" not in (f["texto"] or ""):   # en el hilo hay respuestas: el aviso es el correo de la secretaria
-                g = [x for x in hilo_de(mid) if "Resumen" in (x["texto"] or "") and "secretaria" in f"{x['nombre'] or ''} {x['de'] or ''}".lower()]
+                g = [x for x in hilo_de(mid) if "Resumen" in (x["texto"] or "") and "secretariaia" in f"{x['nombre'] or ''} {x['de'] or ''}".lower()]
                 if g:
                     f = c.execute("SELECT texto, cli FROM hist WHERE id=?", (g[-1]["id"],)).fetchone()
         texto = (f["texto"] if f else "") or ""
