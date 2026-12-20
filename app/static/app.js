@@ -1304,6 +1304,7 @@ $('#sim-go').onclick = async () => {
   await jpost('/api/wa/simular', { wa_id: tel, texto: t }); $('#sim-txt').value = ''; WA = tel;
   waList(); waChat(tel); setTimeout(() => waChat(tel, true), 4000); setTimeout(() => { waChat(tel, true); waList(); }, 10000);
 };
+function pregunta(m, si) { return new Promise(res => { const d = $('#preg'); if (!d) return res(confirm(m)); $('#preg-t').textContent = m; $('#preg-si').textContent = si || 'Sí'; d.hidden = false; d.style.display = 'flex'; const fin = v => { d.hidden = true; d.style.display = 'none'; res(v); }; $('#preg-si').onclick = () => fin(true); $('#preg-no').onclick = () => fin(false); }); }
 function alertBox(m) { const e = $('#info'); e.textContent = m; e.hidden = !m; clearTimeout(alertBox.t); alertBox.t = setTimeout(() => e.hidden = true, 9000); }
 async function waCampLoad() {
   try {

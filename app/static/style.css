@@ -574,3 +574,4 @@ body:not(.yo-ok) .side nav a{visibility:hidden}
 .ac-rev{display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;margin-right:6px;border-radius:50%;border:1.5px solid #b9b3c7;color:#b9b3c7;font-size:12px;font-weight:700;vertical-align:middle;flex:none}
 .u-compras .ac-rev{cursor:pointer}.ac-rev.on{background:#1e8e3e;border-color:#1e8e3e;color:#fff}
 tr.ln.revisada td.art{color:#1e6b34}
+.ac-lacc{margin-top:3px;font-size:.82em;display:flex;gap:10px;flex-wrap:wrap}.ac-lacc .lnk{padding:0;color:#5b2d82}

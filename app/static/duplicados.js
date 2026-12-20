@@ -56,7 +56,7 @@ function duLista(q) {
        ${dif ? ' · <b style="color:#b00020">⚠️ Precios muy distintos: ¿una es la caja y otra la unidad? Si es así, NO es duplicado.</b>' : ''}</div>
       <div style="display:flex;gap:10px;flex-wrap:wrap">${p.fichas.map(ficha).join('')}</div>
       <div style="display:flex;gap:8px;margin-top:8px"><button class="btn" data-x="juntar">🔗 Juntar</button><button class="btn ghost" data-x="no">✋ No ${p.fichas.length > 2 ? 'son duplicados' : 'es duplicado'}</button>
-      <button class="btn ghost" data-x="del" style="margin-left:auto;color:#b00020">🗑 Eliminar las marcadas (esta noche, ${escH(DU.hora_noche || '20:30')})</button></div></div>`;
+      <button class="btn ghost" data-x="del" style="margin-left:auto;background:#fff;color:#b00020;border:1px solid #e3a5ad">🗑 Eliminar las marcadas (esta noche, ${escH(DU.hora_noche || '20:30')})</button></div></div>`;
   }).join('') + (P.length > 150 ? `<p class="muted">… y ${P.length - 150} más. Ve juntando y salen los siguientes.</p>` : '');
   const nom = f => (f.ref ? '[' + f.ref + '] ' : '') + f.nombre;
   $('#du-l').querySelectorAll('.du-p').forEach(card => {
@@ -82,7 +82,7 @@ function duLista(q) {
     card.querySelector('[data-x="del"]').onclick = async () => {
       const { queda, quitas, fq, fx } = sel();
       if (!quitas.length) return alertBox('Marca al menos una ficha para juntar');
-      if (!confirm(`Se queda: ${nom(fq)}\nSe ELIMINAN esta noche a las ${DU.hora_noche || '20:30'} (${fx.length}):\n${fx.map(f => '· ' + nom(f) + ' (stock ' + (+f.stock || 0) + ')').join('\n')}\n\nAntes se pasa su stock, códigos de barras y proveedores a la que se queda. Si Odoo no deja borrarla del todo porque tiene ventas o movimientos, se queda archivada.\n\nEl borrado no se puede deshacer. ¿Seguro?`)) return;
+      if (!await pregunta(`Se queda: ${nom(fq)}\nSe ELIMINAN esta noche a las ${DU.hora_noche || '20:30'} (${fx.length}):\n${fx.map(f => '· ' + nom(f) + ' (stock ' + (+f.stock || 0) + ')').join('\n')}\n\nAntes se pasa su stock, códigos de barras y proveedores a la que se queda. Si Odoo no deja borrarla del todo porque tiene ventas o movimientos, se queda archivada.\n\nEl borrado no se puede deshacer. ¿Seguro?`)) return;
       try { for (const f of fx) { await jpost('/api/duplicados/eliminar', { queda, quita: f.id, nombre: nom(f) }); (DU.cola = DU.cola || []).unshift({ quita: f.id, queda, nombre: nom(f), estado: 'programado' }); duQuitarFicha(f.id); }
         duLista($('#du-q').value); duCola(); alertBox(`🗑 Programado: se eliminan esta noche a las ${DU.hora_noche || '20:30'}`); }
       catch (e) { alertBox(e.message); }
@@ -90,7 +90,7 @@ function duLista(q) {
     card.querySelector('[data-x="juntar"]').onclick = async ev => {
       const { queda, quitas, fq, fx } = sel();
       if (!quitas.length) return alertBox('Marca al menos una ficha para juntar');
-      if (!confirm(`Se queda: ${nom(fq)}\nSe archivan (${fx.length}):\n${fx.map(f => '· ' + nom(f) + ' (stock ' + (+f.stock || 0) + ')').join('\n')}\n\nSu stock, códigos de barras y proveedores pasan a la que se queda. ¿Seguro?`)) return;
+      if (!await pregunta(`Se queda: ${nom(fq)}\nSe archivan (${fx.length}):\n${fx.map(f => '· ' + nom(f) + ' (stock ' + (+f.stock || 0) + ')').join('\n')}\n\nSu stock, códigos de barras y proveedores pasan a la que se queda. ¿Seguro?`)) return;
       ev.target.disabled = true; ev.target.textContent = 'Juntando…';
       let hechos = 0, mov = 0;
       try { for (const f of fx) { const r = await jpost('/api/duplicados/juntar', { queda, quita: f.id }); hechos++; mov += +r.movido || 0; fq.stock = (+fq.stock || 0) + (+r.movido || 0); fq.barras = [...new Set([...fq.barras, ...f.barras])]; duQuitarFicha(f.id); DU.juntados = (DU.juntados || 0) + 1; }

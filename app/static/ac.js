@@ -180,9 +180,14 @@ function acLine(g, l, locs, i) {
   r.querySelectorAll('input[data-loc]').forEach(i => i.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); save(); if (ACSEL[k]) acValidar([k]); } }));
   r.querySelector('.est').onclick = r.querySelector('.prv').onclick = () => acProv(g, l);
   r.querySelector('.del').onclick = async () => {
-    if (!confirm(`¿Quitar del pedido ${g.ref}?\n${l.product_name}`)) return;
-    try { await jpost(`/api/ac/borrar?company=${company}`, { tipo: g.tipo, id: l.line_id }); delete ACSEL[k]; acLoad(); } catch (e) { alertBox(e.message); }
+    if (!await pregunta(`¿Quitar del pedido ${g.ref}?\n${l.product_name}`, '🗑 Quitar')) return;
+    await acQuitarLinea(g, l); delete ACSEL[k]; acLoad();
   };
+  { const a = document.createElement('div'); a.className = 'ac-lacc';
+    a.innerHTML = '<button class="lnk" data-q title="Quitar esta línea del pedido">🗑 quitar</button> <button class="lnk" data-c title="No llega o no es el bueno: elegir otro artículo y quitar este">🔁 cambiar por otro</button>';
+    a.querySelector('[data-q]').onclick = e => { e.stopPropagation(); r.querySelector('.del').click(); };
+    a.querySelector('[data-c]').onclick = e => { e.stopPropagation(); acAddOpen(g, l); };
+    r.querySelector('.art').appendChild(a); }
   r.querySelector('.val').onclick = () => { if (!ACSEL[k]) acAuto(g, l); if (!ACSEL[k]) return alertBox('No hay stock que coger para esta línea'); acValidar([k]); };
   return r;
 }
@@ -272,6 +277,7 @@ async function acLoad() {
     // VP (almacén de Logipaper) se puede usar como una tienda más: lo que se coja de ahí se hace venta de Logipaper a Distriplus
     (AC.locations || []).forEach(x => { if (x.read_only && /VP/i.test(x.code + ' ' + x.name)) { x.read_only = false; x.vp = true; x.name = x.name + ' · se hace venta Logipaper → Distriplus'; } });
     acRender(); } catch (e) { showErr(e.message); }
+  acPendProv();
   difRecPinta($('#ac-difrec'), acLoad);
   acCargando = false; $('#ac-list').classList.remove('cargando');
 }
@@ -316,9 +322,16 @@ async function acProv(g, l) {
 }
 $('#ac-prov-x').onclick = () => $('#ac-prov').hidden = true;
 $('#ac-prov').onclick = e => { if (e.target.id === 'ac-prov') $('#ac-prov').hidden = true; };
-function acAddOpen(g) {
-  ACADD = g; $('#ac-add-t').textContent = `Añadir artículo a ${g.ref} · ${g.nombre}`;
-  $('#ac-add-q').value = ''; $('#ac-add-n').value = 1; $('#ac-add-r').innerHTML = '<p class="muted">Escribe al menos 2 letras o pasa el código de barras</p>';
+async function acQuitarLinea(g, l) {
+  try { if ((l.qty_delivered || 0) > 0) await jpost(`/api/ac/cantidad?company=${company}`, { tipo: g.tipo, id: l.line_id, qty: l.qty_delivered });
+    else await jpost(`/api/ac/borrar?company=${company}`, { tipo: g.tipo, id: l.line_id }); return true; }
+  catch (e) { alertBox(e.message); return false; }
+}
+let ACREP = null;   // línea que se cambia por otro artículo
+function acAddOpen(g, rep) {
+  ACADD = g; ACREP = rep || null;
+  $('#ac-add-t').textContent = rep ? `Cambiar «${String(rep.product_name || '').replace(/^\[[^\]]*\]\s*/, '')}» por… (${g.ref})` : `Añadir artículo a ${g.ref} · ${g.nombre}`;
+  $('#ac-add-q').value = ''; $('#ac-add-n').value = rep ? (rep.qty_pending || rep.qty_ordered || 1) : 1; $('#ac-add-r').innerHTML = '<p class="muted">Escribe al menos 2 letras o pasa el código de barras</p>';
   $('#ac-modal').hidden = false; setTimeout(() => $('#ac-add-q').focus(), 50);
 }
 $('#ac-add-x').onclick = () => $('#ac-modal').hidden = true;
@@ -328,7 +341,7 @@ let acQ; $('#ac-add-q').oninput = () => { clearTimeout(acQ); acQ = setTimeout(as
   const box = $('#ac-add-r'); box.innerHTML = l.length ? '' : '<p class="muted">No hay artículos con ese texto (no se crea ninguno nuevo)</p>';
   l.forEach(p => { const b = document.createElement('button'); b.className = 'ac-pick';
     b.innerHTML = `<span></span><b>${eur(p.lst_price)}</b>`; b.firstChild.textContent = p.display_name;
-    b.onclick = async () => { try { await jpost(`/api/ac/anadir?company=${company}`, { tipo: ACADD.tipo, id: ACADD.id, product_id: p.id, qty: parseFloat($('#ac-add-n').value) || 1 }); $('#ac-modal').hidden = true; acLoad(); } catch (e) { alertBox(e.message); } };
+    b.onclick = async () => { try { await jpost(`/api/ac/anadir?company=${company}`, { tipo: ACADD.tipo, id: ACADD.id, product_id: p.id, qty: parseFloat($('#ac-add-n').value) || 1 }); if (ACREP) await acQuitarLinea(ACADD, ACREP); ACREP = null; $('#ac-modal').hidden = true; acLoad(); } catch (e) { alertBox(e.message); } };
     box.appendChild(b); });
 }, 300); };
 
@@ -413,4 +426,16 @@ async function difRecPinta(bx, recargar) {
       catch (e) { alertBox(e.message); b.disabled = false; }
     });
   } catch (e) { }
+}
+
+// lo que no han traído los proveedores (recuadro rojo de Compras), para que almacén lo tenga a la vista
+async function acPendProv() {
+  const B = $('#ac-pprov'); if (!B) return;
+  let d; try { d = await api(`/api/ac/pendientes_prov?company=${company}`); } catch (e) { B.hidden = true; return; }
+  const n = d.reduce((a, p) => a + p.pedidos.reduce((b, x) => b + x.lineas.length, 0), 0);
+  if (!n) { B.hidden = true; return; }
+  B.hidden = false;
+  B.querySelector('summary').textContent = `⏳ Pendiente de proveedor: ${n} artículo${n > 1 ? 's' : ''} que no han llegado (${d.map(p => p.proveedor.replace(/,.*$/, '')).join(', ')})`;
+  B.querySelector('div').innerHTML = d.map(p => `<div style="margin:8px 0"><b>${escH(p.proveedor)}</b>${p.pedidos.map(x => `<div style="margin:4px 0 0 10px;font-size:.92em"><span class="muted">${escH(x.origen.replace(/^Pendiente de /, 'no vino con '))} · desde ${escH(x.desde.split('-').reverse().join('/'))}</span><ul style="margin:2px 0 0;padding-left:18px">${x.lineas.map(l => `<li>${acNum(l.qty)} × ${escH(String(l.producto).replace(/^\[[^\]]*\]\s*/, ''))}</li>`).join('')}</ul></div>`).join('')}</div>`).join('') +
+    '<p class="muted" style="font-size:.85em;margin:6px 0 0">Si llega con un albarán, se recibe normal. Volver a pedirlo o quitarlo lo decide Juan en Compras.</p>';
 }

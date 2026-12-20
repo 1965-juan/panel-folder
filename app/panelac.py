@@ -17,6 +17,25 @@ def setup(app, *, odoo, current_user, scope, guard, odoo_url):
         cids, _ = scope(u, company)
         return u, cids
 
+    @app.get("/api/ac/pendientes_prov")
+    def ac_pendientes_prov(request: Request, company: str = "all"):
+        """Lo que un proveedor no ha traído (borradores «Pendiente de Pxxx»): solo para verlo en almacén."""
+        _, cids = ctx(request, company)
+
+        def run():
+            pos = odoo.search_read("purchase.order", [("state", "=", "draft"), ("origin", "=ilike", "Pendiente de%")],
+                                   ["name", "partner_id", "origin", "date_order", "order_line"], cids, limit=100, order="date_order asc")
+            ids = [i for p in pos for i in p["order_line"]]
+            ls = odoo.search_read("purchase.order.line", [("id", "in", ids)], ["order_id", "product_id", "name", "product_qty"], cids) if ids else []
+            out = {}
+            for p in pos:
+                pv = out.setdefault(p["partner_id"][0], {"proveedor": p["partner_id"][1], "pedidos": []})
+                lin = [{"producto": (l["product_id"] or [0, l["name"]])[1], "qty": l["product_qty"]} for l in ls if l["order_id"][0] == p["id"] and l["product_qty"] > 0]
+                if lin:
+                    pv["pedidos"].append({"ref": p["name"], "origen": p["origin"], "desde": (p["date_order"] or "")[:10], "lineas": lin})
+            return [v for v in out.values() if v["pedidos"]]
+        return guard(run)
+
     @app.get("/api/ac/datos")
     def ac_datos(request: Request, company: str = "all"):
         _, cids = ctx(request, company)
