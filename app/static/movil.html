@@ -145,7 +145,7 @@ async function correo(){setTit('Correo');SEL.clear();barraSel();
   $('#selall').onclick=e=>{e.preventDefault();const cs=[...V.querySelectorAll('.ck')];const todos=cs.every(c=>c.checked);cs.forEach(c=>{c.checked=!todos;const k=c.closest('[data-sel]').dataset.sel;!todos?SEL.add(k):SEL.delete(k)});barraSel()};
   const L=$('#cl');
   try{
-    if(CSEG==='sin'){SG=await api('/api/seg');const it=(SG.avisos||[]).concat((SG.items||[]).filter(i=>!(i.marca&&i.marca.estado==='recordar'))).filter((x,k,a)=>a.findIndex(y=>y.clave===x.clave)===k);
+    if(CSEG==='sin'){SG=await api('/api/seg');const it=(SG.avisos||[]).concat((SG.items||[]).filter(i=>!i.contestado&&!(i.marca&&i.marca.estado==='recordar'))).filter((x,k,a)=>a.findIndex(y=>y.clave===x.clave)===k);
       it.sort((a,b)=>(b.reabierto?1:0)-(a.reabierto?1:0)||(a.contestado?1:0)-(b.contestado?1:0)||(b.fecha>a.fecha?1:-1));
       L.innerHTML=it.length?it.map(i=>tarjeta(i.clave,!i.contestado,esc(i.cliente),
         `${i.llamada?'📞 llamada · ':''}${i.tipo==='C'?'🛒 pide material':'💬 pide precio'} · hace ${i.dias} d${i.contestado?' · ✉️ contestado':''}${i.reabierto?' · <b style="color:var(--bad)">ha vuelto a escribir</b>':''}`,
