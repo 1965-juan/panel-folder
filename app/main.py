@@ -39,7 +39,8 @@ def extra_users():
 ADMIN = "administrador"
 PERFILES = {
     ADMIN: {"empresas": ["*"], "modulos": None},
-    "contabilidad": {"empresas": ["*"], "modulos": None},   # ve lo mismo que el administrador
+    # Mayte: ventas y clientes solo para consultar (facturado, pendiente, ORD), facturación, vencimientos, dashboard y cajas (solo ver), y Tareas para Juan
+    "contabilidad": {"empresas": ["*"], "modulos": ["ventas", "compras", "facturacion", "vencimientos", "dashboard", "tareas"], "solo_lectura": True},
     "almacen": {"empresas": ["DISTRIPLUS"], "modulos": ["ventas", "pedidos", "articulos", "ac", "compras", "tablero", "tienda", "etiquetas", "inventario", "correoalm"], "sin_facturas": True},
     "compras": {"empresas": ["DISTRIPLUS", "LOGIPAPER"], "modulos": ["ventas", "pedidos", "articulos", "ac", "tablero"], "sin_facturas": True},
     "tienda1": {"empresas": ["DISTRIPLUS"], "modulos": ["tienda", "etiquetas", "inventario"], "tienda": "T1", "nombre": "TIENDA 1"},
@@ -66,7 +67,15 @@ def sin_facturas(u):
 
 
 TODOS_MODULOS = ["ventas", "seguimiento", "web", "whatsapp", "presupuestos", "ac", "compras", "facturacion", "correo", "vencimientos", "etiquetas", "tablero", "tienda",
-                 "pedidos", "articulos", "inventario", "dashboard", "correoalm"]
+                 "pedidos", "articulos", "inventario", "dashboard", "correoalm", "cuadre", "tareas"]
+
+# Usuarios «solo lectura» (contabilidad): solo pueden escribir en lo suyo; en el resto del panel solo consultan.
+ESCRIBE_SOLO_LECTURA = ("/api/compras", "/api/facturar", "/api/entre_empresas", "/api/bancos", "/api/vencimientos", "/api/remesas",
+                        "/api/cruce", "/api/fichas", "/api/tareas", "/api/mi_clave", "/api/ver_como")
+
+
+def solo_lectura(u):
+    return bool(PERFILES.get(u, {}).get("solo_lectura"))
 
 
 def modulos_de(u):
@@ -101,6 +110,15 @@ POR_MODULO = {"/api/bancos": "facturacion", "/api/entre_empresas": "facturacion"
 
 def _permiso_ruta(request: Request):
     p = request.url.path
+    if p.startswith("/api/") and request.method not in ("GET", "HEAD", "OPTIONS") and request.session.get("user"):
+        u = current_user(request)
+        if solo_lectura(u) and not p.startswith(ESCRIBE_SOLO_LECTURA):
+            raise HTTPException(403, "Solo puedes consultar: esto no se puede cambiar desde tu usuario")
+    if p.startswith("/api/dashboard"):
+        u = current_user(request)
+        if not es_admin(u) and "dashboard" not in modulos_de(u):
+            raise HTTPException(403, "No tienes permiso para esto")
+        return
     if p.startswith(SEG_ALMACEN):   # bandeja de almacén: cada endpoint comprueba que el correo sea suyo
         u = current_user(request)
         if not es_admin(u) and "correoalm" not in modulos_de(u):
@@ -305,7 +323,7 @@ def yo(request: Request):
     real = usuario_real(request)
     return {"usuario": u, "nombre": nombre_usuario(u), "demo": DEMO, "odoo_url": ODOO_URL, "version": VERSION,
             "puede_actualizar": es_admin(u) and bool(os.environ.get("PANEL_REPO")), "admin": es_admin(u),
-            "modulos": modulos_de(u), "viendo_como": u != real, "real": real, "tienda": tienda_de(u),
+            "modulos": modulos_de(u), "viendo_como": u != real, "solo_lectura": solo_lectura(u), "real": real, "tienda": tienda_de(u),
             "empresas_ids": _empresas_ids_seguro(u)}
 
 
@@ -3748,3 +3766,9 @@ async def admin_fusionar(request: Request):
         quedan = odoo.search_read("res.partner", [("id", "in", org), ("active", "in", [True, False])], ["id", "active"], [1, 2, 3, 4, 5])
         return {"ok": True, "destino": dst, "quedan_origen": quedan}
     return guard(run)
+
+
+# ---------- Tareas: Mayte (contabilidad) pide y Juan contesta ----------
+from . import tareas as _tareas  # noqa: E402
+
+_tareas.setup(app, data_dir=DATA, current_user=current_user, es_admin=es_admin, nombre_usuario=nombre_usuario)

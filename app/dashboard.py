@@ -217,7 +217,7 @@ def setup(app, *, odoo, current_user, guard, es_admin, ventas_datos):
     @app.get("/api/dashboard")
     def dashboard(request: Request, refrescar_ya: int = 0):
         u = current_user(request)
-        if not es_admin(u):
+        if not es_admin(u) and "dashboard" not in app.state.modulos_de(u):
             raise HTTPException(403, "El dashboard solo lo ve el administrador")
         viejo = time.time() - cache["t"] > TTL
         if cache["datos"] is None or refrescar_ya:

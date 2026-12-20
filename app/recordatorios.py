@@ -62,6 +62,10 @@ def setup(app, *, data_dir, odoo, current_user, es_admin):
         eur = lambda x: f"{x:,.2f} €".replace(",", "X").replace(".", ",").replace("X", ".")
         hoy = time.strftime("%d/%m")
         partes = [f"☀️ Buenos días · resumen del {hoy}"]
+        try:
+            partes += (getattr(app.state, "tareas_resumen", None) or (lambda: []))()
+        except Exception:
+            pass
         cs = correos()
         if cs:
             por = {}

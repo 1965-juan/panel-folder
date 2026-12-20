@@ -83,7 +83,9 @@ def setup(app, *, odoo, current_user, guard, data_dir, es_admin):
 
     @app.get("/api/caja")
     def caja_estado(request: Request):
-        admin(request)
+        u = current_user(request)   # verlo: administrador y quien tenga el dashboard (contabilidad); retirar/anular solo el administrador
+        if not es_admin(u) and "dashboard" not in app.state.modulos_de(u):
+            raise HTTPException(403, "Solo el administrador")
 
         def run():
             with con() as c:

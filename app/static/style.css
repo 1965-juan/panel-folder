@@ -575,3 +575,21 @@ body:not(.yo-ok) .side nav a{visibility:hidden}
 .u-compras .ac-rev{cursor:pointer}.ac-rev.on{background:#1e8e3e;border-color:#1e8e3e;color:#fff}
 tr.ln.revisada td.art{color:#1e6b34}
 .ac-lacc{margin-top:3px;font-size:.82em;display:flex;gap:10px;flex-wrap:wrap}.ac-lacc .lnk{padding:0;color:#5b2d82}
+
+/* Usuario solo lectura (contabilidad): en Ventas, Clientes y Cajas solo se consulta */
+body.ro #drawer .drawer-in button:not(.x), body.ro #drawer .drawer-in select, body.ro #drawer .drawer-in input:not([type=search]),
+body.ro #drawer .drawer-in textarea, body.ro #v-ventas .card [data-pedir], body.ro #v-ventas .card input,
+body.ro #v-cl button:not(.lnk), body.ro .cj-out, body.ro .cj-in, body.ro #v-cj [data-an] { display: none !important; }
+body.ro #v-ventas .card [title^="Grupo Gimeno"] { pointer-events: none; }
+.tk-t { border-left: 5px solid #4A2991; background: #fff; border-radius: 10px; padding: 12px 14px; margin: 10px 0; box-shadow: 0 1px 3px #0001; }
+.tk-t.hecha { border-left-color: #2e7d32; opacity: .75; }
+.tk-t.vencida { border-left-color: #b00020; }
+.tk-t.nuevo { box-shadow: 0 0 0 2px #f39200; }
+.tk-h { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; font-size: 13px; color: #666; }
+.tk-x { white-space: pre-wrap; margin: 6px 0; font-size: 15px; }
+.tk-m { white-space: pre-wrap; background: #f4f1fa; border-radius: 8px; padding: 7px 10px; margin: 5px 0 5px 18px; font-size: 14px; }
+.tk-m.yo { background: #eef7ee; }
+.tk-r { display: flex; gap: 8px; margin-top: 8px; flex-wrap: wrap; }
+.tk-r textarea { flex: 1; min-width: 220px; min-height: 42px; }
+.tk-new { display: grid; gap: 8px; background: #fff; border-radius: 10px; padding: 12px 14px; max-width: 760px; }
+.tk-new textarea { min-height: 70px; }

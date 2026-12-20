@@ -12,6 +12,7 @@
   <nav>
     <a class="on" href="#ventas" data-v="ventas" data-m="ventas">Ventas</a>
     <a href="#clientes" data-v="clientes" data-m="clientes">Clientes · todo lo comprado</a>
+    <a href="#tareas" data-v="tareas" data-m="tareas">📝 Tareas contabilidad <span class="nb" id="nb-tk" hidden></span></a>
     <a href="#dashboard" data-v="dashboard" data-m="dashboard" hidden>📊 Dashboard</a>
     <a href="#cajas" data-v="cajas" data-m="dashboard" hidden>💶 Cajas de tiendas</a>
     <a href="#correoalm" data-v="correoalm" data-m="correoalm" hidden>Correos sin atender <span class="nb" id="nb-ca" hidden></span></a>
@@ -31,7 +32,7 @@
     <a href="#vencimientos" data-v="vencimientos" data-m="vencimientos">Vencimientos</a>
     <a href="#remesas" data-v="remesas" data-m="facturacion">🏦 Remesas</a>
     <a href="#cruce" data-v="cruce" data-m="facturacion">Cruce de facturas <span class="nb" id="nb-cr" hidden></span></a>
-    <a href="#cuadre" data-v="cuadre" data-m="facturacion">Cuadre imprenta</a>
+    <a href="#cuadre" data-v="cuadre" data-m="cuadre">Cuadre imprenta</a>
     <a href="#factoria" data-v="factoria" data-m="admin">🎨 Factoría Creativa</a>
     <a href="#imprenta" data-v="imprenta" data-m="admin">🖨 Artículos imprenta</a>
     <a href="#dhl" data-v="dhl" data-m="admin">📦 Envíos DHL</a>
@@ -446,6 +447,7 @@
   <section id="v-fm" hidden><div id="fm"></div></section>
   <section id="v-cr" hidden><div id="cr"></div></section>
   <section id="v-cu" hidden><div id="cu"></div></section>
+  <section id="v-tk" hidden><div id="tk"></div></section>
   <section id="v-sg" hidden>
     <div class="sg-top"><div id="sg-est" class="muted"></div><div class="sg-acc"><button class="lnk" id="sg-cbtn">✉️ Cuentas de correo</button><button class="lnk" onclick="sgArchAntes()">🗄️ Archivar lo anterior a…</button><button class="lnk" id="sg-rec">↻ Recalcular</button><button class="ac-go" id="sg-leer">📥 Leer el correo desde…</button></div></div>
     <div id="sg-ctas" class="sg-ctas" hidden><h3>✉️ Cuentas de correo que lee el panel</h3><div id="sg-cl"></div>
@@ -514,6 +516,7 @@
 <script src="/static/dashboard.js"></script>
 <script src="/static/vencimientos.js"></script>
 <script src="/static/remesas.js"></script>
+<script src="/static/tareas.js"></script>
 <script src="/static/cruce.js"></script>
 <script src="/static/etiquetas.js"></script>
 <script src="/static/tablero.js"></script>
