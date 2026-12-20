@@ -621,7 +621,7 @@ r.textContent=x.ok?`Hecho: ${j.documentos} documentos y ${j.fotos} fotos recuper
         if not lineas:
             return "El presupuesto no tiene líneas"
         so = odoo.call("sale.order", "create", [cid], vals_list=[{
-            "partner_id": pid, "company_id": cid, "client_order_ref": q.get("numero") or False,
+            "partner_id": pid, "company_id": cid, "origin": ("Presupuesto panel " + q["numero"]) if q.get("numero") else False,  # nunca en client_order_ref: ahí va la ORD/ref del cliente
             "note": q.get("notas") or False, "order_line": [[0, 0, x] for x in lineas]}])
         so = so[0] if isinstance(so, list) else so
         if confirmar:
