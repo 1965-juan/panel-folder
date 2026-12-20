@@ -112,7 +112,7 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard):
             else:
                 faltan.append(num)
                 with lock, con() as c:
-                    if venc and imp and not c.execute("SELECT 1 FROM manuales WHERE ref_doc=? AND tercero=?", (_norm(num), prov)).fetchone():
+                    if False and venc and imp and not c.execute("SELECT 1 FROM manuales WHERE ref_doc=? AND tercero=?", (_norm(num), prov)).fetchone():
                         c.execute("INSERT INTO manuales (empresa, tipo, concepto, tercero, fecha, importe, nota, usuario, creado, ref_doc, aviso_id) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
                                   (emp, "pagos", f"Factura {num} · ⚠️ falta en Odoo", prov, venc, imp, nota + " · apuntado desde el correo", "correo", time.time(), _norm(num), aid))
         with lock, con() as c:
@@ -226,7 +226,7 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard):
                             "concepto": (m.get("name") or l["move_id"][1]) + (f" · {m['ref']}" if m.get("ref") else ""), "importe": round(imp, 2),
                             "move_id": l["move_id"][0], "tipo_doc": m.get("move_type"), "forma": (m.get("invoice_payment_term_id") or [0, ""])[1],
                             "nota": mk.get("nota") or "", "pagado": False})
-            if tipo == "pagos":   # facturas de proveedor revisadas en el panel y aún en borrador (pendientes de contabilizar), con su vencimiento
+            if False:   # (quitado) borradores: en Vencimientos solo lo validado en contabilidad (pendientes de contabilizar), con su vencimiento
                 try:
                     for m in odoo.search_read("account.move", [("move_type", "in", ["in_invoice", "in_refund"]), ("state", "=", "draft"), ("invoice_date_due", "!=", False),
                                                                ("partner_id", "!=", False), ("company_id", "in", cids)],
@@ -243,6 +243,8 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard):
                 if not incluir_pagados:
                     q += " AND pagado=0"
                 for r in c.execute(q, [tipo] + list(cids)).fetchall():
+                    if r["usuario"] == "correo":   # apuntados solos desde los correos de proveedor: no salen hasta que la factura esté validada
+                        continue
                     out.append({"id": f"m{r['id']}", "origen": "manual", "empresa": r["empresa"], "empresa_n": "", "fecha": r["fecha"], "vence": r["fecha"],
                                 "tercero": r["tercero"] or "", "concepto": r["concepto"], "importe": r["importe"], "nota": r["nota"] or "", "pagado": bool(r["pagado"]),
                                 "grupo": r["grupo"]})

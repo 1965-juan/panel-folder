@@ -8,7 +8,7 @@ async function veOpen() {
   try { VE = await api(`/api/vencimientos?company=${company}&tipo=${VE_T}&hasta=${veFecha(+$('#ve-hasta').value)}&incluir_pagados=${$('#ve-pag').checked ? 1 : 0}`); }
   catch (e) { $('#ve-l').innerHTML = `<p class="err">${escH(e.message)}</p>`; return; }
   vePinta();
-  veFaltan();
+  // (quitado: Juan solo quiere en Vencimientos las facturas ya validadas en contabilidad, no las que llegan por correo)
 }
 // facturas de proveedor llegadas por correo (facturas, recibos, listados) que no están en Odoo
 async function veFaltan() {
