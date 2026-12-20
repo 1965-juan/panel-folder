@@ -709,14 +709,24 @@ def setup(app, *, odoo, current_user, guard, es_admin, data_dir, nombre_usuario)
             for k in range(0, len(qids), 100):
                 odoo.call("stock.quant", "action_apply_inventory", [E], ids=qids[k:k + 100], context=dict(ctx))
             res = {"ajustados": len(cambios), "sin_cambio": len(d["lineas"]) - len(cambios) - len(errores), "errores": errores, "cambios": cambios}
+            # lo ajustado ya está en Odoo: se da por aplicado siempre (si no, al volver a aplicarlo se contaría dos veces);
+            # las líneas con error se arreglan a mano y quedan anotadas en el resultado
             with lock, con() as c:
-                if not errores:
-                    c.execute("UPDATE inventarios SET estado='aplicado', aplicado_por=?, aplicado=?, resultado=? WHERE id=?", (u, time.time(), json.dumps(res, ensure_ascii=False), iid))
-                    c.execute("UPDATE recuentos SET estado='aplicado', aplicado_por=?, aplicado=? WHERE inv_id=?", (u, time.time(), iid))
-                else:
-                    c.execute("UPDATE inventarios SET resultado=? WHERE id=?", (json.dumps(res, ensure_ascii=False), iid))
+                c.execute("UPDATE inventarios SET estado='aplicado', aplicado_por=?, aplicado=?, resultado=? WHERE id=?", (u, time.time(), json.dumps(res, ensure_ascii=False), iid))
+                c.execute("UPDATE recuentos SET estado='aplicado', aplicado_por=?, aplicado=? WHERE inv_id=?", (u, time.time(), iid))
             return res
         return guard(run)
+
+    @app.post("/api/inv/inventario/{iid}/dar_aplicado")
+    async def inv_dar_aplicado(iid: int, request: Request):
+        """Solo admin: marca como aplicado un inventario que ya se volcó en Odoo (sin volver a tocar el stock)."""
+        u = current_user(request)
+        if not es_admin(u):
+            raise HTTPException(403, "Solo el administrador")
+        with lock, con() as c:
+            c.execute("UPDATE inventarios SET estado='aplicado', aplicado_por=?, aplicado=? WHERE id=? AND estado='abierto'", (u, time.time(), iid))
+            c.execute("UPDATE recuentos SET estado='aplicado', aplicado_por=?, aplicado=? WHERE inv_id=?", (u, time.time(), iid))
+        return {"ok": True}
 
     @app.post("/api/inv/linea/{lid}/crear_articulo")
     async def crear_articulo(lid: int, request: Request):
@@ -872,8 +882,8 @@ def setup(app, *, odoo, current_user, guard, es_admin, data_dir, nombre_usuario)
                 a["lote"] += q["quantity"]
             pids = list(arts)
             if pids:
-                for k in DESTINOS:
-                    for q in odoo.search_read("stock.quant", [("product_id", "in", pids), ("location_id", "child_of", UBIC[k]["loc"])], ["product_id", "quantity"], [1], limit=50000):
+                for k in DESTINOS + ["VP"]:
+                    for q in odoo.search_read("stock.quant", [("product_id", "in", pids), ("location_id", "child_of", UBIC[k]["loc"])], ["product_id", "quantity"], [UBIC[k]["empresa"]], limit=50000):
                         arts[q["product_id"][0]][k] = arts[q["product_id"][0]].get(k, 0) + q["quantity"]
                 for p in odoo.search_read("product.product", [("id", "in", pids)], ["default_code", "list_price", "standard_price"], [1], limit=20000):
                     arts[p["id"]].update(ref=p.get("default_code") or "", pvp=p.get("list_price") or 0, coste=p.get("standard_price") or 0)
