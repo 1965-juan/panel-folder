@@ -16,6 +16,9 @@ from fastapi import Request, HTTPException
 TODAS = [1, 2, 3, 4, 5]
 
 
+DESDE = "2026-12-20"
+
+
 def setup(app, *, data_dir: Path, odoo, current_user, scope, guard):
     db = data_dir / "vencimientos.db"
     lock = threading.Lock()
@@ -251,7 +254,8 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard):
             emp = {c["id"]: c["name"].split()[0] for c in odoo.search_read("res.company", [("id", "in", cids)], ["name"], company_ids=cids)}
             for e in out:
                 e["empresa_n"] = e["empresa_n"] or emp.get(e["empresa"], "")
-            out = [e for e in out if (e["fecha"] or "9999") <= hasta or (e["fecha"] or "") < dt.date.today().isoformat()]
+            # Juan empieza de cero el 20/12/2026: lo que venció antes no sale (lo que venza a partir de ahí sí, aunque se pase)
+            out = [e for e in out if (e["vence"] or e["fecha"] or "9999") >= DESDE and ((e["fecha"] or "9999") <= hasta or (e["fecha"] or "") < dt.date.today().isoformat())]
             out.sort(key=lambda e: (e["fecha"] or "9999", -e["importe"]))
             return {"vencimientos": out, "empresas": [{"id": k, "nombre": v} for k, v in emp.items()], "hoy": dt.date.today().isoformat()}
         return guard(run)
