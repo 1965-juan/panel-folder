@@ -112,7 +112,7 @@ td input{width:70px;padding:6px;text-align:right}
 
   <!-- lote provisional: repartir -->
   <section id="v-lote" hidden>
-    <div class="card"><h2>📦 Repartir el lote provisional</h2><p class="muted">Pon cuántas unidades van a cada sitio. Lo que no repartas se queda en el lote. En verde, lo que ya hay en cada sitio (TL solo se ve: a Logipaper se le pasa con pedido entre empresas).</p>
+    <div class="card"><h2>📦 Repartir el lote provisional</h2><p class="muted">Pon cuántas unidades van a cada sitio. Lo que no repartas se queda en el lote. En verde, lo que ya hay en cada sitio (el lote es de Logipaper: lo que va a Almacén, T1 o T2 se hace venta Logipaper → Distriplus a coste + 5 %).</p>
       <input id="lt-q" placeholder="Filtrar por nombre o referencia"></div>
     <div class="card" style="overflow-x:auto"><div id="lt-body"><p class="muted">Cargando…</p></div></div>
     <button class="big" id="lt-ok">✅ Repartir lo marcado</button>
@@ -252,7 +252,7 @@ async function verLote() {
 function pintaLote() {
   const q = ($('#lt-q').value || '').toLowerCase(), D = LT.destinos;
   const L = LT.lineas.filter(l => !q || (l.nombre + ' ' + (l.ref || '')).toLowerCase().includes(q));
-  const S = [...D.map(x => x.codigo), 'VP'], SN = { AC: 'Almacén', T1: 'T1', T2: 'T2', VP: 'TL' };
+  const S = D.map(x => x.codigo), SN = { AC: 'Almacén', T1: 'T1', T2: 'T2', VP: 'TL' };
   const st = (l, k) => { const v = l[k] || 0; return `<td class="n" style="background:${v > 0 ? '#eef8ee' : '#fafafa'};color:${v > 0 ? '#1b5e20' : '#aaa'};font-weight:${v > 0 ? 700 : 400}">${num(v)}</td>`; };
   $('#lt-body').innerHTML = LT.lineas.length ? `<table><thead><tr><th rowspan="2">Artículo</th><th class="n" rowspan="2">En lote</th><th colspan="${S.length}" style="text-align:center;background:#eef8ee">Stock que ya hay</th><th colspan="${D.length}" style="text-align:center;background:#fff6d8">Llevar a</th></tr>
     <tr>${S.map(k => `<th class="n" style="background:#eef8ee">${SN[k]}</th>`).join('')}${D.map(x => `<th class="n" style="background:#fff6d8">${SN[x.codigo] || escH(x.codigo)}</th>`).join('')}</tr></thead><tbody>

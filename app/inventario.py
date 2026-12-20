@@ -22,11 +22,11 @@ UBIC = {
     "T2": {"nombre": "Tienda 2", "empresa": 1, "loc": 40},
     "VP": {"nombre": "Logipaper (Tienda Logipaper / VP)", "empresa": 4, "loc": 46},
     # almacén provisional (Distriplus) para material que entra sin saber aún a qué tienda va: no es de ninguna tienda ni del almacén central
-    "LOTE": {"nombre": "Lote provisional (sin repartir)", "empresa": 1, "loc": None},
+    "LOTE": {"nombre": "Lote provisional (sin repartir)", "empresa": 4, "loc": None},   # lo pagó Logipaper: VP/Lote provisional
 }
 # usuario del panel -> ubicaciones que puede contar (el resto de usuarios con el módulo: todas)
 POR_USUARIO = {"almacen": ["AC", "LOTE"], "tienda1": ["T1"], "tienda2": ["T2"], "tiendalogipaper": ["VP", "LOTE"]}
-LOTE_BARCODE = "LOTE-PROVISIONAL"
+LOTE_BARCODE = "LOTE-PROVISIONAL-LOGI"
 
 
 def setup(app, *, odoo, current_user, guard, es_admin, data_dir, nombre_usuario):
@@ -110,14 +110,14 @@ def setup(app, *, odoo, current_user, guard, es_admin, data_dir, nombre_usuario)
             pass
 
     def lote_loc():
-        """La ubicación del lote provisional en Odoo (AC/Lote provisional, al lado de AC/Stock, fuera de él). Se crea la primera vez."""
+        """La ubicación del lote provisional en Odoo: VP/Lote provisional (Logipaper, al lado de VP/Stock, fuera de él). Se crea la primera vez."""
         if UBIC["LOTE"]["loc"]:
             return UBIC["LOTE"]["loc"]
-        x = odoo.search_read("stock.location", [("barcode", "=", LOTE_BARCODE)], ["id"], [1], limit=1)
+        x = odoo.search_read("stock.location", [("barcode", "=", LOTE_BARCODE)], ["id"], [4], limit=1)
         if not x:
-            padre = odoo.search_read("stock.location", [("id", "=", UBIC["AC"]["loc"])], ["location_id"], [1], limit=1)[0]["location_id"][0]
-            nid = odoo.call("stock.location", "create", [1], vals_list=[{"name": "Lote provisional", "location_id": padre, "usage": "internal",
-                                                                          "company_id": 1, "barcode": LOTE_BARCODE}])
+            padre = odoo.search_read("stock.location", [("id", "=", UBIC["VP"]["loc"])], ["location_id"], [4], limit=1)[0]["location_id"][0]
+            nid = odoo.call("stock.location", "create", [4], vals_list=[{"name": "Lote provisional", "location_id": padre, "usage": "internal",
+                                                                          "company_id": 4, "barcode": LOTE_BARCODE}])
             x = [{"id": nid[0] if isinstance(nid, list) else nid}]
         UBIC["LOTE"]["loc"] = x[0]["id"]
         return UBIC["LOTE"]["loc"]
@@ -139,7 +139,7 @@ def setup(app, *, odoo, current_user, guard, es_admin, data_dir, nombre_usuario)
             except Exception:
                 pass
         base = {"AC": {"WHSTOCK", "AC-STOCK", "ACSTOCK"}, "T1": {"T1STOCK", "T1-STOCK"}, "T2": {"T2STOCK", "T2-STOCK"}, "VP": {"LOGIPSTOCK", "VP-STOCK", "VPSTOCK"},
-                "LOTE": {LOTE_BARCODE}}[k]
+                "LOTE": {LOTE_BARCODE, "LOTE-PROVISIONAL"}}[k]
         b = etq["m"].get(UBIC[k]["loc"])
         return base | ({b} if b else set())
 
@@ -865,7 +865,7 @@ def setup(app, *, odoo, current_user, guard, es_admin, data_dir, nombre_usuario)
         return guard(run)
 
     # ---------- lote provisional: lo que hay sin repartir y repartirlo a almacén / tiendas ----------
-    DESTINOS = ["AC", "T1", "T2"]   # Distriplus (Logipaper es otra empresa: se le pasa con pedido entre empresas)
+    DESTINOS = ["AC", "T1", "T2", "VP"]   # VP = Tienda Logipaper (traspaso dentro de Logipaper); AC/T1/T2 = venta Logipaper → Distriplus a coste + 5 %
 
     @app.get("/api/inv/lote")
     def lote_ver(request: Request):
@@ -875,17 +875,17 @@ def setup(app, *, odoo, current_user, guard, es_admin, data_dir, nombre_usuario)
 
         def run():
             L = lote_loc()
-            qs = odoo.search_read("stock.quant", [("location_id", "child_of", L), ("quantity", ">", 0)], ["product_id", "quantity"], [1], limit=20000)
+            qs = odoo.search_read("stock.quant", [("location_id", "child_of", L), ("quantity", ">", 0)], ["product_id", "quantity"], [4], limit=20000)
             arts = {}
             for q in qs:
                 a = arts.setdefault(q["product_id"][0], {"product_id": q["product_id"][0], "nombre": q["product_id"][1], "lote": 0})
                 a["lote"] += q["quantity"]
             pids = list(arts)
             if pids:
-                for k in DESTINOS + ["VP"]:
+                for k in DESTINOS:
                     for q in odoo.search_read("stock.quant", [("product_id", "in", pids), ("location_id", "child_of", UBIC[k]["loc"])], ["product_id", "quantity"], [UBIC[k]["empresa"]], limit=50000):
                         arts[q["product_id"][0]][k] = arts[q["product_id"][0]].get(k, 0) + q["quantity"]
-                for p in odoo.search_read("product.product", [("id", "in", pids)], ["default_code", "list_price", "standard_price"], [1], limit=20000):
+                for p in odoo.search_read("product.product", [("id", "in", pids)], ["default_code", "list_price", "standard_price"], [1], limit=20000):  # coste de Distriplus (el de la última compra)
                     arts[p["id"]].update(ref=p.get("default_code") or "", pvp=p.get("list_price") or 0, coste=p.get("standard_price") or 0)
             return {"destinos": [{"codigo": k, "nombre": UBIC[k]["nombre"]} for k in DESTINOS], "admin": es_admin(u),
                     "lineas": sorted(arts.values(), key=lambda a: a["nombre"].lower())}
@@ -893,16 +893,43 @@ def setup(app, *, odoo, current_user, guard, es_admin, data_dir, nombre_usuario)
 
     @app.post("/api/inv/lote/repartir")
     async def lote_repartir(request: Request):
-        """Solo admin: {reparto: [{product_id, AC: n, T1: n, T2: n}]} → un traspaso interno validado por destino desde el lote."""
+        """Solo admin: {reparto: [{product_id, AC: n, T1: n, T2: n, VP: n}]}. El lote es de Logipaper (lo pagó ella):
+        - a Tienda Logipaper (VP): traspaso interno de Logipaper, del lote a VP/Stock;
+        - a Almacén / T1 / T2: venta de Logipaper a Distriplus a coste + 5 % (sale del lote), Odoo crea la compra espejo de Distriplus,
+          se recibe en el almacén central y lo de T1/T2 sigue con un traspaso de Distriplus a cada tienda. Todo validado."""
+        import time as _t
         u = current_user(request)
         if not es_admin(u):
             raise HTTPException(403, "Solo el administrador reparte el lote")
         b = await request.json()
+        LOGI, DIS = 4, 1
+
+        def validar(pk, emp, origen=None):
+            if origen:
+                odoo.call("stock.picking", "write", [emp], ids=[pk], vals={"location_id": origen})
+                for m in odoo.search_read("stock.move", [("picking_id", "=", pk)], ["id"], [emp], limit=5000):
+                    odoo.call("stock.move", "write", [emp], ids=[m["id"]], vals={"location_id": origen})
+            odoo.call("stock.picking", "action_assign", [emp], ids=[pk])
+            for m in odoo.search_read("stock.move", [("picking_id", "=", pk)], ["id", "product_uom_qty"], [emp], limit=5000):
+                odoo.call("stock.move", "write", [emp], ids=[m["id"]], vals={"quantity": m["product_uom_qty"], "picked": True})
+            odoo.call("stock.picking", "button_validate", [emp], ids=[pk], context={"skip_backorder": True, "skip_sms": True})
+            return odoo.search_read("stock.picking", [("id", "=", pk)], ["name", "state"], [emp], limit=1)[0]
+
+        def traspaso(emp, origen, dest, ls, ref):
+            tipo = odoo.search_read("stock.picking.type", [("code", "=", "internal"), ("company_id", "=", emp)], ["id"], [emp], limit=1)
+            if not tipo:
+                raise HTTPException(500, "No encuentro el tipo de traspaso interno")
+            pk = odoo.call("stock.picking", "create", [emp], vals_list=[{
+                "picking_type_id": tipo[0]["id"], "location_id": origen, "location_dest_id": dest, "origin": ref,
+                "move_ids": [(0, 0, {"product_id": p, "product_uom_qty": q, "location_id": origen, "location_dest_id": dest}) for p, q in ls]}])
+            pk = pk[0] if isinstance(pk, list) else pk
+            odoo.call("stock.picking", "action_confirm", [emp], ids=[pk])
+            return validar(pk, emp)
 
         def run():
             L = lote_loc()
             hay = {}
-            for q in odoo.search_read("stock.quant", [("location_id", "child_of", L), ("quantity", ">", 0)], ["product_id", "quantity"], [1], limit=20000):
+            for q in odoo.search_read("stock.quant", [("location_id", "child_of", L), ("quantity", ">", 0)], ["product_id", "quantity"], [LOGI], limit=20000):
                 hay[q["product_id"][0]] = hay.get(q["product_id"][0], 0) + q["quantity"]
             por_dest = {k: [] for k in DESTINOS}
             for r in b.get("reparto") or []:
@@ -916,25 +943,41 @@ def setup(app, *, odoo, current_user, guard, es_admin, data_dir, nombre_usuario)
                     q = float(r.get(k) or 0)
                     if q > 0:
                         por_dest[k].append((pid, q))
-            tipo = odoo.search_read("stock.picking.type", [("code", "=", "internal"), ("company_id", "=", 1)], ["id"], [1], limit=1)
-            if not tipo:
-                raise HTTPException(500, "No encuentro el tipo de operación de traspaso interno en Distriplus")
             hechos = []
-            for k, ls in por_dest.items():
-                if not ls:
-                    continue
-                dest = UBIC[k]["loc"]
-                pid_ = odoo.call("stock.picking", "create", [1], vals_list=[{
-                    "picking_type_id": tipo[0]["id"], "location_id": L, "location_dest_id": dest, "origin": "Reparto lote provisional",
-                    "move_ids": [(0, 0, {"product_id": p, "product_uom_qty": q, "location_id": L, "location_dest_id": dest}) for p, q in ls]}])
-                pk = pid_[0] if isinstance(pid_, list) else pid_
-                odoo.call("stock.picking", "action_confirm", [1], ids=[pk])
-                odoo.call("stock.picking", "action_assign", [1], ids=[pk])
-                for m in odoo.search_read("stock.move", [("picking_id", "=", pk)], ["id", "product_uom_qty"], [1], limit=5000):
-                    odoo.call("stock.move", "write", [1], ids=[m["id"]], vals={"quantity": m["product_uom_qty"], "picked": True})
-                odoo.call("stock.picking", "button_validate", [1], ids=[pk], context={"skip_backorder": True, "skip_sms": True})
-                nm = odoo.search_read("stock.picking", [("id", "=", pk)], ["name", "state"], [1], limit=1)[0]
-                hechos.append({"destino": UBIC[k]["nombre"], "albaran": nm["name"], "estado": nm["state"], "articulos": len(ls)})
+            if por_dest["VP"]:
+                nm = traspaso(LOGI, L, UBIC["VP"]["loc"], por_dest["VP"], "Reparto lote provisional")
+                hechos.append({"destino": UBIC["VP"]["nombre"], "albaran": nm["name"], "estado": nm["state"], "articulos": len(por_dest["VP"])})
+            dis = {}
+            for k in ("AC", "T1", "T2"):
+                for p, q in por_dest[k]:
+                    dis[p] = dis.get(p, 0) + q
+            if dis:
+                coste = {p["id"]: p.get("standard_price") or 0 for p in odoo.search_read("product.product", [("id", "in", list(dis))], ["standard_price"], [DIS], limit=5000)}
+                dis_partner = odoo.search_read("res.company", [("id", "=", DIS)], ["partner_id"], TODAS)[0]["partner_id"][0]
+                so = odoo.call("sale.order", "create", [LOGI], vals_list=[{"partner_id": dis_partner, "company_id": LOGI, "client_order_ref": "Reparto lote provisional",
+                                                                           "order_line": [[0, 0, {"product_id": p, "product_uom_qty": q, "price_unit": round(coste.get(p, 0) * 1.05, 4)}] for p, q in dis.items()]}])
+                so = so[0] if isinstance(so, list) else so
+                odoo.call("sale.order", "action_confirm", [LOGI], ids=[so])
+                nso = odoo.search_read("sale.order", [("id", "=", so)], ["name", "picking_ids", "amount_untaxed"], [LOGI], limit=1)[0]
+                for pk in nso["picking_ids"]:
+                    validar(pk, LOGI, origen=L)
+                po = []
+                for _ in range(8):   # la compra espejo de Distriplus la crea Odoo al confirmar la venta
+                    po = odoo.search_read("purchase.order", [("origin", "=", nso["name"]), ("company_id", "=", DIS)], ["name", "picking_ids"], [DIS], limit=1)
+                    if po:
+                        break
+                    _t.sleep(1)
+                if po:
+                    for pk in po[0]["picking_ids"]:
+                        validar(pk, DIS)
+                hechos.append({"destino": "Venta Logipaper → Distriplus (coste + 5 %)", "albaran": nso["name"] + (f" · compra {po[0]['name']}" if po else " · ⚠️ falta la compra espejo"),
+                               "estado": "done" if po else "revisar", "articulos": len(dis), "importe": nso["amount_untaxed"]})
+                if por_dest["AC"]:
+                    hechos.append({"destino": UBIC["AC"]["nombre"], "albaran": "(entra con la compra)", "estado": "done", "articulos": len(por_dest["AC"])})
+                for k in ("T1", "T2"):
+                    if por_dest[k] and po:
+                        nm = traspaso(DIS, UBIC["AC"]["loc"], UBIC[k]["loc"], por_dest[k], f"Reparto lote provisional ({nso['name']})")
+                        hechos.append({"destino": UBIC[k]["nombre"], "albaran": nm["name"], "estado": nm["state"], "articulos": len(por_dest[k])})
             return {"ok": True, "traspasos": hechos}
         return guard(run)
 
