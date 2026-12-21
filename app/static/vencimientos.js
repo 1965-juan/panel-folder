@@ -27,9 +27,17 @@ async function veFaltan() {
     try { await jpost(`/api/vencimientos/avisos/${b.dataset.av}/descartar`, { numero: b.dataset.n, borrar_linea: borrar }); veOpen(); } catch (e) { alertBox(e.message); }
   });
 }
+let VE_EMP = 'all';
 function vePinta() {
   const sueltos = VE.vencimientos.filter(v => v.origen === 'odoo' && !/invoice|refund/.test(v.tipo_doc || ''));
-  const L = $('#ve-sue').checked ? VE.vencimientos : VE.vencimientos.filter(v => !sueltos.includes(v)), hoy = VE.hoy, s7 = veFecha(7), s30 = veFecha(30);
+  const L0 = $('#ve-sue').checked ? VE.vencimientos : VE.vencimientos.filter(v => !sueltos.includes(v));
+  // pestañas por empresa, como en facturas
+  const emps = VE.empresas.filter(e => L0.some(v => v.empresa === e.id));
+  if (VE_EMP !== 'all' && !emps.some(e => e.id === VE_EMP)) VE_EMP = 'all';
+  const tot0 = f => L0.filter(f).reduce((a, v) => a + (v.pagado ? 0 : v.importe), 0);
+  $('#ve-emp').innerHTML = emps.length > 1 ? [{ id: 'all', nombre: 'Todas' }, ...emps].map(e => `<button data-e="${e.id}" class="${String(e.id) === String(VE_EMP) ? 'on' : ''}">${escH(e.nombre)} <small>${eur(tot0(v => e.id === 'all' || v.empresa === e.id))}</small></button>`).join('') : '';
+  $('#ve-emp').querySelectorAll('button').forEach(b => b.onclick = () => { VE_EMP = b.dataset.e === 'all' ? 'all' : +b.dataset.e; vePinta(); });
+  const L = VE_EMP === 'all' ? L0 : L0.filter(v => v.empresa === VE_EMP), hoy = VE.hoy, s7 = veFecha(7), s30 = veFecha(30);
   const sum = f => L.filter(f).reduce((a, v) => a + (v.pagado ? 0 : v.importe), 0);
   const ven = sum(v => v.fecha < hoy), d7 = sum(v => v.fecha >= hoy && v.fecha <= s7), d30 = sum(v => v.fecha >= hoy && v.fecha <= s30), tot = sum(() => true);
   const pal = VE_T === 'pagos' ? 'a pagar' : 'a cobrar';
@@ -39,11 +47,11 @@ function vePinta() {
     ${sueltos.length && !$('#ve-sue').checked ? `<p class="muted ve-nota">No se cuentan ${sueltos.length} apuntes sueltos de Odoo (asiento de apertura, pagos o cobros sin conciliar con su factura): ${eur(sueltos.reduce((a, v) => a + v.importe, 0))}. Márcalo arriba para verlos.</p>` : ''}`;
   // agrupar: vencido, y luego por semanas
   const lunes = f => { const d = new Date(f + 'T00:00:00'); d.setDate(d.getDate() - ((d.getDay() + 6) % 7)); return d.toISOString().slice(0, 10); };
-  const grupos = new Map();
+  const bloque = L => { const grupos = new Map();
   L.forEach(v => { const k = !v.fecha ? 'sin' : v.fecha < hoy ? 'vencido' : lunes(v.fecha); if (!grupos.has(k)) grupos.set(k, []); grupos.get(k).push(v); });
   const tit = k => k === 'vencido' ? '⚠️ Vencido' : k === 'sin' ? 'Sin fecha' : `Semana del ${coDate(k)}`;
   const orden = [...grupos.keys()].sort((a, b) => (a === 'vencido' ? '0' : a) < (b === 'vencido' ? '0' : b) ? -1 : 1);
-  $('#ve-l').innerHTML = L.length ? orden.map(k => { const g = grupos.get(k); const t = g.reduce((a, v) => a + (v.pagado ? 0 : v.importe), 0);
+  return orden.map(k => { const g = grupos.get(k); const t = g.reduce((a, v) => a + (v.pagado ? 0 : v.importe), 0);
     return `<div class="ve-g ${k === 'vencido' ? 'mal' : ''}"><div class="ve-gh"><b>${tit(k)}</b><span>${eur(t)}</span></div>
       <table class="co-t ve-t"><tbody>${g.map(v => `<tr class="${v.pagado ? 've-pg' : ''}" data-id="${v.id}"><td>${coDate(v.fecha)}${v.vence && v.vence !== v.fecha ? `<br><small class="muted">vence ${coDate(v.vence)}</small>` : ''}</td>
         <td><span class="bdg">${escH(v.empresa_n)}</span></td><td><b>${escH(v.tercero)}</b><br><small>${escH(v.concepto)}</small>${v.nota ? `<br><small class="muted">📝 ${escH(v.nota)}</small>` : ''}</td>
@@ -51,8 +59,12 @@ function vePinta() {
         <td>${v.origen === 'manual' ? `<span class="bdg b-warn">a mano</span>` : `<span class="bdg">${escH(v.forma || 'Odoo')}</span>`}</td>
         <td class="ve-ac">${v.origen === 'manual'
           ? `<button class="lnk" data-a="pagado">${v.pagado ? '↩ no pagado' : '✓ pagado'}</button><button class="lnk" data-a="editar">editar</button><button class="lnk del" data-a="borrar">borrar</button>`
-          : `<a class="lnk" target="_blank" rel="noopener" href="${ODOO}/odoo/action-account.action_move_${VE_T === 'pagos' ? 'in' : 'out'}_invoice_type/${v.move_id}">abrir</a><button class="lnk" data-a="nota">nota / fecha prevista</button>`}</td></tr>`).join('')}</tbody></table></div>`; }).join('')
-    : `<p class="empty">No hay vencimientos ${pal} en este periodo</p>`;
+          : `<a class="lnk" target="_blank" rel="noopener" href="${ODOO}/odoo/action-account.action_move_${VE_T === 'pagos' ? 'in' : 'out'}_invoice_type/${v.move_id}">abrir</a><button class="lnk" data-a="nota">nota / fecha prevista</button>`}</td></tr>`).join('')}</tbody></table></div>`; }).join(''); };
+  const porEmp = VE_EMP === 'all' && emps.length > 1;
+  $('#ve-l').innerHTML = !L.length ? `<p class="empty">No hay vencimientos ${pal} en este periodo</p>`
+    : porEmp ? emps.map(e => { const Le = L.filter(v => v.empresa === e.id); if (!Le.length) return '';
+        return `<div class="ve-emp-b"><h3 class="ve-emp-h">🏢 ${escH(e.nombre)} <span>${eur(Le.reduce((a, v) => a + (v.pagado ? 0 : v.importe), 0))}</span></h3>${bloque(Le)}</div>`; }).join('')
+    : bloque(L);
   $('#ve-l').querySelectorAll('[data-a]').forEach(b => b.onclick = () => veAccion(b.dataset.a, L.find(v => v.id === b.closest('tr').dataset.id)));
 }
 async function veAccion(a, v) {
