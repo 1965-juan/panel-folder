@@ -1872,6 +1872,31 @@ th{{background:#f6f1fb}}tr.mal td{{background:#fdecea}}ul{{margin:4px 0;padding-
                 out += f"<h3>{tit} ({len(ls)})</h3><div class='svg'>" + "".join(tarjeta(x) for x in ls) + "</div>"
         return out
 
+    @app.post("/api/compras/pvp")
+    async def cambiar_pvp(request: Request):
+        """Subir el PVP (sin IVA) de un artículo cuando el margen no llega al 30 %. Solo administración y almacén."""
+        u_, _ = ctx(request, "all")
+        if not (es_admin(u_) or u_ == "almacen"):
+            raise HTTPException(403, "Solo administración o almacén pueden cambiar el PVP")
+        b = await request.json()
+        pid, pvp = int(b["product_id"]), round(float(b["pvp"]), 4)
+        if pvp <= 0:
+            raise HTTPException(400, "PVP no válido")
+        def run():
+            pp = odoo.search_read("product.product", [("id", "=", pid)], ["product_tmpl_id", "list_price", "display_name"], TODAS)
+            if not pp:
+                raise HTTPException(404, "Artículo no encontrado")
+            antes = pp[0]["list_price"]
+            tid = pp[0]["product_tmpl_id"][0]
+            odoo.call("product.template", "write", TODAS, ids=[tid], vals={"list_price": pvp})
+            try:
+                odoo.call("product.template", "message_post", TODAS, ids=[tid], body=f"PVP cambiado desde el panel ({u_}): {antes:.2f} → {pvp:.2f} € (margen mínimo 30 %)",
+                          message_type="comment", subtype_xmlid="mail.mt_note")
+            except Exception:
+                pass
+            return {"ok": True, "antes": antes, "pvp": pvp, "articulo": pp[0]["display_name"]}
+        return guard(run)
+
     @app.post("/api/compras/recibir")
     async def recibir(request: Request, company: str = "all"):
         u_rec, cids = ctx(request, company)

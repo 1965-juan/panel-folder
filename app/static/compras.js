@@ -180,7 +180,7 @@ async function coPasar(did, opts = {}) {
         <td><input type="number" step="any" min="0" data-i="${i}" data-k="precio" value="${l.precio}"></td>
         <td>${l.descuento ? l.descuento + '%' : ''}</td>
         <td>${l.product_id ? `${escH(l.producto)} <small class="muted">(${escH(l.como || '')})</small>` : ''} <a href="#" data-cam="${i}">${l.product_id ? 'cambiar' : '🔎 buscar'}</a>
-          ${l.product_id && l.margen !== undefined ? `<br><small style="${l.margen_bajo ? 'color:#b00020;font-weight:600' : 'color:#1e7a3c'}" title="PVP del artículo sin IVA frente a este precio de compra. Mínimo 30 % salvo catálogo Folder">${l.margen_bajo ? '⚠️ ' : ''}PVP ${eu(l.pvp)} · margen ${l.margen == null ? '—' : l.margen + ' %'}${l.cat_folder ? ' · catálogo Folder' : ''}${l.margen_bajo ? ` · PVP mínimo ${eu(l.pvp_minimo)}` : ''}</small>` : ''}
+          ${l.product_id && l.margen !== undefined ? `<br><small style="${l.margen_bajo ? 'color:#b00020;font-weight:600' : 'color:#1e7a3c'}" title="PVP del artículo sin IVA frente a este precio de compra. Mínimo 30 % salvo catálogo Folder">${l.margen_bajo ? '⚠️ ' : ''}PVP ${eu(l.pvp)} · margen ${l.margen == null ? '—' : l.margen + ' %'}${l.cat_folder ? ' · catálogo Folder' : ''}${l.margen_bajo ? ` · PVP mínimo ${eu(l.pvp_minimo)} <a href="#" class="pc-pvp" data-i="${i}" title="Cambia el PVP del artículo en Odoo">↑ subir PVP</a>` : ''}</small>` : ''}
           ${!l.product_id && !l.saltar ? ` · <a href="#" class="pc-sal" data-i="${i}">no meter</a>` : ''}
           ${!l.product_id && !l.saltar ? ` · <a href="#" class="pc-crea2" data-i="${i}">${l.crear ? 'no crear' : '＋ es nuevo, crearlo'}</a>` : ''}
           ${l.ia ? `<br><small class="muted">🌐 ${l.ia.error ? 'web: ' + escH(l.ia.error) : escH([l.ia.nombre, l.ia.ean && 'EAN ' + l.ia.ean, l.ia.nota].filter(Boolean).join(' · '))}${l.ia.url_ficha ? ` <a target="_blank" rel="noopener" href="${escH(l.ia.url_ficha)}">ficha</a>` : ''}</small>` : ''}${l.saltar ? ` · <a href="#" class="pc-sal" data-i="${i}">meter</a>` : ''}
@@ -200,6 +200,12 @@ async function coPasar(did, opts = {}) {
     $('#pc-cprov').onclick = e => { e.preventDefault(); $('#pc-bprov').hidden = false; $('#pc-qprov').focus(); };
     const sel = $('#pc-po'); if (sel) sel.onchange = () => coPasar(did, { pedido: +sel.value, partner_id: prov.id });
     db.querySelectorAll('input[data-k]').forEach(inp => inp.onchange = () => { L[inp.dataset.i][inp.dataset.k] = parseFloat(inp.value) || 0; pinta(); });
+    db.querySelectorAll('.pc-pvp').forEach(a => a.onclick = async e => { e.preventDefault(); const l = L[a.dataset.i];
+      const v = prompt(`Nuevo PVP sin IVA de «${l.producto}»\n(ahora ${eu(l.pvp)}; compra ${eu(l.precio)}; mínimo con 30 %: ${eu(l.pvp_minimo)})`, String(l.pvp_minimo).replace('.', ','));
+      if (v === null) return; const n = parseFloat(v.replace(',', '.')); if (!(n > 0)) return alertBox('Precio no válido');
+      try { await jpost('/api/compras/pvp', { product_id: l.product_id, pvp: n }); const c = l.precio * (1 - (l.descuento || 0) / 100);
+        l.pvp = n; l.margen = Math.round((n - c) / c * 1000) / 10; l.margen_bajo = l.margen < 30 && !l.cat_folder; pinta(); }
+      catch (err) { alertBox(err.message); } });
     db.querySelectorAll('.pc-sal').forEach(a => a.onclick = e => { e.preventDefault(); const l = L[a.dataset.i]; l.saltar = !l.saltar; pinta(); });
     db.querySelectorAll('.pc-crea2').forEach(a => a.onclick = e => { e.preventDefault(); const l = L[a.dataset.i]; l.crear = !l.crear; pinta(); });
     db.querySelectorAll('[data-cam]').forEach(a => a.onclick = e => {

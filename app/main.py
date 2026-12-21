@@ -1276,8 +1276,8 @@ def api_detalle(request: Request, oid: int, company: str = "all"):
                 p = l["product_id"][0]
                 l["stock"] = [{"donde": nom, "hay": round(stk.get((p, nom), 0), 2)} for nom, emp, loc in _ped.STOCKS if emp in allowed]
                 l["pendiente"] = pend.get(p, [])
-            # margen de cada línea (solo para administración): precio neto frente al coste del artículo; mínimo 30 % salvo catálogo Folder
-            if es_admin(u):
+            # margen de cada línea (administración y almacén): precio neto frente al coste del artículo; mínimo 30 % salvo catálogo Folder
+            if es_admin(u) or u == "almacen":
                 try:
                     emp = so["company_id"][0]
                     cs = {x["id"]: x for x in odoo.search_read("product.product", [("id", "in", pids)], ["standard_price", "product_tmpl_id"], [emp])}
