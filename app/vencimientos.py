@@ -195,6 +195,11 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard):
                 c.execute("DELETE FROM manuales WHERE ref_doc=? AND aviso_id=? AND pagado=0", (_norm(b.get("numero")), aid))
         return {"ok": True}
 
+    def _corto(n):
+        # DISTRIPLUS S.L. -> DISTRIPLUS; FERMASA 2025 / FERMASA INMUEBLES se distinguen
+        p = [w for w in n.replace(",", " ").split() if w.upper().rstrip(".") not in ("S.L", "SL", "S.L.U", "SLU", "SA", "S.A", "CASTELLON", "CASTELLÓN")]
+        return " ".join(p[:2]) if p and p[0].upper() == "FERMASA" else (p[0] if p else n)
+
     def ctx(request, company="all"):
         u = current_user(request)
         cids, _ = scope(u, company)
@@ -224,7 +229,7 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard):
                 imp = -l["amount_residual"] if tipo == "pagos" else l["amount_residual"]
                 f = l.get("date_maturity") or l.get("date")
                 mk = marcas.get(l["id"], {})
-                out.append({"id": f"o{l['id']}", "aml_id": l["id"], "origen": "odoo", "empresa": l["company_id"][0], "empresa_n": l["company_id"][1].split()[0],
+                out.append({"id": f"o{l['id']}", "aml_id": l["id"], "origen": "odoo", "empresa": l["company_id"][0], "empresa_n": "",
                             "fecha": mk.get("fecha_prevista") or f, "vence": f, "tercero": (l.get("partner_id") or [0, "—"])[1],
                             "concepto": (m.get("name") or l["move_id"][1]) + (f" · {m['ref']}" if m.get("ref") else ""), "importe": round(imp, 2),
                             "move_id": l["move_id"][0], "tipo_doc": m.get("move_type"), "forma": (m.get("invoice_payment_term_id") or [0, ""])[1],
@@ -234,7 +239,7 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard):
                     for m in odoo.search_read("account.move", [("move_type", "in", ["in_invoice", "in_refund"]), ("state", "=", "draft"), ("invoice_date_due", "!=", False),
                                                                ("partner_id", "!=", False), ("company_id", "in", cids)],
                                               ["name", "ref", "partner_id", "invoice_date_due", "amount_total", "company_id", "move_type"], company_ids=cids, limit=500):
-                        out.append({"id": f"b{m['id']}", "origen": "borrador", "empresa": m["company_id"][0], "empresa_n": m["company_id"][1].split()[0],
+                        out.append({"id": f"b{m['id']}", "origen": "borrador", "empresa": m["company_id"][0], "empresa_n": "",
                                     "fecha": m["invoice_date_due"], "vence": m["invoice_date_due"], "tercero": m["partner_id"][1],
                                     "concepto": "Factura " + (m.get("ref") or "sin nº") + " (borrador, falta contabilizar)",
                                     "importe": round(m["amount_total"] * (-1 if m["move_type"] == "in_refund" else 1), 2), "move_id": m["id"],
@@ -251,7 +256,7 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard):
                     out.append({"id": f"m{r['id']}", "origen": "manual", "empresa": r["empresa"], "empresa_n": "", "fecha": r["fecha"], "vence": r["fecha"],
                                 "tercero": r["tercero"] or "", "concepto": r["concepto"], "importe": r["importe"], "nota": r["nota"] or "", "pagado": bool(r["pagado"]),
                                 "grupo": r["grupo"]})
-            emp = {c["id"]: c["name"].split()[0] for c in odoo.search_read("res.company", [("id", "in", cids)], ["name"], company_ids=cids)}
+            emp = {c["id"]: _corto(c["name"]) for c in odoo.search_read("res.company", [("id", "in", cids)], ["name"], company_ids=cids, order="id")}
             for e in out:
                 e["empresa_n"] = e["empresa_n"] or emp.get(e["empresa"], "")
             # Juan empieza de cero el 20/12/2026: lo que venció antes no sale (lo que venza a partir de ahí sí, aunque se pase)

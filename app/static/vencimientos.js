@@ -32,7 +32,7 @@ function vePinta() {
   const sueltos = VE.vencimientos.filter(v => v.origen === 'odoo' && !/invoice|refund/.test(v.tipo_doc || ''));
   const L0 = $('#ve-sue').checked ? VE.vencimientos : VE.vencimientos.filter(v => !sueltos.includes(v));
   // pestañas por empresa, como en facturas
-  const emps = VE.empresas.filter(e => L0.some(v => v.empresa === e.id));
+  const emps = VE.empresas;
   if (VE_EMP !== 'all' && !emps.some(e => e.id === VE_EMP)) VE_EMP = 'all';
   const tot0 = f => L0.filter(f).reduce((a, v) => a + (v.pagado ? 0 : v.importe), 0);
   $('#ve-emp').innerHTML = emps.length > 1 ? [{ id: 'all', nombre: 'Todas' }, ...emps].map(e => `<button data-e="${e.id}" class="${String(e.id) === String(VE_EMP) ? 'on' : ''}">${escH(e.nombre)} <small>${eur(tot0(v => e.id === 'all' || v.empresa === e.id))}</small></button>`).join('') : '';
@@ -62,7 +62,7 @@ function vePinta() {
           : `<a class="lnk" target="_blank" rel="noopener" href="${ODOO}/odoo/action-account.action_move_${VE_T === 'pagos' ? 'in' : 'out'}_invoice_type/${v.move_id}">abrir</a><button class="lnk" data-a="nota">nota / fecha prevista</button>`}</td></tr>`).join('')}</tbody></table></div>`; }).join(''); };
   const porEmp = VE_EMP === 'all' && emps.length > 1;
   $('#ve-l').innerHTML = !L.length ? `<p class="empty">No hay vencimientos ${pal} en este periodo</p>`
-    : porEmp ? emps.map(e => { const Le = L.filter(v => v.empresa === e.id); if (!Le.length) return '';
+    : porEmp ? emps.map(e => { const Le = L.filter(v => v.empresa === e.id); if (!Le.length) return `<div class="ve-emp-b"><h3 class="ve-emp-h">🏢 ${escH(e.nombre)} <span>0,00 €</span></h3><p class="muted">Sin vencimientos en este periodo</p></div>`;
         return `<div class="ve-emp-b"><h3 class="ve-emp-h">🏢 ${escH(e.nombre)} <span>${eur(Le.reduce((a, v) => a + (v.pagado ? 0 : v.importe), 0))}</span></h3>${bloque(Le)}</div>`; }).join('')
     : bloque(L);
   $('#ve-l').querySelectorAll('[data-a]').forEach(b => b.onclick = () => veAccion(b.dataset.a, L.find(v => v.id === b.closest('tr').dataset.id)));
