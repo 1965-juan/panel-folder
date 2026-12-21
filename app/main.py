@@ -71,7 +71,7 @@ TODOS_MODULOS = ["ventas", "seguimiento", "web", "whatsapp", "presupuestos", "ac
 
 # Usuarios «solo lectura» (contabilidad): solo pueden escribir en lo suyo; en el resto del panel solo consultan.
 ESCRIBE_SOLO_LECTURA = ("/api/compras", "/api/facturar", "/api/entre_empresas", "/api/bancos", "/api/vencimientos", "/api/remesas",
-                        "/api/cruce", "/api/fichas", "/api/tareas", "/api/mi_clave", "/api/ver_como")
+                        "/api/cruce", "/api/fichas", "/api/tareas", "/api/mi_clave", "/api/ver_como", "/api/albt/cobros")
 
 
 def solo_lectura(u):

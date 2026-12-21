@@ -57,6 +57,8 @@ def setup(app, *, odoo, current_user, guard, data_dir, es_admin):
             odoo.call("pos.session", "try_cash_in_out", [cid], ids=[s["id"]], **args)
         return s["name"]
 
+    app.state.caja_apuntar = apuntar   # otros módulos (cobros libres en tienda) apuntan entradas de efectivo
+
     def aplicar_pendientes():
         with con() as c:
             ps = [dict(r) for r in c.execute("SELECT * FROM mov WHERE estado='pendiente' ORDER BY id").fetchall()]

@@ -264,35 +264,67 @@ def setup(app, *, odoo, current_user, guard, data_dir, es_admin, tienda_de, nomb
                     c.execute("UPDATE alb SET estado='pendiente', factura=NULL, facturado=NULL, facturado_por=NULL WHERE id=?", (i,))
         return {"ok": True, "n": len(ids)}
 
-    @app.get("/api/albt/buscar_pagar")
-    def buscar_pagar(request: Request, q: str = "", t: str = ""):
-        """Un cliente trae un albarán «a su cuenta» y quiere pagarlo en la tienda: se busca por nº de albarán, ticket o cliente
-        (de cualquier tienda de la misma empresa, también los antiguos)."""
-        u, t = ctx(request, t)
-        q = q.strip()
-        if len(q) < 3:
-            return []
-        emp = TIENDAS[t]["empresa"]
-        like = f"%{q}%"
-        with con() as c:
-            rs = c.execute("""SELECT * FROM alb WHERE estado='pendiente' AND pagado=0 AND empresa=? AND (numero LIKE ? OR ticket LIKE ? OR cliente LIKE ?)
-                              ORDER BY fecha LIMIT 30""", (emp, like, like, like)).fetchall()
-        return [{k: r[k] for k in ("id", "numero", "ticket", "fecha", "cliente", "importe", "tienda")} for r in rs]
+    # ---------- Cobros libres en tienda: un cliente paga algo que no es un ticket de hoy (albarán o factura de días atrás) ----------
+    def cb_con():
+        c = con()
+        c.execute("""CREATE TABLE IF NOT EXISTS cobros (id INTEGER PRIMARY KEY AUTOINCREMENT, tienda TEXT, empresa INTEGER, cuando REAL, usuario TEXT,
+                     cliente TEXT, importe REAL, forma TEXT, concepto TEXT, sesion TEXT, estado TEXT DEFAULT 'pendiente', aplicado_por TEXT, aplicado REAL, nota TEXT)""")
+        return c
 
-    @app.post("/api/albt/cobrado")
-    async def cobrado(request: Request):
-        """{id, t, forma}: la tienda ha cobrado un albarán «a su cuenta» (con «Liquidar cuenta» del cliente en el TPV)."""
+    def cb_admin(u):
+        return es_admin(u) or u == "contabilidad"
+
+    @app.post("/api/albt/cobro_libre")
+    async def cobro_libre(request: Request):
+        """{t, cliente, importe, forma, concepto}: la tienda cobra algo y deja escrito de quién es. En efectivo se apunta como
+        entrada de efectivo en su caja del TPV (así el dinero del cajón tiene dueño); Mayte lo aplica luego a la factura o albarán."""
         b = await request.json()
         u, t = ctx(request, b.get("t") or "")
-        forma = (b.get("forma") or "efectivo")[:30]
-        with lock, con() as c:
-            r = c.execute("SELECT * FROM alb WHERE id=?", (int(b.get("id") or 0),)).fetchone()
-            if not r or r["estado"] != "pendiente" or r["pagado"]:
-                raise HTTPException(404, "Ese albarán no está pendiente de cobro")
-            if r["empresa"] != TIENDAS[t]["empresa"]:
-                raise HTTPException(400, "Ese albarán es de otra empresa: no se cobra en esta tienda")
-            nota = ((r["nota"] or "") + f" · Cobrado en {TIENDAS[t]['nombre']} ({forma}) el {time.strftime('%d/%m/%Y')} por {u}").strip(" ·")
-            c.execute("UPDATE alb SET pagado=1, forma=?, nota=? WHERE id=?", (f"cobrado en tienda ({forma})", nota, r["id"]))
+        cliente = (b.get("cliente") or "").strip()[:120]
+        concepto = (b.get("concepto") or "").strip()[:200]
+        forma = "tarjeta" if b.get("forma") == "tarjeta" else "efectivo"
+        try:
+            imp = round(float(str(b.get("importe") or 0).replace(",", ".")), 2)
+        except ValueError:
+            imp = 0
+        if not cliente or imp <= 0:
+            raise HTTPException(400, "Pon el cliente y el importe")
+        ses = None
+        if forma == "efectivo":
+            f = getattr(app.state, "caja_apuntar", None)
+            if not f:
+                raise HTTPException(500, "No puedo apuntar en la caja ahora mismo")
+            ses = guard(lambda: f({"tienda": t, "tipo": "in", "importe": imp, "motivo": f"Cobro {cliente}: {concepto}"[:120]}))
+            if not ses:
+                raise HTTPException(400, "La caja del TPV está cerrada: ábrela primero y vuelve a darle")
+        with lock, cb_con() as c:
+            c.execute("INSERT INTO cobros (tienda, empresa, cuando, usuario, cliente, importe, forma, concepto, sesion) VALUES (?,?,?,?,?,?,?,?,?)",
+                      (t, TIENDAS[t]["empresa"], time.time(), u, cliente, imp, forma, concepto, ses))
+        return {"ok": True, "sesion": ses}
+
+    @app.get("/api/albt/cobros")
+    def cobros(request: Request, t: str = ""):
+        u, t = ctx(request, t)
+        adm = cb_admin(u)
+        with cb_con() as c:
+            if adm:
+                rs = c.execute("SELECT * FROM cobros WHERE estado='pendiente' OR cuando > ? ORDER BY id DESC", (time.time() - 30 * 86400,)).fetchall()
+            else:
+                rs = c.execute("SELECT * FROM cobros WHERE tienda=? AND cuando > ? ORDER BY id DESC", (t, time.time() - 15 * 86400)).fetchall()
+        return {"admin": adm, "cobros": [fila(r) for r in rs]}
+
+    @app.post("/api/albt/cobros/{cid_}/aplicado")
+    async def cobro_aplicado(cid_: int, request: Request):
+        """Mayte (o administración) lo ha aplicado en contabilidad a su factura o albarán. {nota, deshacer}"""
+        u = current_user(request)
+        if not cb_admin(u):
+            raise HTTPException(403, "Lo marca contabilidad")
+        b = await request.json()
+        with lock, cb_con() as c:
+            if b.get("deshacer"):
+                c.execute("UPDATE cobros SET estado='pendiente', aplicado_por=NULL, aplicado=NULL WHERE id=?", (cid_,))
+            else:
+                c.execute("UPDATE cobros SET estado='aplicado', aplicado_por=?, aplicado=?, nota=? WHERE id=?", (u, time.time(), (b.get("nota") or "")[:200], cid_))
         return {"ok": True}
 
     @app.post("/api/albt/anular")
