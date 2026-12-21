@@ -244,7 +244,7 @@ def setup(app, *, odoo, current_user, guard, data_dir, es_admin, tienda_de, nomb
                 rs = c.execute("SELECT * FROM alb WHERE estado='pendiente' ORDER BY cliente, fecha").fetchall()
             else:
                 desde = (dt.date.today() - dt.timedelta(days=30)).isoformat()
-                rs = c.execute("SELECT * FROM alb WHERE tienda=? AND (estado='pendiente' OR fecha>=?) ORDER BY fecha DESC", (t, desde)).fetchall()
+                rs = c.execute("SELECT * FROM alb WHERE tienda=? AND COALESCE(origen,'')<>'recuperado' AND (estado='pendiente' OR fecha>=?) ORDER BY fecha DESC", (t, desde)).fetchall()   # los tickets antiguos recuperados solo los ve administración
         return {"admin": bool(es_admin(u) or u == "contabilidad"), "albaranes": [fila(r) for r in rs]}
 
     @app.post("/api/albt/facturado")
