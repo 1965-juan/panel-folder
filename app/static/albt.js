@@ -15,12 +15,33 @@ async function albOpen() {
     <b>¿Quiere la factura ya?</b> Si ha pagado, pulsa <b>«🧾 Factura ahora»</b> en su albarán de esta lista: sale la factura para imprimir o mandar por email. Si va a su cuenta, se le factura a final de mes.<br>
     <b>Si el ticket ya está hecho</b> y luego te piden albarán: pulsa el botón y búscalo.</p>
     <button class="ac-go" id="alb-nuevo">➕ Pasar un ticket ya hecho a albarán</button>
+    <button class="btn ghost" id="alb-pagar">💶 Un cliente trae un albarán para pagarlo</button>
+    <div id="alb-pg" class="ti-paso" hidden><b>Escribe el nº de albarán</b> <small class="muted">(o el nº de ticket o el nombre del cliente)</small>
+      <div class="ti-bus"><input id="alb-pq" type="search" placeholder="Ej. ALBT1-26 0012" autocomplete="off"></div><div id="alb-pl"></div></div>
     <div id="alb-paso" class="ti-paso" hidden></div>
     ${pend.length ? `<table class="co-t ti-t" style="margin-top:8px"><thead><tr><th>Albarán</th><th>Cliente</th><th>Fecha</th><th class="num">Importe</th><th>Pago</th><th></th><th></th></tr></thead><tbody>${pend.map(fila).join('')}</tbody></table>`
       : '<p class="muted">No hay albaranes pendientes de facturar.</p>'}
     ${hechos.length ? `<details><summary class="muted">Ya facturados (últimos)</summary><table class="co-t ti-t"><tbody>${hechos.map(fila).join('')}</tbody></table></details>` : ''}
     ${R.admin ? '<p><a class="lnk" href="#fmes">📋 Administración: facturar fin de mes (todas las tiendas)</a></p>' : ''}`;
   $('#alb-nuevo').onclick = albPaso;
+  $('#alb-pagar').onclick = () => { const P = $('#alb-pg'); P.hidden = !P.hidden; if (!P.hidden) $('#alb-pq').focus(); };
+  let tp; $('#alb-pq').oninput = e => { clearTimeout(tp); const q = e.target.value.trim(); tp = setTimeout(async () => {
+    const box = $('#alb-pl'); if (q.length < 3) { box.innerHTML = ''; return; }
+    try {
+      const r = await api(`/api/albt/buscar_pagar?t=${t}&q=${encodeURIComponent(q)}`);
+      box.innerHTML = r.length ? `<table class="co-t ti-t"><tbody>${r.map(a => `<tr><td><b>${escH(a.numero)}</b><br><small class="muted">${escH(a.ticket)}</small></td><td>${escH(a.cliente)}</td>
+        <td>${escH((a.fecha || '').slice(0, 10))}</td><td class="num"><b>${eur(a.importe)}</b></td>
+        <td><select data-fp="${a.id}"><option value="efectivo">Efectivo</option><option value="tarjeta">Tarjeta</option></select> <button class="btn" data-pg="${a.id}">Cobrado</button></td></tr>`).join('')}</tbody></table>
+        <p class="muted ti-ay">Cóbralo en el TPV: elige el <b>cliente</b> y usa <b>«Liquidar cuenta»</b> por ese importe. Después pulsa <b>«Cobrado»</b> aquí.</p>`
+        : '<p class="muted">No encuentro ningún albarán pendiente de pagar con eso.</p>';
+      box.querySelectorAll('[data-pg]').forEach(b => b.onclick = async () => {
+        if (!confirm('¿Ya lo has cobrado en el TPV con «Liquidar cuenta»?')) return;
+        b.disabled = true;
+        try { await jpost('/api/albt/cobrado', { id: +b.dataset.pg, t, forma: box.querySelector(`[data-fp="${b.dataset.pg}"]`).value }); alertBox('✅ Albarán marcado como cobrado'); albOpen(); }
+        catch (e) { alertBox(e.message); b.disabled = false; }
+      });
+    } catch (e) { box.innerHTML = `<p class="err">${escH(e.message)}</p>`; }
+  }, 350); };
   B.querySelectorAll('[data-mail]').forEach(b => b.onclick = async () => {
     const para = prompt(`Enviar el albarán ${b.dataset.n} al cliente por email (sale desde info@foldercastellon.es con el PDF).\n\nEmail del cliente:`, '');
     if (!para) return;

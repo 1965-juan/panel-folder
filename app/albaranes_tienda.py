@@ -264,6 +264,37 @@ def setup(app, *, odoo, current_user, guard, data_dir, es_admin, tienda_de, nomb
                     c.execute("UPDATE alb SET estado='pendiente', factura=NULL, facturado=NULL, facturado_por=NULL WHERE id=?", (i,))
         return {"ok": True, "n": len(ids)}
 
+    @app.get("/api/albt/buscar_pagar")
+    def buscar_pagar(request: Request, q: str = "", t: str = ""):
+        """Un cliente trae un albarán «a su cuenta» y quiere pagarlo en la tienda: se busca por nº de albarán, ticket o cliente
+        (de cualquier tienda de la misma empresa, también los antiguos)."""
+        u, t = ctx(request, t)
+        q = q.strip()
+        if len(q) < 3:
+            return []
+        emp = TIENDAS[t]["empresa"]
+        like = f"%{q}%"
+        with con() as c:
+            rs = c.execute("""SELECT * FROM alb WHERE estado='pendiente' AND pagado=0 AND empresa=? AND (numero LIKE ? OR ticket LIKE ? OR cliente LIKE ?)
+                              ORDER BY fecha LIMIT 30""", (emp, like, like, like)).fetchall()
+        return [{k: r[k] for k in ("id", "numero", "ticket", "fecha", "cliente", "importe", "tienda")} for r in rs]
+
+    @app.post("/api/albt/cobrado")
+    async def cobrado(request: Request):
+        """{id, t, forma}: la tienda ha cobrado un albarán «a su cuenta» (con «Liquidar cuenta» del cliente en el TPV)."""
+        b = await request.json()
+        u, t = ctx(request, b.get("t") or "")
+        forma = (b.get("forma") or "efectivo")[:30]
+        with lock, con() as c:
+            r = c.execute("SELECT * FROM alb WHERE id=?", (int(b.get("id") or 0),)).fetchone()
+            if not r or r["estado"] != "pendiente" or r["pagado"]:
+                raise HTTPException(404, "Ese albarán no está pendiente de cobro")
+            if r["empresa"] != TIENDAS[t]["empresa"]:
+                raise HTTPException(400, "Ese albarán es de otra empresa: no se cobra en esta tienda")
+            nota = ((r["nota"] or "") + f" · Cobrado en {TIENDAS[t]['nombre']} ({forma}) el {time.strftime('%d/%m/%Y')} por {u}").strip(" ·")
+            c.execute("UPDATE alb SET pagado=1, forma=?, nota=? WHERE id=?", (f"cobrado en tienda ({forma})", nota, r["id"]))
+        return {"ok": True}
+
     @app.post("/api/albt/anular")
     async def anular(request: Request):
         """{id}: se quita el albarán (el ticket vuelve a ser un ticket normal). La tienda solo los suyos y sin facturar."""
