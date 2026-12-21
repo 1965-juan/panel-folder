@@ -740,8 +740,47 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard, es_admin, de
     def _tokens(t):
         return set(w for w in re.findall(r"[a-z0-9]+", (t or "").lower()) if len(w) >= 2)
 
+    def _casar_con_pedido(l, partner_id, cids, po_lines):
+        """Primero contra lo pedido: si el EAN (o cualquiera de sus códigos de barras), nuestra referencia o el código del proveedor
+        es el de un artículo del pedido, es ese artículo (aunque el EAN del documento sea otro: luego se le añade a su ficha)."""
+        pids = list({pl["product_id"][0] for pl in po_lines if pl.get("product_id")})
+        if not pids:
+            return None
+        ref = re.sub(r"^0+", "", str(l.get("ref") or "").strip()).lower()
+        ean = re.sub(r"\D", "", str(l.get("ean") or "")).lstrip("0")
+        if not ref and len(ean) < 7:
+            return None
+        pp = odoo.search_read("product.product", [("id", "in", pids)], ["display_name", "default_code", "barcode", "product_tmpl_id"], company_ids=cids)
+        bcs = {}
+        try:
+            for b in odoo.search_read("product.barcode", [("product_id", "in", pids)], ["name", "product_id"], company_ids=cids):
+                bcs.setdefault(b["product_id"][0], set()).add(re.sub(r"\D", "", b["name"] or "").lstrip("0"))
+        except Exception:
+            pass
+        cods = {}
+        if partner_id:
+            for si in odoo.search_read("product.supplierinfo", [("partner_id", "=", partner_id), ("product_tmpl_id", "in", [x["product_tmpl_id"][0] for x in pp])],
+                                       ["product_tmpl_id", "product_code"], company_ids=cids):
+                if si.get("product_code"):
+                    cods.setdefault(si["product_tmpl_id"][0], set()).add(re.sub(r"^0+", "", si["product_code"].strip()).lower())
+        for x in pp:
+            eans = {re.sub(r"\D", "", x.get("barcode") or "").lstrip("0")} | bcs.get(x["id"], set())
+            if len(ean) >= 7 and ean in eans:
+                return x["id"], x["display_name"], "lo pedido (EAN)"
+        for x in pp:
+            if ref and (ref == re.sub(r"^0+", "", (x.get("default_code") or "").strip()).lower() or ref in cods.get(x["product_tmpl_id"][0], set())):
+                return x["id"], x["display_name"], "lo pedido (referencia)"
+        return None
+
     def _identificar(l, partner_id, cids, po_lines):
         """Devuelve (product_id, nombre, como) o (None, None, None)."""
+        if po_lines:
+            try:
+                hit = _casar_con_pedido(l, partner_id, cids, po_lines)
+                if hit:
+                    return hit
+            except Exception as e:
+                print("[compras] casar con pedido:", e, flush=True)
         if l.get("odoo_id"):
             pp = odoo.search_read("product.product", [("id", "=", int(l["odoo_id"]))], ["display_name"], company_ids=cids, limit=1)
             if pp:
@@ -1038,6 +1077,43 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard, es_admin, de
             l["margen_bajo"] = (l["margen"] is None or l["margen"] < MARGEN_MIN) and not l["cat_folder"]
             l["pvp_minimo"] = round(coste * (1 + MARGEN_MIN / 100), 2)
 
+    def completar_codigos(lineas, partner_id):
+        hechos = []
+        for l in lineas:
+            if not l.get("product_id") or l.get("crear"):
+                continue
+            pid = int(l["product_id"])
+            ean = re.sub(r"\D", "", str(l.get("ean") or ""))
+            if len(ean) in (8, 12, 13, 14):
+                x = odoo.search_read("product.product", [("id", "=", pid)], ["barcode", "product_tmpl_id", "display_name"], company_ids=TODAS)
+                if not x:
+                    continue
+                x = x[0]
+                mios = {re.sub(r"\D", "", x.get("barcode") or "").lstrip("0")}
+                otros = odoo.search_read("product.barcode", [("name", "in", [ean, ean.lstrip("0"), ean.zfill(13)])], ["product_id"], company_ids=TODAS)
+                mios |= {ean.lstrip("0") for b in otros if b.get("product_id") and b["product_id"][0] == pid}
+                if ean.lstrip("0") not in mios:
+                    ajeno = [b for b in otros if b.get("product_id") and b["product_id"][0] != pid] or \
+                        odoo.search_read("product.product", [("barcode", "in", [ean, ean.lstrip("0"), ean.zfill(13)]), ("id", "!=", pid)], ["display_name"], company_ids=TODAS, limit=1)
+                    if ajeno:
+                        nom = ajeno[0]["product_id"][1] if "product_id" in ajeno[0] else ajeno[0]["display_name"]
+                        hechos.append(f"⚠️ El código de barras {ean} ya lo tiene otro artículo ({nom}): revisa si están duplicados")
+                    elif not x.get("barcode"):
+                        odoo.call("product.product", "write", TODAS, ids=[pid], vals={"barcode": ean})
+                        hechos.append(f"Código de barras {ean} puesto a {x['display_name']}")
+                    else:
+                        odoo.call("product.barcode", "create", TODAS, vals_list=[{"name": ean, "product_id": pid, "product_tmpl_id": x["product_tmpl_id"][0]}])
+                        hechos.append(f"Código de barras {ean} añadido a {x['display_name']} (ya tenía {x['barcode']})")
+            ref = str(l.get("ref") or "").strip()
+            if ref and partner_id:
+                tm = odoo.search_read("product.product", [("id", "=", pid)], ["product_tmpl_id"], company_ids=TODAS)
+                if tm:
+                    tid = tm[0]["product_tmpl_id"][0]
+                    si = odoo.search_read("product.supplierinfo", [("partner_id", "=", partner_id), ("product_tmpl_id", "=", tid)], ["product_code"], company_ids=TODAS)
+                    if si and not any((s.get("product_code") or "").strip() for s in si):
+                        odoo.call("product.supplierinfo", "write", TODAS, ids=[si[0]["id"]], vals={"product_code": ref})
+        return hechos
+
     def aplicar_cuadre(r, cids, u, partner_id, po_id, lineas, no_vienen="pendiente"):
         """Deja el pedido igual que el documento, crea lo nuevo con EAN, pasa lo que no viene a pendiente, confirma y enlaza la factura."""
         did = r["id"]
@@ -1096,6 +1172,11 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard, es_admin, de
                 except Exception as e:
                     avisos.append(f"Foto de {vals['name']}: {str(e)[:80]}")
             creados.append(vals["name"] + ("" if len(ean) >= 8 else " (sin EAN)"))
+        # artículos que ya teníamos pero el documento trae otro código de barras o código de proveedor: se añaden a SU ficha (no se crea otro)
+        try:
+            avisos += completar_codigos(lineas, partner_id)
+        except Exception as e:
+            print("[compras] completar códigos:", e, flush=True)
         if po_id:
             po = odoo.search_read("purchase.order", [("id", "=", po_id)], ["name", "state", "company_id", "picking_type_id", "origin", "receipt_status"], company_ids=cids)
             lanzado_ok = bool(po) and r["tipo"] == "factura" and po[0]["state"] == "purchase" and po[0].get("receipt_status") == "pending"
@@ -1488,16 +1569,12 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard, es_admin, de
             if dudosas:   # identificado solo por parecido: que lo mire una persona antes de meter stock en un artículo que no es
                 return nota(f"{len(dudosas)} línea(s) identificadas solo por el nombre (" + "; ".join((x.get("descripcion") or "")[:30] for x in dudosas[:3])
                             + "). Pulsa Cuadrar y comprueba que el artículo es el mismo (referencia / EAN)")
-            faltan = []
-            for l in L:
-                if not l.get("product_id"):
-                    ia = l.get("ia") or {}
-                    if len(re.sub(r"\D", "", l.get("ean") or "")) >= 8:
-                        l["crear"] = True
-                    elif ia and not ia.get("error") and (l.get("ref") or l.get("descripcion")):
-                        l["crear"] = True  # no está en Odoo (lo ha comprobado la IA): se da de alta con la ref. del proveedor
-                    else:
-                        faltan.append(l.get("descripcion") or l.get("ref") or "?")
+            # nunca se crea un artículo solo: lo que no está en el pedido ni se reconoce lo decide una persona
+            # (si es uno que ya tenemos con otro código, se elige y se le añade el código; si es nuevo, «es nuevo, crearlo»)
+            faltan = [l.get("descripcion") or l.get("ref") or "?" for l in L if not l.get("product_id")]
+            if faltan:
+                return nota(f"⚠️ {len(faltan)} línea(s) que no están en el pedido ni las reconozco: " + "; ".join(x[:40] for x in faltan[:4])
+                            + ". Pulsa Cuadrar: si es un artículo que ya tenemos, elígelo con «buscar» (se le añade este código); si es nuevo, «es nuevo, crearlo»")
             if any("credit balance" in str((l.get("ia") or {}).get("error") or "") for l in L):
                 return nota("Se ha acabado el saldo de la API de Claude: no puedo buscar los artículos en la web. Recargad el saldo y pulsad 🤖 Terminar automático")
             if faltan:
