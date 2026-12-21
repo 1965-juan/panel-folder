@@ -15,11 +15,13 @@ async function albOpen() {
     <b>¿Quiere la factura ya?</b> Si ha pagado, pulsa <b>«🧾 Factura ahora»</b> en su albarán de esta lista: sale la factura para imprimir o mandar por email. Si va a su cuenta, se le factura a final de mes.<br>
     <b>Si el ticket ya está hecho</b> y luego te piden albarán: pulsa el botón y búscalo.</p>
     <button class="ac-go" id="alb-nuevo">➕ Pasar un ticket ya hecho a albarán</button>
-    <button class="btn ghost" id="alb-pagar">💶 Cobro rápido (albarán, factura, señal o anticipo)</button>
+    <button class="btn ghost" id="alb-pagar">💶💳 Cobro rápido en efectivo o tarjeta (albarán, factura, señal o anticipo)</button>
     <div id="alb-pg" class="ti-paso" hidden><b>¿Quién paga y cuánto?</b> <small class="muted">No hace falta buscar nada: queda apuntado y contabilidad lo aplica.</small>
       <div style="display:grid;grid-template-columns:2fr 1fr;gap:8px;margin:8px 0"><input id="cb-cli" placeholder="Cliente (p. ej. Talleres Pérez)"><input id="cb-imp" inputmode="decimal" placeholder="Importe €"></div>
       <input id="cb-con" placeholder="Concepto (albarán de diciembre, factura de noviembre, señal o anticipo de un encargo…)" style="width:100%;margin-bottom:8px">
-      <div style="display:flex;gap:8px"><button class="ac-go" data-cb="efectivo" style="flex:1">💶 Cobrado en efectivo</button><button class="ac-go" data-cb="tarjeta" style="flex:1">💳 Cobrado con tarjeta</button></div>
+      <b>¿Cómo paga?</b>
+      <div style="display:flex;gap:8px;margin:6px 0 8px"><button class="btn cb-f" data-f="efectivo" style="flex:1;padding:12px;font-size:1.05em">💶 EFECTIVO</button><button class="btn cb-f" data-f="tarjeta" style="flex:1;padding:12px;font-size:1.05em">💳 TARJETA</button></div>
+      <button class="ac-go" id="cb-ok" style="width:100%" disabled>Elige efectivo o tarjeta</button>
       <p class="muted" style="margin:6px 0 0">En efectivo se apunta solo como <b>entrada de dinero en la caja</b> con este concepto. Con tarjeta, pásala por el datáfono como siempre.</p>
       <div id="alb-pl"></div></div>
     <div id="alb-paso" class="ti-paso" hidden></div>
@@ -33,19 +35,24 @@ async function albOpen() {
     try { const r = await api(`/api/albt/cobros?t=${t}`); const hoy = new Date().toDateString();
       const l = r.cobros.filter(c => new Date(c.cuando * 1000).toDateString() === hoy);
       $('#alb-pl').innerHTML = l.length ? `<h4 style="margin:10px 0 4px">Cobrados hoy</h4><table class="co-t ti-t"><tbody>${l.map(c => `<tr><td>${new Date(c.cuando * 1000).toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' })}</td>
-        <td><b>${escH(c.cliente)}</b><br><small class="muted">${escH(c.concepto || '')}</small></td><td class="num">${eur(c.importe)}</td><td>${c.forma === 'tarjeta' ? '💳' : '💶'}</td></tr>`).join('')}</tbody></table>` : '';
+        <td><b>${escH(c.cliente)}</b><br><small class="muted">${escH(c.concepto || '')}</small></td><td class="num">${eur(c.importe)}</td><td>${c.forma === 'tarjeta' ? '💳 Tarjeta' : '💶 Efectivo'}</td></tr>`).join('')}</tbody></table>` : '';
     } catch (e) { }
   };
   $('#alb-pagar').onclick = () => { const P = $('#alb-pg'); P.hidden = !P.hidden; if (!P.hidden) { $('#cb-cli').focus(); cbLista(); } };
-  $('#alb-pg').querySelectorAll('[data-cb]').forEach(b => b.onclick = async () => {
+  let CB_F = '';
+  const cbF = f => { CB_F = f; $('#alb-pg').querySelectorAll('.cb-f').forEach(x => { const on = x.dataset.f === f; x.style.background = on ? (f === 'tarjeta' ? '#1a73e8' : '#188038') : ''; x.style.color = on ? '#fff' : ''; x.style.borderColor = on ? 'transparent' : ''; });
+    const ok = $('#cb-ok'); ok.disabled = !f; ok.dataset.cb = f; ok.textContent = f === 'tarjeta' ? '💳 Apuntar cobro con TARJETA' : f === 'efectivo' ? '💶 Apuntar cobro en EFECTIVO' : 'Elige efectivo o tarjeta'; };
+  $('#alb-pg').querySelectorAll('.cb-f').forEach(x => x.onclick = () => cbF(x.dataset.f));
+  [$('#cb-ok')].forEach(b => b.onclick = async () => {
+    if (!CB_F) return alertBox('Elige si paga en efectivo o con tarjeta');
     const cliente = $('#cb-cli').value.trim(), importe = $('#cb-imp').value.trim().replace(',', '.');
     if (!cliente || !(parseFloat(importe) > 0)) return alertBox('Pon el cliente y el importe');
     b.disabled = true;
-    try { await jpost('/api/albt/cobro_libre', { t, cliente, importe, forma: b.dataset.cb, concepto: $('#cb-con').value.trim() });
-      alertBox(`✅ Apuntado: ${cliente} · ${eur(parseFloat(importe))} ${b.dataset.cb === 'tarjeta' ? 'con tarjeta' : 'en efectivo (entrada en caja)'}`);
-      $('#cb-cli').value = ''; $('#cb-imp').value = ''; $('#cb-con').value = ''; cbLista(); }
+    try { await jpost('/api/albt/cobro_libre', { t, cliente, importe, forma: CB_F, concepto: $('#cb-con').value.trim() });
+      alertBox(`✅ Apuntado: ${cliente} · ${eur(parseFloat(importe))} ${CB_F === 'tarjeta' ? 'con tarjeta' : 'en efectivo (entrada en caja)'}`);
+      $('#cb-cli').value = ''; $('#cb-imp').value = ''; $('#cb-con').value = ''; cbF(''); cbLista(); }
     catch (e) { alertBox(e.message); }
-    b.disabled = false;
+    b.disabled = !CB_F;
   });
   B.querySelectorAll('[data-mail]').forEach(b => b.onclick = async () => {
     const para = prompt(`Enviar el albarán ${b.dataset.n} al cliente por email (sale desde info@foldercastellon.es con el PDF).\n\nEmail del cliente:`, '');
