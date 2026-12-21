@@ -50,6 +50,9 @@ td input{width:70px;padding:6px;text-align:right}
 <main>
   <!-- inicio: recuentos -->
   <section id="v-ini">
+    <div class="card" id="aj-card" hidden style="border:2px solid var(--or)"><h2>🔧 Ajustes de stock <span class="bdg b-ce" id="aj-n" hidden></span></h2>
+      <p class="muted" id="aj-txt"></p>
+      <button class="big" id="aj-go">Abrir ajustes</button></div>
     <div class="card" id="ig-card"><h2>📋 Inventario general</h2><div id="ig-lista"></div>
       <div id="ig-nuevo" hidden><label>Abrir un inventario general en</label><div class="row"><select id="ig-ub"></select><button class="big pu" id="ig-go" style="margin:0">Abrir</button></div>
         <p class="muted">Se cuenta por zonas, en días distintos y con varios ordenadores a la vez, mientras se sigue vendiendo. Al final se aplica todo junto: suma las zonas y descuenta lo vendido desde que se contó cada artículo.</p></div></div>
@@ -71,6 +74,9 @@ td input{width:70px;padding:6px;text-align:right}
       <button class="big pu" id="se-go">Poner códigos de barras</button></div>
     <div class="card"><h2>Recuentos</h2><div id="lista"><p class="muted">Cargando…</p></div></div>
   </section>
+
+  <!-- ajustes de stock: tienda manda, almacén regulariza -->
+  <section id="v-aj" hidden><div id="aj-body"></div><button class="big sec" id="aj-vol">← Volver</button></section>
 
   <!-- poner códigos de barras -->
   <section id="v-ean" hidden>
@@ -146,7 +152,7 @@ async function api(p, b) {
 }
 let INI = null, R = null, LIN = [], modo = localStorage.getItem('inv-modo') || 'rapido';
 const ESTADO = { abierto: ['Contando', 'b-ab'], cerrado: ['Pendiente de revisar', 'b-ce'], aplicado: ['Aplicado en Odoo', 'b-ap'] };
-function vista(v) { ['ini', 'esc', 'rev', 'ean', 'inv', 'lote', 'pend'].forEach(x => $('#v-' + x).hidden = x !== v); window.scrollTo(0, 0); }
+function vista(v) { ['ini', 'esc', 'rev', 'ean', 'inv', 'lote', 'pend', 'aj'].forEach(x => $('#v-' + x).hidden = x !== v); window.scrollTo(0, 0); }
 
 /* ---------- lista ---------- */
 /* coste de lo contado en el lote provisional (solo administrador): total arriba y por recuento; se refresca cada 2 minutos */
@@ -167,7 +173,82 @@ async function costeLote() {
   } catch (e) { box.innerHTML = `<div class="err">No se ha podido calcular el coste: ${escH(e.message)}</div>`; }
   LOTE_T = setTimeout(() => { if (!$('#v-ini').hidden) costeLote(); }, 120000);
 }
+
+/* ---------- Ajustes de stock: la tienda manda la lista de lo que no cuadra; almacén lo verifica y regulariza en Odoo ---------- */
+let AJ = null, AJL = [];
+const escA = t => String(t ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+async function ajCard() {
+  try { AJ = await api('/api/inv/ajustes'); } catch (e) { return; }
+  $('#aj-card').hidden = false;
+  const pend = AJ.ajustes.filter(a => a.estado === 'enviado').length;
+  $('#aj-txt').textContent = AJ.valida ? 'Las tiendas mandan aquí los artículos cuyo stock no cuadra. Revísalos y regulariza el stock en Odoo.'
+    : '¿Un artículo no tiene el stock que dice el sistema? Haz la lista con lo que hay de verdad y mándasela a almacén: ellos lo verifican y lo regularizan.';
+  $('#aj-n').hidden = !pend; $('#aj-n').textContent = pend + (AJ.valida ? ' por revisar' : ' enviados');
+}
+async function ajOpen() {
+  AJ = await api('/api/inv/ajustes'); vista('aj');
+  const B = $('#aj-body'), est = { enviado: ['Enviado a almacén', 'b-ce'], aplicado: ['Regularizado', 'b-ap'], con_errores: ['Regularizado con errores', 'b-ce'], rechazado: ['No aplicado', 'b-ab'] };
+  const hist = AJ.ajustes.filter(a => a.estado !== 'enviado' || !AJ.valida);
+  let h = '';
+  if (!AJ.valida || true) h += `<div class="card"><h2>➕ Nuevo ajuste${AJ.tienda ? '' : ' (en nombre de una tienda)'}</h2>
+    ${AJ.tienda ? '' : `<label>Tienda</label><select id="aj-ub">${AJ.tiendas.map(t => `<option value="${t.codigo}">${escA(t.nombre)}</option>`).join('')}</select>`}
+    <label>Busca el artículo (nombre, referencia o código de barras)</label><input id="aj-q" placeholder="Escanea o escribe">
+    <div id="aj-res"></div>
+    <table><thead><tr><th>Artículo</th><th class="n">Hay de verdad</th><th></th></tr></thead><tbody id="aj-lin"></tbody></table>
+    <label>Nota para almacén (opcional)</label><input id="aj-nota" placeholder="p. ej. roto, no aparece, estaba en otra estantería…">
+    <button class="big" id="aj-env">📤 Enviar a almacén</button></div>`;
+  const pend = AJ.ajustes.filter(a => a.estado === 'enviado');
+  if (AJ.valida) h += `<div class="card"><h2>📥 Por revisar (${pend.length})</h2>${pend.length ? pend.map(a => `<div class="card" data-aj="${a.id}" style="background:#fffaf2">
+      <b>#${a.id} · ${escA(a.ubic_nombre)}</b> <span class="muted">· ${escA(a.usuario)} · ${new Date(a.cuando * 1000).toLocaleString('es-ES', { dateStyle: 'short', timeStyle: 'short' })}</span>
+      ${a.nota ? `<p>📝 ${escA(a.nota)}</p>` : ''}
+      <table><thead><tr><th>Artículo</th><th class="n">Sistema</th><th class="n">Dice la tienda</th><th class="n">Dejar en</th></tr></thead><tbody>${a.lineas.map(l => `<tr><td>${escA(l.nombre)}<br><small class="muted">${escA(l.ref || '')}</small></td>
+        <td class="n" data-st="${l.product_id}">…</td><td class="n">${num(l.cant)}</td><td class="n"><input type="number" step="any" min="0" style="width:80px" data-fin="${l.product_id}" value="${l.cant}"></td></tr>`).join('')}</tbody></table>
+      <div class="row"><button class="big" data-apl="${a.id}">✅ Verificado: regularizar en Odoo</button><button class="big sec" data-rech="${a.id}">↩ No aplicar</button></div></div>`).join('') : '<p class="muted">No hay ajustes pendientes.</p>'}</div>`;
+  if (hist.length) h += `<div class="card"><h2>Últimos</h2><table><tbody>${hist.map(a => `<tr><td>#${a.id} · ${escA(a.ubic_nombre)}<br><small class="muted">${new Date(a.cuando * 1000).toLocaleDateString('es-ES')} · ${a.lineas.length} artículo(s)</small></td>
+    <td><span class="bdg ${(est[a.estado] || ['', ''])[1]}">${(est[a.estado] || [a.estado])[0]}</span>${a.motivo ? `<br><small>${escA(a.motivo)}</small>` : ''}${a.resultado ? `<br><small class="muted">${a.resultado.ajustados} cambiado(s)</small>` : ''}</td></tr>`).join('')}</tbody></table></div>`;
+  B.innerHTML = h;
+  // stock del sistema para lo pendiente
+  if (AJ.valida) pend.forEach(async a => {
+    try { const st = await api(`/api/inv/ajustes/stock?ubic=${a.ubic}&ids=${a.lineas.map(l => l.product_id).join(',')}`);
+      B.querySelectorAll(`[data-aj="${a.id}"] [data-st]`).forEach(td => td.textContent = num(st[td.dataset.st] || 0)); } catch (e) { }
+  });
+  B.querySelectorAll('[data-apl]').forEach(b => b.onclick = async () => {
+    const box = B.querySelector(`[data-aj="${b.dataset.apl}"]`);
+    const lineas = [...box.querySelectorAll('[data-fin]')].map(i => ({ product_id: +i.dataset.fin, cant: parseFloat(i.value) }));
+    if (lineas.some(l => isNaN(l.cant))) return alert('Pon la cantidad en todas las líneas');
+    if (!confirm('¿Regularizar el stock de la tienda en Odoo con estas cantidades?')) return;
+    b.disabled = true; b.textContent = 'Regularizando…';
+    try { const r = await api(`/api/inv/ajustes/${b.dataset.apl}/aplicar`, { lineas }); alert(`✅ Hecho: ${r.ajustados} artículo(s) cambiados` + (r.errores.length ? `. Errores: ${r.errores.map(x => x.producto).join(', ')}` : '')); ajOpen(); }
+    catch (e) { alert(e.message); b.disabled = false; b.textContent = '✅ Verificado: regularizar en Odoo'; }
+  });
+  B.querySelectorAll('[data-rech]').forEach(b => b.onclick = async () => {
+    const motivo = prompt('¿Por qué no se aplica? (le llega a la tienda)'); if (motivo === null) return;
+    try { await api(`/api/inv/ajustes/${b.dataset.rech}/rechazar`, { motivo }); ajOpen(); } catch (e) { alert(e.message); }
+  });
+  // nuevo ajuste
+  AJL = []; const pintaL = () => { $('#aj-lin').innerHTML = AJL.map((l, i) => `<tr><td>${escA(l.nombre)}<br><small class="muted">${escA(l.ref)}</small></td>
+    <td class="n"><input type="number" step="any" min="0" style="width:80px" data-i="${i}" value="${l.cant ?? ''}" placeholder="uds"></td><td><button class="big sec" style="width:auto;margin:0;padding:5px 9px" data-x="${i}">✕</button></td></tr>`).join('');
+    $('#aj-lin').querySelectorAll('[data-i]').forEach(inp => inp.oninput = () => AJL[+inp.dataset.i].cant = inp.value);
+    $('#aj-lin').querySelectorAll('[data-x]').forEach(x => x.onclick = () => { AJL.splice(+x.dataset.x, 1); pintaL(); }); };
+  const pon = p => { if (!AJL.find(l => l.product_id === p.id)) AJL.push({ product_id: p.id, nombre: p.nombre, ref: p.ref, cant: '' }); pintaL(); $('#aj-res').innerHTML = ''; $('#aj-q').value = '';
+    setTimeout(() => { const ins = $('#aj-lin').querySelectorAll('[data-i]'); const i = ins[ins.length - 1]; if (i) i.focus(); }, 30); };
+  let tq; $('#aj-q').oninput = e => { clearTimeout(tq); const q = e.target.value.trim(); tq = setTimeout(async () => {
+    if (q.length < 2) { $('#aj-res').innerHTML = ''; return; }
+    try { const r = await api(`/api/inv/buscar?q=${encodeURIComponent(q)}`);
+      if (r.length === 1 && (r[0].ean === q || r[0].ref === q)) return pon(r[0]);
+      $('#aj-res').innerHTML = r.length ? r.slice(0, 12).map((p, i) => `<button class="big sec" style="text-align:left;margin:3px 0;padding:8px" data-p="${i}">${escA(p.nombre)}</button>`).join('') : '<p class="muted">No encuentro ese artículo</p>';
+      $('#aj-res').querySelectorAll('[data-p]').forEach(b => b.onclick = () => pon(r[+b.dataset.p]));
+    } catch (e) { $('#aj-res').innerHTML = `<p class="muted">${escA(e.message)}</p>`; } }, 300); };
+  $('#aj-env').onclick = async () => {
+    const ls = AJL.filter(l => l.cant !== '' && l.cant != null).map(l => ({ product_id: l.product_id, nombre: l.nombre, ref: l.ref, cant: parseFloat(l.cant) }));
+    if (!ls.length) return alert('Añade los artículos y pon cuántos hay de verdad');
+    if (ls.length < AJL.length && !confirm('Hay artículos sin cantidad: no se enviarán. ¿Seguir?')) return;
+    try { await api('/api/inv/ajustes', { lineas: ls, nota: $('#aj-nota').value, ubic: $('#aj-ub') ? $('#aj-ub').value : undefined }); alert('📤 Enviado a almacén'); ajOpen(); }
+    catch (e) { alert(e.message); }
+  };
+}
 async function inicio() {
+  ajCard();
   vista('ini'); history.replaceState(null, '', '/inventario');
   try { INI = await api('/api/inv/inicio'); } catch (e) { $('#lista').innerHTML = `<div class="err">${escH(e.message)}</div>`; return; }
   $('#hu').textContent = INI.usuario; seCarga();
@@ -240,6 +321,8 @@ $('#pd-bq').oninput = () => {
   }, 300);
 };
 $('#pd-go').onclick = () => verPend();
+$('#aj-go').onclick = () => ajOpen().catch(e => alert(e.message));
+$('#aj-vol').onclick = () => inicio();
 $('#pd-vol').onclick = () => inicio();
 
 /* ---------- lote provisional ---------- */

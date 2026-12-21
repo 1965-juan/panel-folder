@@ -1040,3 +1040,160 @@ def setup(app, *, odoo, current_user, guard, es_admin, data_dir, nombre_usuario)
             w.writerow([l["codigo"], l["ref"], l["nombre"] or "(no encontrado)", UBIC[r["ubic"]]["nombre"], str(l["cant"]).replace(".", ","), l["usuario"]])
         return Response("﻿" + f.getvalue(), media_type="text/csv; charset=utf-8",
                         headers={"Content-Disposition": f'attachment; filename="recuento_{rid}_{r["ubic"]}.csv"'})
+
+    # ---------- Ajustes de stock: las tiendas mandan a almacén los artículos que no cuadran y almacén los verifica y regulariza ----------
+    AJ_TIENDAS = {"tienda1": "T1", "tienda2": "T2"}
+
+    def aj_con():
+        c = con()
+        c.execute("""CREATE TABLE IF NOT EXISTS ajustes (id INTEGER PRIMARY KEY AUTOINCREMENT, ubic TEXT, usuario TEXT, cuando REAL, nota TEXT,
+                     estado TEXT DEFAULT 'enviado', lineas TEXT, revisado_por TEXT, revisado REAL, resultado TEXT, motivo TEXT)""")
+        return c
+
+    def aj_valida(u):
+        return es_admin(u) or u == "almacen"
+
+    @app.get("/api/inv/ajustes")
+    def aj_lista(request: Request):
+        u = current_user(request)
+        mia = AJ_TIENDAS.get(u)
+        if not mia and not aj_valida(u):
+            raise HTTPException(403, "No tienes permiso para esto")
+        with aj_con() as c:
+            q = "SELECT * FROM ajustes WHERE (estado='enviado' OR cuando > ?)" + (" AND ubic=?" if mia else "") + " ORDER BY id DESC"
+            rs = [dict(x) for x in c.execute(q, (time.time() - 30 * 86400,) + ((mia,) if mia else ())).fetchall()]
+        for r in rs:
+            r["lineas"] = json.loads(r["lineas"] or "[]")
+            r["resultado"] = json.loads(r["resultado"]) if r.get("resultado") else None
+            r["ubic_nombre"] = UBIC[r["ubic"]]["nombre"]
+        return {"ajustes": rs, "valida": aj_valida(u), "tienda": mia, "tiendas": [{"codigo": k, "nombre": UBIC[k]["nombre"]} for k in ("T1", "T2")]}
+
+    @app.get("/api/inv/ajustes/stock")
+    def aj_stock(request: Request, ubic: str, ids: str):
+        """Stock en Odoo de unos artículos en una tienda (para que almacén compare con lo que dice la tienda)."""
+        u = current_user(request)
+        if not aj_valida(u) and AJ_TIENDAS.get(u) != ubic:
+            raise HTTPException(403, "No tienes permiso para esto")
+        pids = [int(x) for x in ids.split(",") if x.strip().isdigit()][:200]
+        U = UBIC.get(ubic)
+        if not U or ubic not in ("T1", "T2"):
+            raise HTTPException(400, "Tienda no válida")
+        return guard(lambda: {str(k): round(sum(x["quantity"] for x in v), 3) for k, v in teorico(U, pids).items()})
+
+    @app.post("/api/inv/ajustes")
+    async def aj_nuevo(request: Request):
+        """La tienda manda la lista: [{product_id, nombre, ref, cant}] con lo que hay de verdad en la tienda, y una nota."""
+        u = current_user(request)
+        ubic = AJ_TIENDAS.get(u)
+        b = await request.json()
+        if not ubic:
+            if not aj_valida(u):
+                raise HTTPException(403, "Solo las tiendas mandan ajustes")
+            ubic = b.get("ubic") if b.get("ubic") in ("T1", "T2") else None
+            if not ubic:
+                raise HTTPException(400, "Elige la tienda")
+        ls = []
+        for x in b.get("lineas") or []:
+            try:
+                ls.append({"product_id": int(x["product_id"]), "nombre": str(x.get("nombre") or "")[:200], "ref": str(x.get("ref") or "")[:40],
+                           "cant": float(x.get("cant") if x.get("cant") not in (None, "") else -1)})
+            except (KeyError, ValueError, TypeError):
+                continue
+        ls = [l for l in ls if l["cant"] >= 0]
+        if not ls:
+            raise HTTPException(400, "Añade al menos un artículo con la cantidad que tienes")
+        with lock, aj_con() as c:
+            aid = c.execute("INSERT INTO ajustes (ubic, usuario, cuando, nota, lineas) VALUES (?,?,?,?,?)",
+                            (ubic, u, time.time(), (b.get("nota") or "")[:500], json.dumps(ls, ensure_ascii=False))).lastrowid
+        f = getattr(app.state, "aviso_tienda", None)
+        if f:
+            try:
+                f("AC", f"📦 Ajuste de stock de {UBIC[ubic]['nombre']}: {len(ls)} artículo(s) para revisar y regularizar.\nPanel → Inventarios → Ajustes")
+            except Exception:
+                pass
+        return {"ok": True, "id": aid}
+
+    @app.post("/api/inv/ajustes/{aid}/aplicar")
+    async def aj_aplicar(aid: int, request: Request):
+        """Almacén (o administración) revisa y regulariza: {lineas: [{product_id, cant}]} con la cantidad final verificada."""
+        u = current_user(request)
+        if not aj_valida(u):
+            raise HTTPException(403, "Lo regulariza almacén")
+        b = await request.json()
+        with aj_con() as c:
+            r = c.execute("SELECT * FROM ajustes WHERE id=?", (aid,)).fetchone()
+        if not r or r["estado"] != "enviado":
+            raise HTTPException(400, "Ese ajuste ya no está pendiente")
+        r = dict(r)
+        orig = {l["product_id"]: l for l in json.loads(r["lineas"] or "[]")}
+        fin = {}
+        for x in b.get("lineas") or []:
+            try:
+                fin[int(x["product_id"])] = float(x["cant"])
+            except (KeyError, ValueError, TypeError):
+                pass
+        ls = [{"product_id": p, "nombre": orig.get(p, {}).get("nombre", ""), "cant": q} for p, q in fin.items() if q >= 0]
+        if not ls:
+            raise HTTPException(400, "No hay nada que regularizar")
+        U = UBIC[r["ubic"]]
+        E = U["empresa"]
+
+        def run():
+            st = teorico(U, [l["product_id"] for l in ls])
+            ctx = {"inventory_mode": True, "inventory_name": f"Ajuste {U['nombre']} #{aid} (panel)"[:120]}
+            qids, cambios, errores = [], [], []
+            for l in ls:
+                qs = st.get(l["product_id"], [])
+                t = sum(x["quantity"] for x in qs)
+                if abs(l["cant"] - t) < 0.0001:
+                    cambios.append({"producto": l["nombre"], "antes": t, "ahora": l["cant"], "sin_cambio": True})
+                    continue
+                try:
+                    principal = [x for x in qs if x["location_id"][0] == U["loc"] and not x.get("lot_id")]
+                    otros = sum(x["quantity"] for x in qs if not principal or x["id"] != principal[0]["id"])
+                    objetivo = l["cant"] - otros
+                    if principal:
+                        odoo.call("stock.quant", "write", [E], ids=[principal[0]["id"]], vals={"inventory_quantity": objetivo}, context=dict(ctx))
+                        qid = principal[0]["id"]
+                    else:
+                        qid = odoo.call("stock.quant", "create", [E], vals_list=[{"product_id": l["product_id"], "location_id": U["loc"],
+                                                                                  "inventory_quantity": objetivo}], context=dict(ctx))
+                        qid = qid[0] if isinstance(qid, list) else qid
+                    qids.append(qid)
+                    cambios.append({"producto": l["nombre"], "antes": t, "ahora": l["cant"]})
+                except Exception as e:
+                    errores.append({"producto": l["nombre"], "error": str(e)[:200]})
+            for i in range(0, len(qids), 100):
+                odoo.call("stock.quant", "action_apply_inventory", [E], ids=qids[i:i + 100], context=dict(ctx))
+            res = {"ajustados": len([x for x in cambios if not x.get("sin_cambio")]), "cambios": cambios, "errores": errores}
+            with lock, aj_con() as c:
+                c.execute("UPDATE ajustes SET estado=?, revisado_por=?, revisado=?, resultado=?, lineas=? WHERE id=?",
+                          ("aplicado" if not errores else "con_errores", u, time.time(), json.dumps(res, ensure_ascii=False),
+                           json.dumps([dict(orig.get(l["product_id"], {}), final=l["cant"]) for l in ls], ensure_ascii=False), aid))
+            f = getattr(app.state, "aviso_tienda", None)
+            if f:
+                try:
+                    f(r["ubic"], f"✅ Almacén ha regularizado tu ajuste de stock #{aid} ({res['ajustados']} artículo(s) cambiados).")
+                except Exception:
+                    pass
+            return res
+        return guard(run)
+
+    @app.post("/api/inv/ajustes/{aid}/rechazar")
+    async def aj_rechazar(aid: int, request: Request):
+        u = current_user(request)
+        if not aj_valida(u):
+            raise HTTPException(403, "Lo revisa almacén")
+        b = await request.json()
+        with lock, aj_con() as c:
+            r = c.execute("SELECT * FROM ajustes WHERE id=?", (aid,)).fetchone()
+            if not r or r["estado"] != "enviado":
+                raise HTTPException(400, "Ese ajuste ya no está pendiente")
+            c.execute("UPDATE ajustes SET estado='rechazado', revisado_por=?, revisado=?, motivo=? WHERE id=?", (u, time.time(), (b.get("motivo") or "")[:300], aid))
+        f = getattr(app.state, "aviso_tienda", None)
+        if f:
+            try:
+                f(r["ubic"], f"↩️ Almacén no ha aplicado tu ajuste de stock #{aid}: {(b.get('motivo') or 'sin motivo')[:200]}")
+            except Exception:
+                pass
+        return {"ok": True}
