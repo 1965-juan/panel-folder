@@ -1885,6 +1885,31 @@ th{{background:#f6f1fb}}tr.mal td{{background:#fdecea}}ul{{margin:4px 0;padding-
                 raise HTTPException(404, "Recepción no encontrada")
             pk = pk[0]
             c1 = [pk["company_id"][0]]
+            # artículos que han llegado y no estaban en el pedido (material para stock pedido de más, o mal leído del PDF):
+            # se añaden al pedido de compra (Odoo crea su línea en esta misma entrada) y se reciben con lo demás
+            extras = [(int(x["product_id"]), float(x.get("qty") or 0)) for x in (b.get("extras") or []) if x.get("product_id") and float(x.get("qty") or 0) > 0]
+            if extras:
+                po = odoo.search_read("stock.picking", [("id", "=", pid)], ["purchase_id"], company_ids=c1)[0].get("purchase_id")
+                if not po:
+                    raise HTTPException(400, "Esta entrada no tiene pedido de compra: no puedo añadirle artículos")
+                antes = set(pk["move_ids"])
+                odoo.call("purchase.order", "write", c1, ids=[po[0]],
+                          vals={"order_line": [[0, 0, {"product_id": p, "product_qty": q}] for p, q in extras]})
+                pk2 = odoo.search_read("stock.picking", [("id", "=", pid)], ["move_ids"], company_ids=c1)[0]
+                nuevos = odoo.search_read("stock.move", [("id", "in", [m for m in pk2["move_ids"] if m not in antes])], ["product_id", "product_uom_qty"], company_ids=c1)
+                pendientes_ex = dict(extras)
+                for m in nuevos:
+                    p = m["product_id"][0]
+                    if p in pendientes_ex:
+                        cant[m["id"]] = pendientes_ex.pop(p)
+                if pendientes_ex:
+                    raise HTTPException(400, "Añadí los artículos al pedido pero Odoo no los ha puesto en esta entrada: revisa el pedido " + po[1])
+                pk["move_ids"] = pk2["move_ids"]
+                try:
+                    odoo.call("purchase.order", "message_post", c1, ids=[po[0]],
+                              body=f"Añadido al recibir en almacén ({u_rec}): " + ", ".join(f"{m['product_id'][1]} ×{cant[m['id']]:g}" for m in nuevos if m["id"] in cant))
+                except Exception:
+                    pass
             if not any(v > 0 for v in cant.values()):
                 raise HTTPException(400, "No has puesto ninguna cantidad recibida")
             # las líneas canceladas (p. ej. lo pasado a otro pedido) o ya hechas no se tocan: Odoo no deja escribir en ellas

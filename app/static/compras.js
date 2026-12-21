@@ -389,6 +389,9 @@ function coRecibirOpen(r) {
     <div class="co-q"><span class="muted">Viene puesto lo pedido: cambia solo lo que no haya llegado y pulsa Recibir.</span> <button class="lnk" id="co-todo" hidden>Ha llegado todo</button><button class="lnk" id="co-nada">Poner todo a 0</button> <span id="co-avq" class="bdg b-ok" hidden></span></div>
     <table class="co-t"><thead><tr><th>Artículo</th><th>Pedido</th><th>Ha llegado</th><th>Si no ha llegado todo</th></tr></thead><tbody>${r.lineas.map(l => `<tr><td></td><td>${l.pedido}</td>
       <td><input type="number" min="0" step="any" data-m="${l.move_id}" value="${l.pedido}"></td><td><select class="co-dst" data-d="${l.move_id}" hidden></select></td></tr>`).join('')}</tbody></table>
+    <div class="co-ex"><b>➕ ¿Ha llegado algo que no está en el pedido?</b> <span class="muted">(material pedido de más para stock, o algo que no se leyó bien del albarán)</span>
+      <div style="display:flex;gap:8px;margin:6px 0"><input id="co-exq" placeholder="Buscar artículo por nombre, referencia o código de barras" style="flex:1"></div>
+      <div id="co-exr"></div><table class="co-t" id="co-ext" hidden><thead><tr><th>Artículo añadido</th><th>Ha llegado</th><th></th></tr></thead><tbody></tbody></table></div>
     <div class="co-falta"><b>Lo que no haya llegado</b> <span class="muted">(se puede cambiar línea a línea)</span>: <select id="co-dg"></select></div>
     <button id="co-ok" class="ac-go">✓ Recibir en Odoo</button><div id="co-res"></div>`;
   db.querySelectorAll('tbody tr').forEach((tr, i) => tr.firstChild.textContent = r.lineas[i].producto);
@@ -400,6 +403,24 @@ function coRecibirOpen(r) {
     if (falta && s.hidden) { s.innerHTML = opts(dg.value); } s.hidden = !falta; tr.classList.toggle('co-falta-l', falta);
   });
   dg.innerHTML = opts('pendiente');
+  {   // añadir a mano artículos que han llegado y no están en el pedido
+    const q = $('#co-exq'), res = $('#co-exr'), tb = $('#co-ext');
+    let tmo;
+    q.oninput = () => { clearTimeout(tmo); const t = q.value.trim(); if (t.length < 2) { res.innerHTML = ''; return; }
+      tmo = setTimeout(async () => {
+        try { const ps = await api(`/api/ac/productos?q=${encodeURIComponent(t)}&company=${company}`);
+          res.innerHTML = ps.length ? ps.map(p => `<button class="lnk" style="display:block;text-align:left" data-p="${p.id}">${escH(p.display_name)}</button>`).join('') : '<span class="muted">No encuentro ese artículo</span>';
+          res.querySelectorAll('[data-p]').forEach(bt => bt.onclick = () => {
+            if (tb.querySelector(`[data-x="${bt.dataset.p}"]`)) return;
+            tb.hidden = false; const tr = document.createElement('tr');
+            tr.innerHTML = `<td></td><td><input type="number" min="0" step="any" data-x="${bt.dataset.p}" value="1"></td><td><button class="lnk" style="color:#b00020">quitar</button></td>`;
+            tr.firstChild.textContent = bt.textContent; tr.querySelector('button').onclick = () => { tr.remove(); tb.hidden = !tb.querySelector('tbody tr'); };
+            tb.querySelector('tbody').appendChild(tr); tr.querySelector('input').focus(); tr.querySelector('input').select();
+            res.innerHTML = ''; q.value = '';
+          });
+        } catch (e) { res.innerHTML = `<span class="err">${escH(e.message)}</span>`; }
+      }, 300); };
+  }
   dg.onchange = () => db.querySelectorAll('select[data-d]').forEach(s => { s.innerHTML = opts(dg.value); });
   db.querySelectorAll('input[data-m]').forEach(i => i.oninput = refresca);
   api(`/api/compras/recibir/destinos?picking_id=${r.id}&company=${company}`).then(ps => {
@@ -417,13 +438,14 @@ function coRecibirOpen(r) {
     const vac = [...db.querySelectorAll('input[data-m]')].filter(i => i.value === '').length;
     if (false && vac && !confirm(`Hay ${vac} línea(s) sin rellenar: se tomarán como NO llegadas. ¿Seguir? (Si ha llegado todo, pulsa «Ha llegado todo»)`)) return;
     const cant = {}, destinos = {}; db.querySelectorAll('input[data-m]').forEach(i => cant[i.dataset.m] = parseFloat(i.value) || 0);
+    const extras = [...db.querySelectorAll('input[data-x]')].map(i => ({ product_id: +i.dataset.x, qty: parseFloat(i.value) || 0 })).filter(x => x.qty > 0);
     db.querySelectorAll('select[data-d]').forEach(s => { if (!s.hidden) destinos[s.dataset.d] = s.value; });
     db.querySelectorAll('input[data-m]').forEach(i => { if (i.value === '') destinos[i.dataset.m] = dg.value; });
     const nd = Object.values(destinos).filter(v => v === 'cancelar').length;
     if (nd && !confirm(`${nd} línea(s) que no han llegado se eliminarán del pedido. ¿Seguir?`)) return;
     $('#co-ok').disabled = true; $('#co-ok').textContent = 'Recibiendo…';
     try {
-      const res = await jpost(`/api/compras/recibir?company=${company}`, { picking_id: r.id, cantidades: cant, albaran: $('#co-an').value.trim(), doc_id: CO_ALB && CO_ALB.id, faltan: dg.value === 'cancelar' ? 'cancelar' : 'pendiente', destinos });
+      const res = await jpost(`/api/compras/recibir?company=${company}`, { picking_id: r.id, cantidades: cant, extras, albaran: $('#co-an').value.trim(), doc_id: CO_ALB && CO_ALB.id, faltan: dg.value === 'cancelar' ? 'cancelar' : 'pendiente', destinos });
       CO_ALB = null;
       if (res.informe) window.open('/compras/informe/' + res.informe, '_blank');
       $('#co-res').innerHTML = `<div class="ac-docs"><b>✓ Recibido en Odoo.</b> ${res.queda_pendiente ? 'Lo que faltaba queda pendiente de recibir.' : 'No queda nada pendiente de esta entrada.'}
