@@ -53,7 +53,7 @@ function caPinta() {
         ${i.origen === 'juan' ? `<button class="lnk" data-a="msg">💬 ${CA_JUAN() ? 'Escribir a almacén' : 'Contestar a Juan'}</button>` : ''}
         ${CA_JUAN() && i.origen === 'juan' && i.estado_alm === 'pendiente' ? '<button class="lnk" data-a="reclamar">🔔 Reclamar</button>' : ''}
         ${CA_JUAN() && i.origen === 'juan' && i.estado_alm === 'pendiente' ? '<button class="lnk" data-a="devolver" style="color:#b00020">✖ Quitar de almacén (enviado por error)</button>' : ''}
-        ${CA_T === 'X' ? (CA_JUAN() ? '<button class="lnk" data-a="reclamar">🔔 Reclamar (sigue sin resolver)</button>' : '<button class="lnk" data-a="abierto">↩ Volver a pendientes</button>') : (CA_JUAN() ? '' : '<button class="ac-go" data-a="hecho">✓ Preparado / hecho</button>')}</div>
+        ${CA_T === 'X' ? (CA_JUAN() ? '<button class="lnk" data-a="reclamar">🔔 Reclamar (sigue sin resolver)</button>' : '<button class="lnk" data-a="abierto">↩ Volver a pendientes</button>') : (CA_JUAN() ? '' : '<button class="lnk" data-a="pedido">📝 Meter en pedido</button><button class="ac-go" data-a="hecho">✓ Preparado / hecho</button>')}</div>
       <div class="sg-x"></div></div></div>`).join('');
   const nuevos = l.filter(i => CA_JUAN() ? i.nuevo_juan : i.nuevo_alm).map(i => i.clave);
   if (nuevos.length) jpost('/api/seg/almacen/visto', { claves: nuevos }).then(caBadge).catch(() => {});
@@ -63,6 +63,7 @@ function caPinta() {
   });
 }
 async function caAccion(it, a, d) {
+  if (a === 'pedido') return caPedido(it);
   const x = d.querySelector('.sg-x');
   if (a === 'ver') { if (x.dataset.v === 'ver' && x.innerHTML) { x.innerHTML = ''; x.dataset.v = ''; return; } x.dataset.v = 'ver'; return sgVer(it, x); }
   if (a === 'resp') { if (x.dataset.v === 'resp' && x.innerHTML) { x.innerHTML = ''; x.dataset.v = ''; return; } x.dataset.v = 'resp'; return caResp(it, x); }
@@ -113,4 +114,14 @@ function caResp(it, x) {
       f.querySelector('.sg-rr').innerHTML = '<span class="ok-t">✅ Enviado</span>';
     } catch (er) { f.querySelector('.sg-rr').innerHTML = `<span class="err-t">❌ ${escH(er.message)}</span>`; bt.disabled = false; }
   };
+}
+
+// Almacén: igual que «Crear presupuesto o pedido» de Juan: abre Nuevo pedido con el cliente del correo; al guardarlo, el correo queda hecho
+function caPedido(it) {
+  if ((PE.lin.length || PE.cli) && !confirm('En «Nuevo pedido» hay otro pedido a medias. ¿Lo cambio por este cliente?')) return;
+  PE = { cli: null, lin: [], emp: PE.emp, ref: it.ref || '', nota: '', sg: { clave: it.clave, cliente: it.cliente, que: it.que, asunto: it.asunto, de: it.de, alm: true } };
+  if (it.ficha) PE.cli = { id: it.ficha.contacto || it.ficha.id, nombre: it.ficha.nombre, email: it.de };
+  peGuarda();
+  location.hash = '#pedidos';
+  if (!it.ficha) setTimeout(() => { const q = $('#pe-cq'); if (q) { q.value = (it.cliente || it.nombre || (it.de || '').split('@')[1] || '').slice(0, 40); q.dispatchEvent(new Event('input')); q.focus(); } }, 300);
 }

@@ -134,7 +134,7 @@ function pePinta() {
   $('#pe-vacio').hidden = !!PE.lin.length;
   const nArt = PE.lin.filter(l => l.tipo !== 'nota' && l.tipo !== 'seccion').length;
   const sgb = $('#pe-sg'); if (sgb) { sgb.hidden = !PE.sg; if (PE.sg) { sgb.innerHTML = `📥 Presupuesto para el correo de <b>${escH(PE.sg.cliente || PE.sg.de)}</b>: «${escH(PE.sg.asunto || '')}»${PE.sg.que ? ' — ' + escH(PE.sg.que) : ''} <a href="#" class="lnk" id="pe-sgx">quitar</a>`; $('#pe-sgx').onclick = e => { e.preventDefault(); PE.sg = null; peGuarda(); pePinta(); }; } }
-  const env = $('#pe-env'); env.hidden = !PE.sg;
+  const env = $('#pe-env'); env.hidden = !PE.sg || !!PE.sg.alm;
   const et = $('#pe-env-to'), ek = PE.sg ? PE.sg.clave || PE.sg.de || '' : '';
   if (et.dataset.k !== ek) { et.dataset.k = ek; et.value = PE.sg ? (PE.sg.de || '') : ''; }   // cada correo con su remitente (no el del anterior)
   const mailCli = PE.sg ? ($('#pe-env-to').value || PE.sg.de) : (PE.cli && PE.cli.email);
@@ -304,7 +304,7 @@ async function peCrea(confirmar) {
   const para = PE.sg ? $('#pe-env-to').value.split(/[,;\s]+/).map(x => x.trim()).filter(x => x.includes('@')) : [];
   const mail = para.length ? para.join(', ') : PE.cli.email;
   const avi = confirmar && $('#pe-avi').checked && mail;
-  const envPre = !confirmar && PE.sg && $('#pe-env-ck').checked;
+  const envPre = !confirmar && PE.sg && !PE.sg.alm && $('#pe-env-ck').checked;
   if (envPre && !para.length) return alertBox('Pon el email al que enviar el presupuesto');
   if (!confirm(`¿${confirmar ? 'Crear el PEDIDO' + (avi ? ' y enviar la confirmación a ' + mail : '') : 'Guardar el PRESUPUESTO' + (envPre ? ' y enviárselo a ' + mail : '')} de ${PE.cli.nombre} (${PE.lin.length} artículos) en ${nomEmp}?`)) return;
   const bs = [$('#pe-pre'), $('#pe-ped')]; bs.forEach(b => b.disabled = true);
@@ -325,7 +325,7 @@ async function peCrea(confirmar) {
       catch (e) { alertBox('El presupuesto está creado, pero no se pudo enviar: ' + e.message + '\nEnvíalo desde Ventas.'); }
     }
     $('#pe-env-to').value = ''; $('#pe-env-nota').value = '';
-    if (PE.sg) { try { await jpost('/api/seg/marca', { claves: [PE.sg.clave], estado: 'hecho', nota: `${r.estado === 'sale' ? 'Pedido' : 'Presupuesto'} ${r.nombre}` }); } catch (_) { } }
+    if (PE.sg) { try { await jpost(PE.sg.alm ? '/api/seg/almacen/marca' : '/api/seg/marca', { claves: [PE.sg.clave], estado: 'hecho', nota: `${r.estado === 'sale' ? 'Pedido' : 'Presupuesto'} ${r.nombre}` }); } catch (_) { } }
     PE = { cli: null, lin: [], emp: PE.emp }; peGuarda(); $('#pe-ref').value = ''; $('#pe-nota').value = ''; $('#pe-nent').value = ''; $('#pe-hbox').hidden = true; pePinta(); peDirs();
   } catch (e) { alertBox(e.message); }
   bs.forEach(b => b.disabled = false);
