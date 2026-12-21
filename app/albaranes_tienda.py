@@ -116,10 +116,13 @@ def setup(app, *, odoo, current_user, guard, data_dir, es_admin, tienda_de, nomb
             raise HTTPException(403, "Solo administración")
         b = await request.json()
         nombres = [str(x).strip() for x in (b.get("tickets") or []) if str(x).strip()][:50]
+        ids = [int(x) for x in (b.get("ids") or []) if str(x).isdigit()][:500]   # por id de pos.order (los nombres se repiten entre sesiones)
+        nota = (b.get("nota") or "Ticket anterior al 9/12 que se quedó sin facturar")[:200]
 
         def run():
-            oo = odoo.search_read("pos.order", [("name", "in", nombres), ("partner_id", "!=", False), ("account_move", "=", False), ("state", "in", ["paid", "done"])],
-                                  ["name", "date_order", "amount_total", "partner_id", "config_id", "company_id"], company_ids=TODAS, limit=50)
+            dom = [("id", "in", ids)] if ids else [("name", "in", nombres)]
+            oo = odoo.search_read("pos.order", dom + [("partner_id", "!=", False), ("account_move", "=", False), ("state", "in", ["paid", "done"])],
+                                  ["name", "date_order", "amount_total", "partner_id", "config_id", "company_id"], company_ids=TODAS, limit=500)
             hechos = []
             with lock, con() as c:
                 ya = {r[0] for r in c.execute("SELECT pos_order_id FROM alb")}
@@ -133,9 +136,9 @@ def setup(app, *, odoo, current_user, guard, data_dir, es_admin, tienda_de, nomb
                                  VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                               (nuevo_numero(c, t), t, o["company_id"][0], o["id"], o["name"], o["date_order"][:16], o["partner_id"][0], o["partner_id"][1],
                                round(o["amount_total"], 2), 0 if d["cuenta"] else 1, "a su cuenta" if d["cuenta"] else ", ".join(sorted(d["formas"])) or "pagado",
-                               "recuperado", time.time(), u, "Ticket anterior al 9/12 que se quedó sin facturar"))
+                               "recuperado", time.time(), u, nota))
                     hechos.append(o["name"])
-            return {"ok": True, "metidos": hechos, "no_encontrados": [n for n in nombres if n not in {o["name"] for o in oo}]}
+            return {"ok": True, "metidos": hechos, "n": len(hechos), "no_encontrados": [n for n in nombres if n not in {o["name"] for o in oo}]}
         return guard(run)
 
     # ---------- tienda ----------

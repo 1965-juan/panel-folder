@@ -1649,6 +1649,13 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard, es_admin, de
                         pass
             out = []
             propias = ("DISTRIPLUS", "LOGIPAPER", "INGRAF", "FERMASA")
+            # un pedido lanzado desde el Panel AC / tablero y cuadrado luego con la factura sigue siendo un pedido normal: almacén lo recibe
+            pos_ids = [pid for pid in {(p.get("purchase_id") or [0])[0] for p in pk} if (docs_po.get(pid) or {}).get("de_factura")]
+            if pos_ids:
+                for x in odoo.search_read("purchase.order", [("id", "in", pos_ids)], ["origin"], company_ids=cids):
+                    o = (x.get("origin") or "")
+                    if o.startswith(("AC Panel", "Pendiente de", "Tablero")) or " — S" in o:
+                        docs_po[x["id"]]["de_factura"] = False
             for p in pk:
                 # solo entradas de proveedor: con pedido de compra, que no sea entre nuestras empresas ni un pedido hecho desde una factura de gasto
                 po_ = (p.get("purchase_id") or [0])[0]
