@@ -421,6 +421,9 @@ def setup(app, *, odoo, current_user, guard, data_dir, es_admin, modulos_de, nom
                 if ahora.strftime("%H:%M") >= HORA_NOCHE and ultimo != ahora.date():
                     ultimo = ahora.date()
                     procesar_cola()
+                    # y se vuelve a buscar cada noche, por si han aparecido duplicados nuevos
+                    if not estado["calculando"]:
+                        lanzar()
             except Exception as e:
                 print("[duplicados] noche", e, flush=True)
     threading.Thread(target=bucle_noche, daemon=True).start()
