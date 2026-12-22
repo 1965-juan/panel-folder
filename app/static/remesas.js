@@ -25,7 +25,8 @@ function rmPinta() {
       <label>Cuenta <select id="rm-cu">${RM.cuentas.map(c => `<option value="${c.id}" ${c.id === (cu || RM.cuenta_def) ? 'selected' : ''}>${escH(c.nombre)}${c.iban ? ' · …' + escH(c.iban.replace(/\s/g, '').slice(-4)) : ''}</option>`).join('')}</select></label>
       <button class="ac-go" id="rm-go" ${sel.length && !RM_Q ? '' : 'disabled'}>🏦 Remesar ${sel.length} recibo${sel.length === 1 ? '' : 's'} · ${eur(tot)} y generar fichero</button>
       <button class="lnk" id="rm-qm">${RM_Q ? '↩ volver a poner las marcadas' : '✕ quitar las marcadas de la lista'}</button>
-      <span style="display:flex;gap:6px;align-items:center">· vencimiento de las marcadas <input type="date" id="rm-nv"><button class="lnk" id="rm-nvb">cambiar</button></span></div>
+      <span style="display:flex;gap:6px;align-items:center;background:#fff8e6;border-radius:8px;padding:4px 8px">📅 <b>Cambiar vencimiento de las marcadas</b> a <input type="date" id="rm-nv"><button class="btn" id="rm-nvb" ${sel.length ? '' : 'disabled'}>Cambiar ${sel.length || ''}</button></span>
+      <span id="rm-fds" class="muted"></span></div>
     <table class="co-t rm-t" style="text-align:left"><thead><tr><th></th><th>Factura</th><th>Cliente</th><th>Fecha factura</th><th>Vencimiento</th><th class="num">Importe</th><th>SEPA</th></tr></thead><tbody>
     ${fil.map(r => `<tr${r.vence && r.vence < RM.hoy ? ' style="background:#fff6f6"' : ''}><td><input type="checkbox" class="rm-c" data-id="${r.move_id}" ${RM_SEL.has(r.move_id) ? 'checked' : ''} ${r.sepa === 'ok' || RM_Q ? '' : 'disabled title="Sin SEPA válido"'}></td>
       <td><a class="lnk" target="_blank" rel="noopener" href="${ODOO}/odoo/action-account.action_move_out_invoice_type/${r.move_id}">${escH(r.factura)}</a><button class="lnk rm-x" data-id="${r.move_id}" title="${RM_Q ? 'Volver a ponerlo en la lista' : 'Quitar de la lista (no toca Odoo)'}" style="margin-left:4px">${RM_Q ? '↩' : '✕'}</button>${r.fin_mes ? '' : ' <span class="bdg" title="No tiene plazo «Fin del mes siguiente», pero el cliente tiene SEPA activo">otro plazo</span>'}</td>
@@ -67,6 +68,11 @@ function rmPinta() {
     const fecha = prompt('Fecha de la firma (AAAA-MM-DD), vacío = hoy:', ''); if (fecha === null) return;
     try { await jpost(`/api/clientes/${b.dataset.c}/sepa_firmado?company=${RM_E}`, { iban, fecha }); alertBox('✅ Mandato SEPA activado'); rmOpen(); } catch (e) { alertBox(e.message); }
   });
+  // aviso de fin de semana: el banco no carga en sábado ni domingo
+  const finde = v => { if (!v) return ''; const d = new Date(v + 'T12:00'), w = d.getDay(); if (w && w !== 6) return '';
+    const l = new Date(d); l.setDate(d.getDate() + (w === 6 ? 2 : 1)); return `⚠️ el ${v.slice(8, 10)}/${v.slice(5, 7)} es ${w ? 'sábado' : 'domingo'}: mejor el lunes ${l.toLocaleDateString('es-ES', { day: '2-digit', month: '2-digit' })}`; };
+  const avisoF = () => { const a = [finde(($('#rm-fc') || {}).value), finde(($('#rm-nv') || {}).value)].filter(Boolean); $('#rm-fds').innerHTML = a.length ? `<b style="color:#b00020">${a.join(' · ')}</b>` : ''; };
+  ['#rm-fc', '#rm-nv'].forEach(k => { const x = $(k); if (x) x.addEventListener('change', avisoF); }); avisoF();
   $('#rm-go').onclick = async () => {
     const fcv = $('#rm-fc').value, cuv = +$('#rm-cu').value, cn = (RM.cuentas.find(c => c.id === cuv) || {}).nombre || '';
     if (!fcv) return alertBox('Elige la fecha de cobro');
