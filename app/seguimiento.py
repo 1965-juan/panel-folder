@@ -1399,6 +1399,55 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard, es_admin):
                 err.append(f"{h}:{p} {str(e)[:60]}")
         raise HTTPException(400, "No se ha podido enviar: " + " · ".join(err))
 
+    @app.post("/api/seg/llamada/email")
+    async def seg_llamada_email(request: Request):
+        """{clave, tipo}: cuando no hay móvil para WhatsApp (llama un fijo), el mismo aviso por correo desde info@ al email del cliente."""
+        from email.message import EmailMessage
+        from email.utils import formatdate, make_msgid, formataddr
+        u = solo_admin(request)
+        b = await request.json()
+        it = next((x for x in (CACHE["datos"] or {}).get("items") or [] if x["clave"] == b.get("clave")), None)
+        if not it:
+            raise HTTPException(404, "No encuentro esa llamada; recarga la lista")
+        con_llamadas([it])
+        d = it.get("llamada") or {}
+        para = (b.get("email") or d.get("email") or "").strip()
+        if not re.fullmatch(r"[\w.+\-]+@[\w\-]+\.[\w.\-]+", para):
+            raise HTTPException(400, "El cliente no tiene email en Odoo")
+        tipo = b.get("tipo") or "llamada"
+        if tipo == "llamada":
+            asunto = "Hemos recibido su llamada - Folder Castellón"
+            texto = ("Buenos días,\n\nHemos recibido una llamada suya al teléfono de Folder Castellón. "
+                     "¿En qué le podemos atender? Puede contestarnos a este correo o escribirnos a pedidos@foldercastellon.es y le atendemos enseguida.\n\n"
+                     "Un saludo,\nFolder Castellón")
+        else:
+            q, sig = TXT_ACUSE.get(tipo) or TXT_ACUSE["pedido"]
+            asunto = f"Hemos recibido su {q} - Folder Castellón"
+            texto = f"Buenos días,\n\nHemos recibido correctamente su {q} por teléfono. {sig}\n\nSi necesita algo más, puede contestarnos a este correo o escribirnos a pedidos@foldercastellon.es.\n\nUn saludo,\nFolder Castellón"
+        cta = next((x for x in leer_cuentas() if x["usuario"] == "info@foldercastellon.es"), None)
+        if not cta:
+            raise HTTPException(400, "La cuenta info@ no está en el panel")
+        msg = EmailMessage()
+        msg["From"] = formataddr(("Folder Castellón", cta["usuario"]))
+        msg["To"] = para
+        msg["Subject"] = asunto
+        msg["Date"] = formatdate(localtime=True)
+        msg["Message-ID"] = make_msgid(domain=dominio(cta["usuario"]))
+        msg.set_content(texto)
+        enviar_smtp(cta, msg)
+        try:
+            M, _ = abrir_imap(cta["usuario"])
+            env = next((cp for cp, e in carpetas_de(M) if e), None)
+            if env:
+                M.append(f'"{env}"' if " " in env else env, "(\\Seen)", imaplib.Time2Internaldate(time.time()), msg.as_bytes())
+            M.logout()
+        except Exception:
+            pass
+        nota = {"llamada": "✉️ Email enviado: hemos recibido su llamada", "pedido": "✉️ Email: pedido recibido", "presupuesto": "✉️ Email: presupuesto recibido"}.get(tipo, "")
+        with lock, con() as c:
+            c.execute("INSERT OR REPLACE INTO marcas VALUES (?,?,?,?,?,?)", (it["clave"], "hecho", "", nota + f" ({para})", u, time.time()))
+        return {"ok": True, "para": para}
+
     @app.post("/api/seg/responder")
     async def seg_responder(request: Request):
         """Responde desde la misma cuenta en la que entró el correo, en el mismo hilo, y deja copia en Enviados (se ve en Spark)."""

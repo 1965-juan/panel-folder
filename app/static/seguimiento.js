@@ -154,7 +154,9 @@ function sgLlamadaBotones(i) {
   return (w ? `<button class="ac-go" data-a="wa_llamada" title="Desde el WhatsApp del panel">💬 WhatsApp: «hemos recibido su llamada»</button>
       <button class="lnk" data-a="wa_pedido">✅ WhatsApp: pedido recibido</button><button class="lnk" data-a="wa_presupuesto">✅ WhatsApp: presupuesto recibido</button>` : '')
     + (d.telefono ? `<a class="lnk" href="tel:${escH(d.telefono)}">📞 Llamar</a>` : '')
-    + (d.email ? `<a class="lnk" href="mailto:${escH(d.email)}">✉️ Email</a>` : '')
+    + (!w && d.email ? `<button class="ac-go" data-a="em_llamada" title="Desde info@ a ${escH(d.email)}">✉️ Email: «hemos recibido su llamada»</button>
+      <button class="lnk" data-a="em_pedido">✅ Email: pedido recibido</button><button class="lnk" data-a="em_presupuesto">✅ Email: presupuesto recibido</button>` : '')
+    + (w && d.email ? `<a class="lnk" href="mailto:${escH(d.email)}">✉️ Email</a>` : '')
     + '<button class="lnk" data-a="ver">🔎 Ver aviso</button>';
 }
 async function sgLlamadaWa(it, tipo, d) {
@@ -181,6 +183,13 @@ async function sgAccion(it, a, d) {
   if (a === 'resp') { if (x.dataset.v === 'resp' && x.innerHTML) { x.innerHTML = ''; x.dataset.v = ''; return; } x.dataset.v = 'resp'; return sgResp(it, x); }
   if (a === 'pres') return sgPres(it);
   if (a.startsWith('wa_')) return sgLlamadaWa(it, a.slice(3), d);
+  if (a.startsWith('em_')) {
+    const tipo = a.slice(3), q = { llamada: '«hemos recibido su llamada, ¿en qué le podemos atender?»', pedido: '«hemos recibido su pedido»', presupuesto: '«hemos recibido su solicitud de presupuesto»' }[tipo];
+    if (!confirm(`¿Enviar por email ${q} a ${it.llamada.email}?`)) return;
+    try { await jpost('/api/seg/llamada/email', { clave: it.clave, tipo }); d.remove(); SG.items = SG.items.filter(x => x.clave !== it.clave); alertBox('Email enviado a ' + it.llamada.email); }
+    catch (e) { alertBox(e.message); }
+    return;
+  }
   if (a === 'll_cli') return sgLlamadaCli(it, x);
   if (a === 'rapido') {   // hecho sin abrir: se quita al momento y se guarda por detrás
     d.style.opacity = .3; d.style.pointerEvents = 'none';
