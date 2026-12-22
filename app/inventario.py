@@ -435,7 +435,7 @@ def setup(app, *, odoo, current_user, guard, es_admin, data_dir, nombre_usuario)
                     sin.append(l)
                     continue
                 t = round(sum(x["quantity"] for x in st.get(l["product_id"], [])), 3)
-                d = round(l["cant"] - t, 3)
+                d = round(l["cant"] if r["ubic"] == "LOTE" else l["cant"] - t, 3)   # en el lote se suma a lo ya contado
                 cu = cost.get(l["product_id"], 0)
                 out.append({**l, "teorico": t, "dif": d, "coste": cu, "valor": round(d * cu, 2), "pvp": pvp.get(l["product_id"], 0),
                             "valor_contado": round(l["cant"] * cu, 2)})
@@ -468,15 +468,19 @@ def setup(app, *, odoo, current_user, guard, es_admin, data_dir, nombre_usuario)
             st = teorico(U, [l["product_id"] for l in ls])
             ctx = {"inventory_mode": True, "inventory_name": f"Recuento panel #{rid} {r['nombre']}"[:120]}
             qids, cambios, errores = [], [], []
+            # en el Lote provisional el stock solo viene de lo que se cuenta: cada recuento SUMA a lo que ya había
+            # (así se pueden añadir cosas que salen después sin pisar lo contado antes)
+            suma = r["ubic"] == "LOTE"
             for l in ls:
                 qs = st.get(l["product_id"], [])
                 t = sum(x["quantity"] for x in qs)
-                if abs(l["cant"] - t) < 0.0001:
+                cant = (t + l["cant"]) if suma else l["cant"]
+                if abs(cant - t) < 0.0001:
                     continue
                 try:
                     principal = [x for x in qs if x["location_id"][0] == U["loc"] and not x.get("lot_id")]
                     otros = sum(x["quantity"] for x in qs if not principal or x["id"] != principal[0]["id"])
-                    objetivo = l["cant"] - otros
+                    objetivo = cant - otros
                     if principal:
                         odoo.call("stock.quant", "write", [E], ids=[principal[0]["id"]], vals={"inventory_quantity": objetivo}, context=dict(ctx))
                         qid = principal[0]["id"]
@@ -485,7 +489,7 @@ def setup(app, *, odoo, current_user, guard, es_admin, data_dir, nombre_usuario)
                                                                                   "inventory_quantity": objetivo}], context=dict(ctx))
                         qid = qid[0] if isinstance(qid, list) else qid
                     qids.append(qid)
-                    cambios.append({"producto": l["nombre"], "antes": t, "ahora": l["cant"]})
+                    cambios.append({"producto": l["nombre"], "antes": t, "ahora": cant})
                 except Exception as e:
                     errores.append({"producto": l["nombre"], "error": str(e)[:200]})
             if qids:
