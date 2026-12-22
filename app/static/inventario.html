@@ -277,7 +277,7 @@ async function inicio() {
   $('#ig-ub').innerHTML = libres.map(u => `<option value="${u.codigo}">${escH(u.nombre)}</option>`).join('');
   $('#ig-go').disabled = !libres.length;
   const abiertos = IV.filter(i => i.estado === 'abierto').map(i => i.ubic);
-  if (!INI.admin) { $('#n-ub').innerHTML = INI.ubicaciones.filter(u => abiertos.includes(u.codigo)).map(u => `<option value="${u.codigo}">${escH(u.nombre)}</option>`).join(''); $('#n-go').disabled = !abiertos.length; }
+  if (!INI.admin) { $('#n-ub').innerHTML = INI.ubicaciones.filter(u => abiertos.includes(u.codigo) || u.codigo === 'LOTE').map(u => `<option value="${u.codigo}">${escH(u.nombre)}</option>`).join(''); $('#n-go').disabled = !INI.ubicaciones.some(u => abiertos.includes(u.codigo) || u.codigo === 'LOTE'); }
 }
 /* ---------- códigos por identificar ---------- */
 let PD = null, PDU = null;

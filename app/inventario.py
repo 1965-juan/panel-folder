@@ -257,7 +257,7 @@ def setup(app, *, odoo, current_user, guard, es_admin, data_dir, nombre_usuario)
             raise HTTPException(400, "No puedes contar en esa ubicación")
         nom = (b.get("nombre") or "").strip()[:80] or f"Recuento {dt.date.today().strftime('%d/%m/%Y')}"
         inv = inv_abierto(ub)   # si hay un inventario general abierto en esa ubicación, la zona va dentro
-        if not inv and not es_admin(u):   # las tiendas solo cuentan cuando el administrador abre el inventario
+        if not inv and not es_admin(u) and ub != "LOTE":   # las tiendas solo cuentan cuando el administrador abre el inventario (el lote, siempre)
             raise HTTPException(400, f"No hay ningún inventario abierto en {UBIC[ub]['nombre']}. Lo abre el administrador los días de recuento.")
         with lock, con() as c:
             rid = c.execute("INSERT INTO recuentos (ubic, nombre, estado, usuario, cuando, inv_id) VALUES (?,?,?,?,?,?)",
