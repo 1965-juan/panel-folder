@@ -874,6 +874,48 @@ def setup(app, *, data_dir: Path, odoo, current_user, es_admin, demo):
                         "category": t.get("category"), "texto": body})
         return out
 
+    PLANTILLAS_PANEL = [
+        {"name": "llamada_recibida", "category": "UTILITY", "language": "es",
+         "texto": "Hemos recibido una llamada al teléfono de Folder. Para darle mejor atención le podemos atender a través de este WhatsApp "
+                  "o, si lo prefiere, por correo electrónico en pedidos@foldercastellon.es", "ejemplo": []},
+        {"name": "llamada_acuse", "category": "UTILITY", "language": "es",
+         "texto": "Hola, somos Folder Castellón. Hemos recibido correctamente su {{1}} por teléfono. {{2}} "
+                  "Si necesita algo más, puede escribirnos por aquí o a pedidos@foldercastellon.es",
+         "ejemplo": ["pedido", "Lo estamos preparando y le avisaremos cuando esté listo."]},
+    ]
+
+    @app.post("/api/wa/plantillas/alta")
+    def wa_plantillas_alta(request: Request):
+        """Manda a Meta para aprobación las plantillas que usa el panel (las que aún no existan)."""
+        solo_admin(request)
+        if not conectado():
+            raise HTTPException(503, "El WhatsApp del panel no está conectado")
+        ya = {t["name"] for t in wa_plantillas(request)}
+        out = []
+        for t in PLANTILLAS_PANEL:
+            if t["name"] in ya:
+                out.append({"name": t["name"], "resultado": "ya existía"})
+                continue
+            body = {"type": "BODY", "text": t["texto"]}
+            if t["ejemplo"]:
+                body["example"] = {"body_text": [t["ejemplo"]]}
+            datos = {"name": t["name"], "category": t["category"], "language": t["language"], "components": [body]}
+            try:
+                if provider == "meta":
+                    waba = os.environ.get("WA_WABA_ID", "")
+                    if not waba:
+                        raise HTTPException(400, "Falta WA_WABA_ID para dar de alta plantillas")
+                    r = http.post(f"https://graph.facebook.com/v23.0/{waba}/message_templates", headers={"Authorization": f"Bearer {clave_wa()}"}, json=datos)
+                    if r.status_code >= 300:
+                        raise HTTPException(502, r.text[:300])
+                    r = r.json()
+                else:
+                    r = api_wa("POST", "/v1/configs/templates", json=datos)
+                out.append({"name": t["name"], "resultado": r.get("status") or "enviada", "id": r.get("id")})
+            except HTTPException as e:
+                out.append({"name": t["name"], "error": e.detail})
+        return out
+
     @app.get("/api/wa/destinatarios")
     def wa_destinatarios(request: Request):
         solo_admin(request)
