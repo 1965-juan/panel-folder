@@ -65,7 +65,30 @@ class Odoo:
                 "peticiones_1min": sum(1 for t, _ in self.hist if ahora - t < 60), "peticiones_10min": len(ult),
                 "top_10min": Counter(ult).most_common(15)}
 
+    def _servicios_entregados(self, so_ids, company_ids):
+        """Antes de facturar: los servicios del pedido (instalación, configuración, licencias, conceptos de presupuesto…)
+        se dan por entregados, para que entren en la factura junto con el material."""
+        try:
+            so_ids = [int(x) for x in so_ids or [] if x]
+            if not so_ids:
+                return
+            ls = self.search_read("sale.order.line", [("order_id", "in", so_ids), ("qty_delivered_method", "=", "manual"),
+                                                      ("display_type", "=", False), ("state", "=", "sale")],
+                                  ["product_uom_qty", "qty_delivered"], company_ids)
+            for l in ls:
+                if (l.get("qty_delivered") or 0) < (l.get("product_uom_qty") or 0):
+                    self.call("sale.order.line", "write", company_ids, ids=[l["id"]], vals={"qty_delivered": l["product_uom_qty"]})
+        except Exception as e:
+            print("[odoo] servicios entregados:", e, flush=True)
+
     def call(self, model, method, company_ids=None, **params):
+        if model == "sale.advance.payment.inv" and method == "create":
+            v = (params.get("vals_list") or [{}])[0]
+            ids = [i for c in (v.get("sale_order_ids") or []) if isinstance(c, (list, tuple)) and c and c[0] == 6 for i in c[2]]
+            ids = ids or (params.get("context") or {}).get("active_ids") or []
+            self._servicios_entregados(ids, company_ids)
+        elif model == "sale.order" and method in ("_create_invoices", "action_create_invoice"):
+            self._servicios_entregados(params.get("ids"), company_ids)
         self._antes(f"{model}.{method}")
         if company_ids:
             ctx = params.setdefault("context", {})
