@@ -596,3 +596,5 @@ body.ro #v-ventas .card [title^="Grupo Gimeno"] { pointer-events: none; }
 
 .ve-emp{margin:6px 0}.ve-emp button small{opacity:.7;margin-left:4px}
 .ve-emp-b{margin:14px 0 6px}.ve-emp-h{display:flex;justify-content:space-between;align-items:center;margin:0 0 6px;padding:6px 10px;background:#eef3fb;border-left:4px solid #1a73e8;border-radius:6px;font-size:1rem}
+
+.tk-adj{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0}.tk-adj a{background:#f1ecfb;border-radius:8px;padding:3px 9px;font-size:13px;text-decoration:none;color:#4A2991}
