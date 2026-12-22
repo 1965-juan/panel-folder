@@ -1024,7 +1024,8 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard, es_admin):
 
     # ---------- llamadas de la secretaria IA (entran en info@ como «Resumen llamada») ----------
     def es_llamada(it):
-        return "secretariaia" in f"{it.get('nombre') or ''} {it.get('de') or ''}".lower()
+        g = (lambda k: it[k]) if not isinstance(it, dict) else it.get   # vale para dict y para filas de sqlite
+        return "secretariaia" in f"{g('nombre') or ''} {g('de') or ''}".lower()
 
     def info_llamada(mid):
         with con() as c:
