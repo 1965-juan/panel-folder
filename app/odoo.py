@@ -1,5 +1,6 @@
 """Cliente mínimo para la API JSON-2 de Odoo 19 (y datos de demostración)."""
 import os
+import re
 import datetime as dt
 import threading
 import time
@@ -81,7 +82,36 @@ class Odoo:
         except Exception as e:
             print("[odoo] servicios entregados:", e, flush=True)
 
+    GRUPO_GIMENO = ("nealis", "fobesa", "facsa", "fomento", "genera", "obremo", "inturex", "intelier", "aguas de benic", "gimeno")
+
+    def _sin_ord_gimeno(self, move_ids, company_ids):
+        """Las facturas a empresas del Grupo Gimeno sin ORD las rechazan todas: no se validan desde el panel."""
+        try:
+            ms = self.search_read("account.move", [("id", "in", [int(x) for x in move_ids or []]), ("move_type", "=", "out_invoice")],
+                                  ["name", "ref", "partner_id", "commercial_partner_id"], company_ids)
+        except Exception:
+            return
+        malas = []
+        for m in ms:
+            if re.search(r"ORD\s*\d{5,}|\b64\d{8}\b", m.get("ref") or "", re.I):
+                continue
+            cp = (m.get("commercial_partner_id") or m.get("partner_id") or [0, ""])
+            p = self.search_read("res.partner", [("id", "=", cp[0])], ["name", "email", "category_id"], company_ids)
+            if not p:
+                continue
+            nom = f"{p[0].get('name') or ''} {p[0].get('email') or ''}".lower()
+            etiq = []
+            if p[0].get("category_id"):
+                etiq = [c["name"].lower() for c in self.search_read("res.partner.category", [("id", "in", p[0]["category_id"])], ["name"], company_ids)]
+            if any(g in nom for g in self.GRUPO_GIMENO) or any("gimeno" in e for e in etiq):
+                malas.append(f"{m.get('name') or 'borrador'} ({cp[1]})")
+        if malas:
+            raise OdooError("Falta la ORD en la referencia de la factura: " + ", ".join(malas)
+                            + ". Las empresas del Grupo Gimeno / Nealis rechazan las facturas sin ORD. Pon la ORD y vuelve a validarla.")
+
     def call(self, model, method, company_ids=None, **params):
+        if model == "account.move" and method == "action_post":
+            self._sin_ord_gimeno(params.get("ids"), company_ids)
         if model == "sale.advance.payment.inv" and method == "create":
             v = (params.get("vals_list") or [{}])[0]
             ids = [i for c in (v.get("sale_order_ids") or []) if isinstance(c, (list, tuple)) and c and c[0] == 6 for i in c[2]]
