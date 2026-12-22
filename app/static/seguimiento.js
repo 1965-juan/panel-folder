@@ -126,9 +126,28 @@ function sgLlamadaHtml(i) {
   const d = i.llamada;
   return `<div class="sg-2" style="background:#f3efff;border-radius:8px;padding:6px 9px;margin:4px 0">
     <b>📞 Llamada</b> · ${d.telefono ? `<a href="tel:${escH(d.telefono)}">${escH(d.telefono)}</a>` : '<span class="bdg b-bad">número oculto</span>'}
-    ${d.cliente ? ` · <b>${escH(d.cliente)}</b>${d.contacto && d.contacto !== d.cliente ? ' (' + escH(d.contacto) + ')' : ''}` : (d.telefono ? ' · <span class="bdg">no lo tenemos como cliente</span>' : '')}
+    ${d.cliente ? ` · <b>${escH(d.cliente)}</b>${d.contacto && d.contacto !== d.cliente ? ' (' + escH(d.contacto) + ')' : ''}${d.por_nombre ? ' <span class="muted">(por el nombre)</span>' : ''}` : (d.telefono ? ' · <span class="bdg">no lo tenemos por el teléfono</span>' : '')}
+    <button class="lnk" data-a="ll_cli">👤 ${d.cliente ? 'No es este cliente' : '¿De qué cliente es?'}</button>
     ${d.telefono && !d.es_movil ? ` · <span class="muted">es un fijo${d.whatsapp ? ' — WhatsApp al móvil de ' + escH(d.whatsapp_de || 'la empresa') : ''}</span>` : ''}
     <div style="margin-top:3px">${escH(d.resumen || '')}</div></div>`;
+}
+function sgLlamadaCli(it, x) {
+  if (x.dataset.v === 'cli' && x.innerHTML) { x.innerHTML = ''; x.dataset.v = ''; return; }
+  x.dataset.v = 'cli';
+  x.innerHTML = `<div style="margin:6px 0"><input id="llc-q" placeholder="Busca el cliente (nombre, CIF, email)…" style="width:100%;max-width:420px"> <div id="llc-r" style="margin-top:4px"></div>
+    <small class="muted">Al elegirlo, el teléfono ${escH(it.llamada.telefono || '')} se guarda en su ficha y la próxima vez lo reconocerá solo.</small></div>`;
+  const q = x.querySelector('#llc-q'), r = x.querySelector('#llc-r'); let tm;
+  q.value = (it.llamada.resumen.match(/(?:desde|de)\s+([A-ZÁÉÍÓÚÑ][\wÁÉÍÓÚÑáéíóúñ'’.-]+(?:\s+[A-ZÁÉÍÓÚÑ][\wÁÉÍÓÚÑáéíóúñ'’.-]+){0,2})/) || [])[1] || '';
+  const busca = async () => { if (q.value.trim().length < 2) { r.innerHTML = ''; return; }
+    const L = await api('/api/pedidos/clientes?q=' + encodeURIComponent(q.value.trim()));
+    r.innerHTML = L.length ? L.slice(0, 12).map(c => `<button class="lnk" data-p="${c.id}" style="display:block;text-align:left">${escH(c.display_name || c.nombre)}${c.city ? ' <span class="muted">· ' + escH(c.city) + '</span>' : ''}</button>`).join('') : '<span class="muted">Nada con ese nombre: prueba con otra palabra</span>';
+    r.querySelectorAll('[data-p]').forEach(b => b.onclick = async () => {
+      try { const res = await jpost('/api/seg/llamada/cliente', { clave: it.clave, partner_id: +b.dataset.p });
+        it.llamada = res.llamada; x.innerHTML = ''; x.dataset.v = '';
+        sgLista();
+        alertBox(`Llamada asignada a ${res.llamada.cliente}` + (res.guardado ? ` · teléfono ${res.guardado} guardado en su ficha` : ''));
+      } catch (e) { alertBox(e.message); } }); };
+  q.oninput = () => { clearTimeout(tm); tm = setTimeout(busca, 300); }; q.focus(); busca();
 }
 function sgLlamadaBotones(i) {
   const d = i.llamada, w = !!d.whatsapp;
@@ -162,6 +181,7 @@ async function sgAccion(it, a, d) {
   if (a === 'resp') { if (x.dataset.v === 'resp' && x.innerHTML) { x.innerHTML = ''; x.dataset.v = ''; return; } x.dataset.v = 'resp'; return sgResp(it, x); }
   if (a === 'pres') return sgPres(it);
   if (a.startsWith('wa_')) return sgLlamadaWa(it, a.slice(3), d);
+  if (a === 'll_cli') return sgLlamadaCli(it, x);
   if (a === 'rapido') {   // hecho sin abrir: se quita al momento y se guarda por detrás
     d.style.opacity = .3; d.style.pointerEvents = 'none';
     try { await jpost('/api/seg/marca', { claves: [it.clave], estado: 'hecho' }); d.remove(); SG.items = SG.items.filter(x => x.clave !== it.clave); SG.avisos = SG.avisos.filter(x => x.clave !== it.clave); sgTabs(); sgBadge(); }

@@ -1226,6 +1226,7 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard):
         return out
 
     app.state.contacto_whatsapp = contacto_whatsapp
+    app.state.cliente_por_telefono = cliente_por_telefono
 
     def desde_whatsapp(wa_id, nombre, texto, usuario, mid=None):
         """Una conversación de WhatsApp pasa a Correo como pedido, con el cliente sacado del teléfono,

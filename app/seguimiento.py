@@ -642,7 +642,8 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard, es_admin):
 
         for hk, g in grupos.items():
             g.sort(key=lambda f: f["ts"])
-            pide = [f for f in g if not f["enviado"] and f["clase"] in PIDE and f["ts"] >= t0]
+            # las llamadas de la secretaria IA entran todas (aunque la IA no las clasifique como pedido o petición de precio)
+            pide = [f for f in g if not f["enviado"] and (f["clase"] in PIDE or es_llamada(f)) and f["ts"] >= t0]
             if not pide:
                 continue
             p0 = pide[0]
@@ -1028,7 +1029,7 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard, es_admin):
     def info_llamada(mid):
         with con() as c:
             r = c.execute("SELECT datos FROM llamadas WHERE mid=?", (mid,)).fetchone()
-            if r and json.loads(r["datos"]).get("v") == 3:
+            if r and (json.loads(r["datos"]).get("v") == 4 or json.loads(r["datos"]).get("a_mano")):
                 return json.loads(r["datos"])
             f = c.execute("SELECT texto, cli FROM hist WHERE id=?", (mid,)).fetchone()
             if f and "Resumen" not in (f["texto"] or ""):   # en el hilo hay respuestas: el aviso es el correo de la secretaria
@@ -1041,7 +1042,7 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard, es_admin):
         mr = re.search(r"Resumen:\s*(.+?)(?:\n\s*\n|Tel[eé]fono de origen|$)", texto, re.S)
         tel = re.sub(r"\D", "", mt.group(1)) if mt else ""
         d = {"telefono": ("+" + tel if len(tel) > 9 else ("+34" + tel if tel else "")), "resumen": (mr.group(1).strip() if mr else texto.strip())[:1500],
-             "v": 3, "oculto": not tel, "cliente": "", "cliente_id": None, "whatsapp": "", "email": "", "es_movil": False}
+             "v": 4, "oculto": not tel, "cliente": "", "cliente_id": None, "whatsapp": "", "email": "", "es_movil": False}
         if tel:
             try:
                 info = app.state.contacto_whatsapp(tel)
@@ -1058,6 +1059,8 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard, es_admin):
                 while not ps and len(pal) >= 2:   # «Farmacia Marisa Monfort d'Aleixandre» → «Farmacia Marisa Monfort» → «Farmacia Marisa»
                     pal = pal[:-1]
                     ps = odoo.search_read("res.partner", [("parent_id", "=", False)] + [("name", "ilike", w) for w in pal], ["name", "email"], company_ids=[1, 2, 4, 5], limit=3)
+                if len(ps) != 1:
+                    ps = _parecido_nombre(nom)
                 if len(ps) == 1:
                     d.update(cliente=ps[0]["name"], cliente_id=ps[0]["id"], por_nombre=True, email=d.get("email") or ps[0].get("email") or "")
             except Exception as e:
@@ -1065,6 +1068,40 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard, es_admin):
         with lock, con() as c:
             c.execute("INSERT OR REPLACE INTO llamadas VALUES (?,?,?)", (mid, json.dumps(d, ensure_ascii=False), time.time()))
         return d
+
+    def _sin_tildes(x):
+        import unicodedata
+        return "".join(ch for ch in unicodedata.normalize("NFD", (x or "").lower()) if unicodedata.category(ch) != "Mn")
+
+    GENERICAS = {"farmacia", "colegio", "cliente", "empresa", "tienda", "despacho", "asesoria", "gestoria", "clinica", "hotel", "restaurante",
+                 "ingenieria", "papeleria", "academia", "centro", "grupo", "sociedad", "asociacion", "ayuntamiento", "del", "las", "los"}
+
+    def _parecido_nombre(nom):
+        """«Farmacia Marisa Monfort d'Aleixandre» → MARISA MONFORT ALEXANDRE; «Axix Ingeniería» → Axis Ingenieria S.C.
+        Busca por cada palabra y se queda con el cliente que más palabras comparte (admitiendo una letra cambiada)."""
+        import difflib
+        pals = [w for w in re.findall(r"\w{3,}", _sin_tildes(nom)) if w not in ("s.l", "sl", "sa", "slu")]
+        if not pals:
+            return []
+        cand = {}
+        for w in pals:
+            for q in {w, w[:4]} if len(w) >= 5 and w not in GENERICAS else {w}:
+                for p in odoo.search_read("res.partner", [("parent_id", "=", False), ("name", "ilike", q)], ["name", "email"], company_ids=[1, 2, 4, 5], limit=40):
+                    cand[p["id"]] = p
+        def nota(p):
+            pn = re.findall(r"\w{3,}", _sin_tildes(p["name"]))
+            pt = 0.0
+            for w in pals:
+                r = max((difflib.SequenceMatcher(None, w, x).ratio() for x in pn), default=0)
+                if r >= 0.74:
+                    pt += 0.5 if w in GENERICAS else 1
+            return pt
+        orden = sorted(((nota(p), p) for p in cand.values()), key=lambda t: -t[0])
+        if not orden or orden[0][0] < 1.5:
+            return []
+        if len(orden) > 1 and orden[1][0] >= orden[0][0]:
+            return []      # empate: que lo diga una persona
+        return [orden[0][1]]
 
     def con_llamadas(items):
         """Añade a cada llamada el teléfono, el resumen y el cliente de Odoo (se guarda; solo se busca una vez)."""
@@ -1115,6 +1152,40 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard, es_admin):
         "pedido": ("pedido", "Lo estamos preparando y le avisaremos cuando esté listo."),
         "presupuesto": ("solicitud de presupuesto", "En breve le enviaremos el presupuesto."),
     }
+
+    @app.post("/api/seg/llamada/cliente")
+    async def seg_llamada_cliente(request: Request):
+        """{clave, partner_id}: «esta llamada es de este cliente». Se guarda y el teléfono queda en su ficha (como contacto) para reconocerlo la próxima vez."""
+        u = solo_admin(request)
+        b = await request.json()
+        it = next((x for x in (CACHE["datos"] or {}).get("items") or [] if x["clave"] == b.get("clave")), None)
+        if not it:
+            raise HTTPException(404, "No encuentro esa llamada; recarga la lista")
+        con_llamadas([it])
+        mid = it.get("ultimo_id") or it["mid"]
+        d = dict(it.get("llamada") or {})
+        pid = int(b.get("partner_id") or 0)
+        p = odoo.search_read("res.partner", [("id", "=", pid)], ["commercial_partner_id", "email"], company_ids=[1, 2, 3, 4, 5])
+        if not p:
+            raise HTTPException(404, "Cliente no encontrado")
+        cp = p[0]["commercial_partner_id"]
+        tel = re.sub(r"\D", "", d.get("telefono") or "")
+        n = tel[2:] if tel.startswith("34") and len(tel) == 11 else tel
+        guardado = ""
+        if n and not any(c["id"] == cp[0] for c in (app.state.cliente_por_telefono(n) if getattr(app.state, "cliente_por_telefono", None) else [])):
+            bonito = f"+34 {n[:3]} {n[3:5]} {n[5:7]} {n[7:]}" if len(n) == 9 else "+" + tel
+            odoo.call("res.partner", "create", [1], vals_list=[{"parent_id": cp[0], "type": "contact", "name": f"Teléfono {'móvil' if n[:1] in '67' else 'fijo'} (llamada)", "phone": bonito}])
+            guardado = bonito
+        try:
+            info = app.state.contacto_whatsapp(n) if n else {}
+        except Exception:
+            info = {}
+        d.update({k: info.get(k) for k in ("contacto", "whatsapp", "whatsapp_de", "email", "es_movil") if info.get(k) is not None})
+        d.update(cliente=cp[1], cliente_id=cp[0], por_nombre=False, a_mano=True, email=d.get("email") or p[0].get("email") or "")
+        with lock, con() as c:
+            c.execute("INSERT OR REPLACE INTO llamadas VALUES (?,?,?)", (mid, json.dumps(d, ensure_ascii=False), time.time()))
+        it["llamada"] = d
+        return {"ok": True, "llamada": d, "guardado": guardado}
 
     @app.post("/api/seg/llamada/whatsapp")
     async def seg_llamada_wa(request: Request):
