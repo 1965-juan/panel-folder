@@ -58,7 +58,7 @@ function vePinta() {
         <td class="num"><b>${eur(v.importe)}</b></td>
         <td>${v.origen === 'manual' ? `<span class="bdg b-warn">a mano</span>` : `<span class="bdg">${escH(v.forma || 'Odoo')}</span>`}</td>
         <td class="ve-ac">${v.origen === 'manual'
-          ? `<button class="lnk" data-a="pagado">${v.pagado ? '↩ no pagado' : '✓ pagado'}</button><button class="lnk" data-a="editar">editar</button><button class="lnk del" data-a="borrar">borrar</button>`
+          ? `<button class="lnk" data-a="pagado">${v.pagado ? '↩ no pagado' : '✓ pagado'}</button><button class="lnk" data-a="editar">editar</button><button class="lnk" data-a="duplicar" title="Crear otro igual (cambias la fecha o el importe)">⧉ duplicar</button><button class="lnk del" data-a="borrar">borrar</button>`
           : `<a class="lnk" target="_blank" rel="noopener" href="${ODOO}/odoo/action-account.action_move_${VE_T === 'pagos' ? 'in' : 'out'}_invoice_type/${v.move_id}">abrir</a><button class="lnk" data-a="nota">nota / fecha prevista</button>`}</td></tr>`).join('')}</tbody></table></div>`; }).join(''); };
   const porEmp = VE_EMP === 'all' && emps.length > 1;
   $('#ve-l').innerHTML = !L.length ? `<p class="empty">No hay vencimientos ${pal} en este periodo</p>`
@@ -75,6 +75,7 @@ async function veAccion(a, v) {
       if (!todos && !confirm('¿Borrar este vencimiento?')) return;
       await jpost(`/api/vencimientos/manual/${v.id.slice(1)}`, { borrar: true, todos });
     } else if (a === 'editar') return veForm(v);
+    else if (a === 'duplicar') return veForm(null, v);
     else if (a === 'nota') {
       const n = prompt('Nota para este vencimiento (p. ej. "se paga por confirming", "domiciliado"):', v.nota || ''); if (n === null) return;
       const f = prompt('Fecha prevista de pago (AAAA-MM-DD), vacío = la de vencimiento:', v.fecha !== v.vence ? v.fecha : ''); if (f === null) return;
@@ -83,28 +84,32 @@ async function veAccion(a, v) {
     veOpen();
   } catch (e) { alertBox(e.message); }
 }
-function veForm(v) {
+function veForm(v, base) {
   const f = $('#ve-form'); f.hidden = false;
+  const b = v || base;   // al duplicar: formulario de nuevo, relleno con los datos del original
   const emps = VE ? VE.empresas : [];
-  f.innerHTML = `<div class="ve-f"><h3>${v ? 'Editar vencimiento' : 'Nuevo vencimiento ' + (VE_T === 'pagos' ? 'a pagar' : 'a cobrar')}</h3>
-    <div class="ve-fr">${v ? '' : `<label>Empresa<select id="vf-emp">${emps.map(e => `<option value="${e.id}" ${String(e.id) === String(company) ? 'selected' : ''}>${escH(e.nombre)}</option>`).join('')}</select></label>`}
-      <label>Concepto<input id="vf-con" value="${escH(v ? v.concepto : '')}" placeholder="Préstamo Caixa, leasing furgoneta, alquiler nave…"></label>
-      <label>${VE_T === 'pagos' ? 'A quién' : 'De quién'}<input id="vf-ter" value="${escH(v ? v.tercero : '')}"></label>
-      <label>Fecha<input type="date" id="vf-fec" value="${v ? v.fecha : new Date().toISOString().slice(0, 10)}"></label>
-      <label>Importe €<input type="number" step="0.01" id="vf-imp" value="${v ? v.importe : ''}"></label>
+  f.innerHTML = `<div class="ve-f"><h3>${v ? 'Editar vencimiento' : (base ? 'Duplicar vencimiento ' : 'Nuevo vencimiento ') + (VE_T === 'pagos' ? 'a pagar' : 'a cobrar')}</h3>${base ? '<p class="muted" style="margin:0 0 6px">Cambia la fecha (o el importe) y guarda. Con «Guardar y otro igual» el formulario se queda abierto para seguir añadiendo.</p>' : ''}
+    <div class="ve-fr">${v ? '' : `<label>Empresa<select id="vf-emp">${emps.map(e => `<option value="${e.id}" ${String(e.id) === String(base ? base.empresa : company) ? 'selected' : ''}>${escH(e.nombre)}</option>`).join('')}</select></label>`}
+      <label>Concepto<input id="vf-con" value="${escH(b ? b.concepto : '')}" placeholder="Préstamo Caixa, leasing furgoneta, alquiler nave…"></label>
+      <label>${VE_T === 'pagos' ? 'A quién' : 'De quién'}<input id="vf-ter" value="${escH(b ? b.tercero : '')}"></label>
+      <label>Fecha<input type="date" id="vf-fec" value="${b ? b.fecha : new Date().toISOString().slice(0, 10)}"></label>
+      <label>Importe €<input type="number" step="0.01" id="vf-imp" value="${b ? b.importe : ''}"></label>
       ${v ? '' : `<label>Repetir<select id="vf-cada"><option value="0">una sola vez</option><option value="1">cada mes</option><option value="3">cada trimestre</option><option value="6">cada semestre</option><option value="12">cada año</option></select></label>
       <label>Nº de veces<input type="number" min="1" max="120" id="vf-n" value="12"></label>`}
-      <label class="ve-wide">Nota<input id="vf-nota" value="${escH(v ? v.nota : '')}" placeholder="domiciliado, confirming, transferencia…"></label></div>
-    <div class="fa-bar"><button class="ac-go" id="vf-ok">Guardar</button><button class="btn" id="vf-x">Cancelar</button></div></div>`;
+      <label class="ve-wide">Nota<input id="vf-nota" value="${escH(b ? b.nota : '')}" placeholder="domiciliado, confirming, transferencia…"></label></div>
+    <div class="fa-bar"><button class="ac-go" id="vf-ok">Guardar</button>${v ? '' : '<button class="btn" id="vf-otro">Guardar y otro igual</button>'}<button class="btn" id="vf-x">Cancelar</button></div></div>`;
   $('#vf-x').onclick = () => { f.hidden = true; };
-  $('#vf-ok').onclick = async () => {
+  const guardar = async seguir => {
     const d = { concepto: $('#vf-con').value, tercero: $('#vf-ter').value, fecha: $('#vf-fec').value, importe: $('#vf-imp').value, nota: $('#vf-nota').value };
     try {
       if (v) await jpost(`/api/vencimientos/manual/${v.id.slice(1)}`, d);
       else { const cada = +$('#vf-cada').value; await jpost('/api/vencimientos/manual', { ...d, empresa: +$('#vf-emp').value, tipo: VE_T, cada: cada || 1, repetir: cada ? +$('#vf-n').value : 1 }); }
-      f.hidden = true; veOpen();
+      if (seguir) { alertBox(`Guardado ${d.concepto} · ${coDate(d.fecha)}. Cambia la fecha o el importe y vuelve a guardar.`); $('#vf-fec').focus(); veOpen(); }
+      else { f.hidden = true; veOpen(); }
     } catch (e) { alertBox(e.message); }
   };
+  $('#vf-ok').onclick = () => guardar(false);
+  if ($('#vf-otro')) $('#vf-otro').onclick = () => guardar(true);
   f.scrollIntoView({ behavior: 'smooth' });
 }
 $('#ve-add').onclick = () => veForm(null);
