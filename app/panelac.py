@@ -287,7 +287,7 @@ def setup(app, *, odoo, current_user, scope, guard, odoo_url):
         for loc, d in por_loc.items():
             pk = odoo.call("stock.picking", "create", [1], vals_list=[{
                 "picking_type_id": TIPO[loc], "location_id": loc, "location_dest_id": cen, "origin": "Panel AC: para " + ", ".join(sorted(d["pedidos"])),
-                "move_ids": [[0, 0, {"product_id": p, "product_uom_qty": q, "location_id": loc, "location_dest_id": cen, "name": "Panel AC"}] for p, q in d["prods"].items()]}])
+                "move_ids": [[0, 0, {"product_id": p, "product_uom_qty": q, "location_id": loc, "location_dest_id": cen}] for p, q in d["prods"].items()]}])
             pk = pk[0] if isinstance(pk, list) else pk
             odoo.call("stock.picking", "action_confirm", [1], ids=[pk])
             for m in odoo.search_read("stock.move", [("picking_id", "=", pk)], ["product_uom_qty"], company_ids=[1]):
