@@ -24,6 +24,13 @@ TODAS = [1, 2, 3, 4, 5]
 TIENDA_LOC = {"T1": (34, DIS), "T2": (40, DIS), "T3": (46, LOGI)}
 LOC_TIENDA = {v[0]: k for k, v in TIENDA_LOC.items()}
 NOMBRE = {"T1": "Tienda 1", "T2": "Tienda 2", "T3": "Tienda Logipaper", "AC": "Almacén"}
+# movimientos libres entre sitios (Marta / almacén): ubicación, empresa y tipos de operación de cada sitio
+SITIO = {"AC": (8, DIS), "T1": (34, DIS), "T2": (40, DIS), "T3": (46, LOGI)}
+T_INT = {"AC": 51, "T1": 16, "T2": 25}
+T_OUT = {"AC": 2, "T1": 11, "T2": 20, "T3": 29}
+T_IN = {"AC": 1, "T1": 10, "T2": 19, "T3": 28}
+TRANSITO = 6        # Virtual Locations/Inter-company transit (sin empresa)
+PUEDE_MOVER = ("almacen", "compras", "comercial", "marta")
 
 
 def setup(app, *, odoo, current_user, guard, data_dir, es_admin, tienda_de, nombre_usuario):
@@ -38,6 +45,9 @@ def setup(app, *, odoo, current_user, guard, data_dir, es_admin, tienda_de, nomb
             creado REAL, creado_por TEXT, preparado REAL, preparado_por TEXT, cerrado REAL, cerrado_por TEXT, picking TEXT, nota TEXT,
             aviso TEXT, aviso_cerrado REAL, recordado REAL)""")
         c.execute("CREATE TABLE IF NOT EXISTS cfg (k TEXT PRIMARY KEY, v TEXT)")
+        # lo que pasa de una empresa a otra (Distriplus ↔ Logipaper): se factura una vez al mes a coste + 5 %
+        c.execute("""CREATE TABLE IF NOT EXISTS ic (id INTEGER PRIMARY KEY AUTOINCREMENT, cuando REAL, de_emp INTEGER, a_emp INTEGER, de_t TEXT, a_t TEXT,
+            product_id INTEGER, producto TEXT, ref TEXT, qty REAL, coste REAL, docs TEXT, factura_id INTEGER, factura TEXT, usuario TEXT)""")
         return c
 
     def cfg(k, d=""):
@@ -74,6 +84,39 @@ def setup(app, *, odoo, current_user, guard, data_dir, es_admin, tienda_de, nomb
             odoo.call("stock.move", "write", [emp], ids=[m["id"]], vals={"quantity": m["product_uom_qty"], "picked": True})
         odoo.call("stock.picking", "button_validate", [emp], ids=[pid], context={"skip_backorder": True, "skip_sms": True})
 
+    def _picking(emp, tipo, loc, dest, lineas, origen, partner=None):
+        vals = {"picking_type_id": tipo, "location_id": loc, "location_dest_id": dest, "company_id": emp, "move_type": "direct", "origin": origen,
+                "move_ids": [[0, 0, {"product_id": p, "product_uom_qty": q, "location_id": loc, "location_dest_id": dest, "company_id": emp}] for p, q in lineas]}
+        if partner:
+            vals["partner_id"] = partner
+        pid = odoo.call("stock.picking", "create", [emp], vals_list=[vals])
+        pid = pid[0] if isinstance(pid, list) else pid
+        odoo.call("stock.picking", "action_confirm", [emp], ids=[pid])
+        validar_picking(pid, emp)
+        return odoo.search_read("stock.picking", [("id", "=", pid)], ["name"], company_ids=[emp])[0]["name"]
+
+    def mover(de, a, lineas, origen, u="", info=None):
+        """Mueve stock de un sitio a otro (AC, T1, T2, T3) en el momento. lineas: [(product_id, qty)].
+        Misma empresa: traslado interno. Entre Distriplus y Logipaper: salida a tránsito en una y entrada desde tránsito en la otra,
+        sin venta; queda apuntado con su coste para la factura mensual a coste + 5 %. Devuelve los documentos."""
+        lineas = [(int(p), float(q)) for p, q in lineas if float(q) > 0]
+        if not lineas or de == a:
+            return []
+        (l_de, e_de), (l_a, e_a) = SITIO[de], SITIO[a]
+        if e_de == e_a:
+            return [_picking(e_de, T_INT[de], l_de, l_a, lineas, origen)]
+        cos = {c["id"]: c["partner_id"][0] for c in odoo.search_read("res.company", [("id", "in", [e_de, e_a])], ["partner_id"], company_ids=TODAS)}
+        d1 = _picking(e_de, T_OUT[de], l_de, TRANSITO, lineas, origen, cos[e_a])
+        d2 = _picking(e_a, T_IN[a], TRANSITO, l_a, lineas, origen, cos[e_de])
+        prods = {p["id"]: p for p in odoo.search_read("product.product", [("id", "in", [p for p, _ in lineas])], ["standard_price", "display_name", "default_code"], company_ids=[e_de])}
+        with lock, con() as c:
+            for p, q in lineas:
+                pr = prods.get(p) or {}
+                c.execute("INSERT INTO ic (cuando, de_emp, a_emp, de_t, a_t, product_id, producto, ref, qty, coste, docs, usuario) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                          (time.time(), e_de, e_a, de, a, p, (pr.get("display_name") or "")[:200], pr.get("default_code") or "", q, pr.get("standard_price") or 0, f"{d1} / {d2}", u))
+        return [d1, d2]
+    app.state.tr_mover = mover
+
     def a_almacen(t, lineas, origen):
         """lineas: [(product_id, qty)] de la tienda t al almacén central. Devuelve el nombre del documento."""
         lineas = [(p, q) for p, q in lineas if q > 0]
@@ -89,26 +132,8 @@ def setup(app, *, odoo, current_user, guard, data_dir, es_admin, tienda_de, nomb
             odoo.call("stock.picking", "action_confirm", [DIS], ids=[pid])
             validar_picking(pid, DIS)
             return odoo.search_read("stock.picking", [("id", "=", pid)], ["name"], company_ids=[DIS])[0]["name"]
-        # Logipaper: venta Logipaper → Distriplus a coste + 5 %; Odoo crea la compra espejo de Distriplus con su entrada en el almacén
-        dis_partner = odoo.search_read("res.company", [("id", "=", DIS)], ["partner_id"], company_ids=TODAS)[0]["partner_id"][0]
-        coste = {p["id"]: p.get("standard_price") or 0 for p in odoo.search_read("product.product", [("id", "in", [p for p, _ in lineas])], ["standard_price"], company_ids=[LOGI])}
-        so = odoo.call("sale.order", "create", [LOGI], vals_list=[{"partner_id": dis_partner, "company_id": LOGI, "client_order_ref": origen,
-                                                                   "order_line": [[0, 0, {"product_id": p, "product_uom_qty": q, "price_unit": round(coste.get(p, 0) * 1.05, 4)}] for p, q in lineas]}])
-        so = so[0] if isinstance(so, list) else so
-        odoo.call("sale.order", "action_confirm", [LOGI], ids=[so])
-        nso = odoo.search_read("sale.order", [("id", "=", so)], ["name", "picking_ids"], company_ids=[LOGI])[0]
-        for pk in odoo.search_read("stock.picking", [("id", "in", nso["picking_ids"]), ("state", "not in", ["done", "cancel"])], ["id"], company_ids=[LOGI]):
-            validar_picking(pk["id"], LOGI)
-        po = []
-        for _ in range(8):
-            po = odoo.search_read("purchase.order", [("origin", "=", nso["name"]), ("company_id", "=", DIS)], ["name", "picking_ids"], company_ids=[DIS])
-            if po:
-                break
-            time.sleep(1)
-        if po:
-            for pk in odoo.search_read("stock.picking", [("id", "in", po[0]["picking_ids"]), ("state", "not in", ["done", "cancel"])], ["id"], company_ids=[DIS]):
-                validar_picking(pk["id"], DIS)
-        return nso["name"] + (f" / {po[0]['name']}" if po else " (⚠️ falta la compra espejo)")
+        # Logipaper: pasa al almacén de Distriplus sin venta; se factura a fin de mes a coste + 5 %
+        return " / ".join(mover(t, "AC", lineas, origen))
 
     def servir_desde_almacen(r, q):
         """Directo: lo que ya ha entrado en almacén se sirve a su destino (cliente o reposición de tienda) con el Panel AC de Odoo."""
@@ -368,25 +393,145 @@ def setup(app, *, odoo, current_user, guard, data_dir, es_admin, tienda_de, nomb
             raise HTTPException(400, "Ya no se puede anular (ya está preparada o cerrada)")
         if r["destino"] == "directo":
             raise HTTPException(400, "Lo directo ya se ha servido a su destino: no se puede anular desde aquí. Corrígelo en el pedido o la reposición.")
-        loc, emp = TIENDA_LOC[r["tienda"]]
-        if emp != DIS:
-            raise HTTPException(400, "Lo de Logipaper ya se ha vendido a Distriplus al pedirlo: para anularlo hay que hacer la devolución en Odoo (avisa a administración).")
 
         def run():
-            vals = {"picking_type_id": TRASLADO_AC, "location_id": AC_LOC, "location_dest_id": loc, "company_id": DIS, "move_type": "direct",
-                    "origin": f"Panel: anulado lo pedido a {NOMBRE[r['tienda']]}",
-                    "move_ids": [[0, 0, {"product_id": r["product_id"], "product_uom_qty": r["qty"], "location_id": AC_LOC, "location_dest_id": loc,
-                                         "company_id": DIS}]]}
-            pid = odoo.call("stock.picking", "create", [DIS], vals_list=[vals])
-            pid = pid[0] if isinstance(pid, list) else pid
-            odoo.call("stock.picking", "action_confirm", [DIS], ids=[pid])
-            validar_picking(pid, DIS)
-            nombre = odoo.search_read("stock.picking", [("id", "=", pid)], ["name"], company_ids=[DIS])[0]["name"]
+            nombre = " / ".join(mover("AC", r["tienda"], [(r["product_id"], r["qty"])], f"Panel: anulado lo pedido a {NOMBRE[r['tienda']]}", u))
             with lock, con() as c:
                 c.execute("UPDATE pet SET estado='anulado', cerrado=?, cerrado_por=?, nota=COALESCE(nota,'') || ? WHERE id=?",
                           (time.time(), u, f"anulado: vuelve a la tienda con {nombre}", r["id"]))
             avisar(r["tienda"], f"↩️ {NOMBRE[r['tienda']]}: el almacén ya no necesita {r['qty']:g} × {r['producto']}. Vuelve a vuestro stock; no lo preparéis.")
             return {"ok": True, "documento": nombre}
+        return guard(run)
+
+    # ---------- mover material entre tiendas por decisión nuestra (Marta / almacén) ----------
+    def puede_mover(u):
+        return es_admin(u) or u in PUEDE_MOVER
+
+    @app.get("/api/traspasos/buscar")
+    def buscar(request: Request, q: str = ""):
+        u = current_user(request)
+        if not puede_mover(u):
+            raise HTTPException(403, "No tienes permiso para esto")
+        q = q.strip()
+        if len(q) < 2:
+            return []
+
+        def run():
+            ps = odoo.search_read("product.product", ["|", "|", ("barcode", "=", q), ("default_code", "=ilike", q), ("name", "ilike", q)],
+                                  ["display_name", "default_code", "barcode"], TODAS, limit=25)
+            if not ps:
+                return []
+            st = {}
+            for x in odoo.search_read("stock.quant", [("product_id", "in", [p["id"] for p in ps]), ("location_id", "in", [v[0] for v in SITIO.values()])],
+                                      ["product_id", "location_id", "quantity"], TODAS, limit=500):
+                k = next((s_ for s_, v in SITIO.items() if v[0] == x["location_id"][0]), None)
+                if k:
+                    st.setdefault(x["product_id"][0], {})[k] = st.setdefault(x["product_id"][0], {}).get(k, 0) + x["quantity"]
+            return [{"id": p["id"], "nombre": p["display_name"], "ref": p.get("default_code") or "", "ean": p.get("barcode") or "",
+                     "stock": {k: round(st.get(p["id"], {}).get(k, 0), 2) for k in SITIO}} for p in ps]
+        return guard(run)
+
+    @app.post("/api/traspasos/mover")
+    async def mover_api(request: Request):
+        """{de, a, lineas: [{product_id, qty, producto, ref}]}: se mueve el stock ya; avisa a la tienda que lo da (preparar) y a la que lo recibe."""
+        u = current_user(request)
+        if not puede_mover(u):
+            raise HTTPException(403, "No tienes permiso para mover material entre tiendas")
+        b = await request.json()
+        de, a = (b.get("de") or "").upper(), (b.get("a") or "").upper()
+        if de not in SITIO or a not in SITIO or de == a:
+            raise HTTPException(400, "Elige de dónde sale y a dónde va (sitios distintos)")
+        ls = [l for l in b.get("lineas") or [] if float(l.get("qty") or 0) > 0]
+        if not ls:
+            raise HTTPException(400, "No hay nada que mover")
+
+        def run():
+            docs = mover(de, a, [(l["product_id"], l["qty"]) for l in ls], f"Panel: {NOMBRE[de]} → {NOMBRE[a]} ({nombre_usuario(u)})", u)
+            grupo = time.strftime("%Y%m%d%H%M%S")
+            with lock, con() as c:
+                for l in ls:
+                    c.execute("""INSERT INTO pet (grupo, tienda, product_id, producto, ref, qty, qty_prep, destino, para, para_tipo, para_ref, para_tienda,
+                                 estado, creado, creado_por, picking, preparado, preparado_por) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                              (grupo, de, int(l["product_id"]), l.get("producto") or "", l.get("ref") or "", float(l["qty"]),
+                               float(l["qty"]) if de == "AC" else None, "almacen" if a == "AC" else "directo", NOMBRE[a], "libre", 0,
+                               "" if a == "AC" else a, "preparado" if de == "AC" else "pendiente", time.time(), u, " / ".join(docs),
+                               time.time() if de == "AC" else None, u if de == "AC" else None))
+            lista = "\n".join(f"• {float(l['qty']):g} × {l.get('producto') or ''}" for l in ls[:30])
+            if de != "AC":
+                avisar(de, f"📦 {NOMBRE[de]}: preparad para llevar a {NOMBRE[a]} {len(ls)} artículo(s):\n{lista}\n"
+                           "Ya está descontado de vuestro stock. Apartadlo con la hoja (panel → Mi tienda → «Te piden preparar» → 🖨) y pulsad «Listo para recoger».")
+            if a != "AC":
+                avisar(a, f"🚚 {NOMBRE[a]}: os va a llegar de {NOMBRE[de]} {len(ls)} artículo(s):\n{lista}\nCuando llegue, comprobadlo y pulsad «Recibido» en el panel → Mi tienda.")
+            else:
+                avisar("AC", f"🏬 Almacén: os va a llegar de {NOMBRE[de]} {len(ls)} artículo(s):\n{lista}")
+            return {"ok": True, "documentos": docs}
+        return guard(run)
+
+    # ---------- factura mensual entre empresas (coste + 5 %) ----------
+    EMP_N = {DIS: "Distriplus", LOGI: "Logipaper"}
+
+    @app.get("/api/traspasos/ic")
+    def ic_lista(request: Request, mes: str = ""):
+        u = current_user(request)
+        if not (es_admin(u) or u == "contabilidad"):
+            raise HTTPException(403, "Solo administración")
+        mes = mes or time.strftime("%Y-%m")
+        import datetime as _dt
+        y, m = map(int, mes.split("-"))
+        ini = time.mktime(_dt.date(y, m, 1).timetuple())
+        fin = time.mktime((_dt.date(y + (m == 12), m % 12 + 1, 1)).timetuple())
+        with con() as c:
+            rs = [dict(r) for r in c.execute("SELECT * FROM ic WHERE cuando>=? AND cuando<? ORDER BY cuando", (ini, fin))]
+        out = {}
+        for r in rs:
+            k = f"{r['de_emp']}-{r['a_emp']}"
+            g = out.setdefault(k, {"de_emp": r["de_emp"], "a_emp": r["a_emp"], "de": EMP_N.get(r["de_emp"]), "a": EMP_N.get(r["a_emp"]), "lineas": 0,
+                                   "base": 0, "pendiente": 0, "facturas": set()})
+            imp = round(r["qty"] * r["coste"] * 1.05, 2)
+            g["lineas"] += 1; g["base"] = round(g["base"] + imp, 2)
+            if r["factura_id"]:
+                g["facturas"].add(r["factura"])
+            else:
+                g["pendiente"] = round(g["pendiente"] + imp, 2)
+        for g in out.values():
+            g["facturas"] = sorted(g["facturas"])
+        return {"mes": mes, "grupos": list(out.values()), "movimientos": rs[-300:]}
+
+    @app.post("/api/traspasos/ic/facturar")
+    async def ic_facturar(request: Request):
+        """{de_emp, a_emp, mes}: factura en borrador de lo pasado ese mes, agrupado por artículo, a coste + 5 %. Se revisa y se valida en Odoo."""
+        u = current_user(request)
+        if not es_admin(u):
+            raise HTTPException(403, "Solo el administrador")
+        b = await request.json()
+        de, a, mes = int(b["de_emp"]), int(b["a_emp"]), b.get("mes") or time.strftime("%Y-%m")
+        import calendar
+        import datetime as _dt
+        y, m = map(int, mes.split("-"))
+        ini = time.mktime(_dt.date(y, m, 1).timetuple())
+        fin = time.mktime((_dt.date(y + (m == 12), m % 12 + 1, 1)).timetuple())
+
+        def run():
+            with con() as c:
+                rs = [dict(r) for r in c.execute("SELECT * FROM ic WHERE de_emp=? AND a_emp=? AND cuando>=? AND cuando<? AND factura_id IS NULL", (de, a, ini, fin))]
+            if not rs:
+                raise HTTPException(400, "No hay nada pendiente de facturar ese mes")
+            agr = {}
+            for r in rs:
+                x = agr.setdefault(r["product_id"], {"q": 0, "v": 0})
+                x["q"] += r["qty"]; x["v"] += r["qty"] * r["coste"]
+            partner = odoo.search_read("res.company", [("id", "=", a)], ["partner_id"], company_ids=TODAS)[0]["partner_id"][0]
+            fecha = f"{y}-{m:02d}-{calendar.monthrange(y, m)[1]}"
+            mid = odoo.call("account.move", "create", [de], vals_list=[{
+                "move_type": "out_invoice", "partner_id": partner, "company_id": de, "invoice_date": fecha,
+                "invoice_origin": f"Traspasos entre tiendas {m:02d}/{y} (coste + 5 %)",
+                "invoice_line_ids": [[0, 0, {"product_id": p, "quantity": x["q"], "price_unit": round(x["v"] / x["q"] * 1.05, 4) if x["q"] else 0}] for p, x in agr.items()]}],
+                context={"default_move_type": "out_invoice"})
+            mid = mid[0] if isinstance(mid, list) else mid
+            nombre = odoo.search_read("account.move", [("id", "=", mid)], ["name", "amount_untaxed"], company_ids=[de])[0]
+            with lock, con() as c:
+                c.executemany("UPDATE ic SET factura_id=?, factura=? WHERE id=?", [(mid, nombre["name"] or f"borrador {mid}", r["id"]) for r in rs])
+            return {"ok": True, "factura_id": mid, "factura": nombre["name"], "base": nombre["amount_untaxed"], "lineas": len(agr)}
         return guard(run)
 
     @app.post("/api/traspasos/config")

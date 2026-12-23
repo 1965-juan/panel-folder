@@ -49,6 +49,7 @@ async function trOpen() {
     <label>Plantilla de WhatsApp (solo si se usa WhatsApp) <input id="tr-pl" value="${escH(D.plantilla || '')}" placeholder="nombre de la plantilla aprobada"></label>
     <button class="btn" id="tr-gcfg" style="justify-self:start">Guardar</button></div></details>`;
   B.innerHTML = h;
+  trMoverBox(); trIcBox();
   // acciones
   const rec = $('#tr-rec');
   if (rec) rec.onclick = async () => {
@@ -160,4 +161,81 @@ async function trEncargos() {
       <td>${x.directo ? '🚚 reparto · <b style="color:#b00020">sin albarán firmado</b>' : '🏬 recoger en tienda'}</td>
       <td>${coDate(x.llego.slice(0, 10))}</td><td>${x.directo ? '—' : x.avisos.length ? '✔ ' + x.avisos.length : '<span style="color:#b00020">sin avisar</span>'}</td></tr>`).join('')}
     </tbody></table></details>` : '';
+}
+
+
+// ── 🔀 Mover material entre tiendas por decisión nuestra (Marta / almacén): el stock cambia al momento y se avisa a las dos tiendas ──
+const TR_S = { AC: 'Almacén central', T1: 'Tienda 1', T2: 'Tienda 2', T3: 'Tienda 3 / VP' };
+let TRM = { de: 'T1', a: 'T2', lineas: [] };
+function trMoverBox() {
+  const v = document.getElementById('v-tr'); if (!v) return;
+  let M = document.getElementById('tr-mov');
+  if (!M) { M = document.createElement('details'); M.id = 'tr-mov'; M.open = true; M.style.cssText = 'margin:0 0 12px;padding:10px 12px;border-radius:12px;background:#f4fbf6;border-left:5px solid #16a34a'; v.insertBefore(M, v.firstChild); }
+  const sel = (id, val) => `<select id="${id}">${Object.entries(TR_S).map(([k, n]) => `<option value="${k}" ${k === val ? 'selected' : ''}>${n}</option>`).join('')}</select>`;
+  M.innerHTML = `<summary style="cursor:pointer;font-weight:700">🔀 Mover material entre tiendas</summary>
+    <p class="muted" style="margin:6px 0">Busca el artículo, mira su stock en cada sitio y añade lo que quieras mover. Al pulsar <b>Mover</b> el stock cambia ya; la tienda que lo da recibe el aviso para prepararlo (con hoja para imprimir) y la que lo recibe, lo que le va a llegar. Entre Distriplus y Logipaper no se hace albarán: se factura a fin de mes a coste + 5 %.</p>
+    <div class="tb-barra"><label>De ${sel('trm-de', TRM.de)}</label><label>A ${sel('trm-a', TRM.a)}</label>
+      <input id="trm-q" type="search" placeholder="Buscar artículo (nombre, código o EAN)" style="flex:1" autocomplete="off"></div>
+    <div id="trm-r"></div>
+    <div id="trm-l"></div>`;
+  $('#trm-de').onchange = e => { TRM.de = e.target.value; trmLista(); }; $('#trm-a').onchange = e => { TRM.a = e.target.value; trmLista(); };
+  let t; $('#trm-q').oninput = e => { clearTimeout(t); t = setTimeout(() => trmBuscar(e.target.value), 300); };
+  $('#trm-q').onkeydown = e => { if (e.key === 'Enter') { clearTimeout(t); trmBuscar(e.target.value, true); } };
+  trmLista();
+}
+async function trmBuscar(q, enter) {
+  const R = $('#trm-r'); if ((q || '').trim().length < 2) { R.innerHTML = ''; return; }
+  let L; try { L = await api('/api/traspasos/buscar?q=' + encodeURIComponent(q.trim())); } catch (e) { R.innerHTML = `<p class="err">${escH(e.message)}</p>`; return; }
+  if (!L.length) { R.innerHTML = '<p class="muted">No encuentro ese artículo</p>'; return; }
+  R.innerHTML = `<table class="co-t"><thead><tr><th>Artículo</th>${Object.values(TR_S).map(n => `<th class="num">${n}</th>`).join('')}<th>Mover</th></tr></thead><tbody>
+    ${L.map((p, i) => `<tr><td>${p.ref ? `<b>[${escH(p.ref)}]</b> ` : ''}${escH(p.nombre.replace(/^\[[^\]]*\]\s*/, ''))}${p.ean ? `<br><small class="muted">${escH(p.ean)}</small>` : ''}</td>
+      ${Object.keys(TR_S).map(k => `<td class="num" style="${k === TRM.de ? 'font-weight:700' : ''}">${trQ(p.stock[k])}</td>`).join('')}
+      <td style="white-space:nowrap"><input type="number" min="0" step="any" class="trm-n" data-i="${i}" style="width:64px" placeholder="cant."> <button class="btn" data-add="${i}">+ añadir</button></td></tr>`).join('')}</tbody></table>`;
+  const add = i => { const p = L[i], n = +R.querySelector(`.trm-n[data-i="${i}"]`).value; if (!(n > 0)) return alertBox('Pon la cantidad');
+    if (n > (p.stock[TRM.de] || 0) && !confirm(`En ${TR_S[TRM.de]} solo constan ${trQ(p.stock[TRM.de])}. ¿Mover ${n} igualmente?`)) return;
+    const ya = TRM.lineas.find(l => l.product_id === p.id); if (ya) ya.qty += n; else TRM.lineas.push({ product_id: p.id, producto: p.nombre, ref: p.ref, qty: n });
+    R.innerHTML = ''; $('#trm-q').value = ''; $('#trm-q').focus(); trmLista(); };
+  R.querySelectorAll('[data-add]').forEach(b => b.onclick = () => add(+b.dataset.add));
+  R.querySelectorAll('.trm-n').forEach(inp => inp.onkeydown = e => { if (e.key === 'Enter') add(+inp.dataset.i); });
+  if (enter && L.length === 1) { const n = R.querySelector('.trm-n'); n.value = 1; n.focus(); n.select(); }
+}
+function trmLista() {
+  const D = $('#trm-l'); if (!D) return;
+  if (!TRM.lineas.length) { D.innerHTML = ''; return; }
+  D.innerHTML = `<h4 style="margin:10px 0 4px">${TR_S[TRM.de]} → ${TR_S[TRM.a]} · ${TRM.lineas.length} artículo(s)</h4>
+    <table class="co-t"><tbody>${TRM.lineas.map((l, i) => `<tr><td>${l.ref ? `<b>[${escH(l.ref)}]</b> ` : ''}${escH(l.producto.replace(/^\[[^\]]*\]\s*/, ''))}</td><td class="num"><b>${trQ(l.qty)}</b></td><td><button class="lnk" data-q="${i}">quitar</button></td></tr>`).join('')}</tbody></table>
+    <p><button class="ac-go" id="trm-ok">🔀 Mover ya</button> <button class="lnk" id="trm-x">vaciar</button></p>`;
+  D.querySelectorAll('[data-q]').forEach(b => b.onclick = () => { TRM.lineas.splice(+b.dataset.q, 1); trmLista(); });
+  $('#trm-x').onclick = () => { TRM.lineas = []; trmLista(); };
+  $('#trm-ok').onclick = async () => {
+    if (TRM.de === TRM.a) return alertBox('El origen y el destino son el mismo sitio');
+    if (!confirm(`¿Mover ${TRM.lineas.length} artículo(s) de ${TR_S[TRM.de]} a ${TR_S[TRM.a]}? El stock cambia ya y se avisa a las tiendas.`)) return;
+    const b = $('#trm-ok'); b.disabled = true; b.textContent = 'Moviendo…';
+    try { const r = await jpost('/api/traspasos/mover', { de: TRM.de, a: TRM.a, lineas: TRM.lineas }); alertBox('✅ Movido: ' + (r.documentos || []).join(', ')); TRM.lineas = []; trOpen(); }
+    catch (e) { alertBox(e.message); b.disabled = false; b.textContent = '🔀 Mover ya'; }
+  };
+}
+
+// ── 🧾 Factura mensual entre empresas (solo administración) ──
+async function trIcBox() {
+  if (typeof ADMIN === 'undefined' || !ADMIN) return;
+  const v = document.getElementById('v-tr'); if (!v) return;
+  let I = document.getElementById('tr-ic');
+  if (!I) { I = document.createElement('details'); I.id = 'tr-ic'; I.style.cssText = 'margin:0 0 12px;padding:10px 12px;border-radius:12px;background:#fff;border:1px solid #e4e1da'; v.appendChild(I); }
+  const mes = I.dataset.mes || new Date().toISOString().slice(0, 7);
+  let D; try { D = await api('/api/traspasos/ic?mes=' + mes); } catch (e) { I.innerHTML = ''; return; }
+  const abierto = I.open;
+  I.innerHTML = `<summary style="cursor:pointer;font-weight:700">🧾 Factura mensual entre empresas (coste + 5 %)</summary>
+    <div class="tb-barra" style="margin-top:6px"><label>Mes <input type="month" id="tric-m" value="${mes}"></label></div>
+    ${D.grupos.length ? `<table class="co-t"><thead><tr><th>De → a</th><th class="num">Líneas</th><th class="num">Base (coste + 5 %)</th><th class="num">Sin facturar</th><th>Facturas</th><th></th></tr></thead><tbody>
+      ${D.grupos.map(g => `<tr><td><b>${escH(g.de)} → ${escH(g.a)}</b></td><td class="num">${g.lineas}</td><td class="num">${eur(g.base)}</td><td class="num">${eur(g.pendiente)}</td>
+        <td><small>${g.facturas.map(escH).join(', ') || '—'}</small></td><td>${g.pendiente > 0 ? `<button class="btn" data-f="${g.de_emp}-${g.a_emp}">Crear factura (borrador)</button>` : ''}</td></tr>`).join('')}</tbody></table>`
+      : '<p class="muted">Nada pasado entre Distriplus y Logipaper este mes.</p>'}
+    <p class="muted" style="margin:6px 0 0">La factura sale en borrador en Odoo con fecha del último día del mes, agrupada por artículo: revísala y valídala.</p>`;
+  I.open = abierto;
+  $('#tric-m').onchange = e => { I.dataset.mes = e.target.value; I.open = true; trIcBox(); };
+  I.querySelectorAll('[data-f]').forEach(b => b.onclick = async () => { const [de, a] = b.dataset.f.split('-').map(Number);
+    if (!confirm('¿Crear la factura del mes en borrador?')) return; b.disabled = true;
+    try { const r = await jpost('/api/traspasos/ic/facturar', { de_emp: de, a_emp: a, mes }); alertBox(`Factura ${r.factura || ''} creada en borrador (${eur(r.base)} + IVA, ${r.lineas} artículos)`); I.open = true; trIcBox(); }
+    catch (e) { alertBox(e.message); b.disabled = false; } });
 }
