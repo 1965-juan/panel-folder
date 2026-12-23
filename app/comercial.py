@@ -41,7 +41,7 @@ def setup(app, *, odoo, current_user, guard, es_admin):
                 stock[k] = {"nombre": nom, "unidades": round((g[0] if g else {}).get("quantity") or 0), "articulos": n, "negativos": neg}
             cajas = []
             for c in configs():
-                ss = odoo.search_read("pos.session", [("config_id", "=", c["id"])], ["name", "state", "start_at", "stop_at", "cash_register_balance_start",
+                ss = odoo.search_read("pos.session", [("config_id", "=", c["id"]), ("state", "in", ["opened", "closing_control", "closed"])], ["name", "state", "start_at", "stop_at", "cash_register_balance_start",
                                                                                    "cash_register_balance_end", "cash_register_balance_end_real"],
                                       [c["company_id"][0]], order="id desc", limit=8)
                 if not ss:
