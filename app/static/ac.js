@@ -235,7 +235,7 @@ async function acValidar(keys) {
       // pedido de cliente hecho en una tienda («Traspaso a Tienda 2»): la mercancía va a esa tienda, así que sale en la hoja de reparto de la tienda
       const tras = s.tipo === 'cliente' && o.delivery_type === 'traspaso' ? (o.delivery_label || '').replace(/^Traspaso a\s*/i, '') : '';
       const dest = tras ? `${tras} · para ${o.partner_name || 'cliente'}` : s.tipo === 'cliente' ? (/logipaper/i.test(o.partner_name || '') ? 'Tienda Logipaper' : (o.partner_name || 'Cliente')) : (o.store_name || 'Tienda');
-      (hoja[dest] = hoja[dest] || { tipo: tras ? 'traspaso' : s.tipo, refs: new Set(), lineas: [] }).refs.add(o.order_name || o.picking_name);
+      (hoja[dest] = hoja[dest] || { tipo: s.tipo, tras: !!tras, refs: new Set(), lineas: [] }).refs.add(o.order_name || o.picking_name);
       hoja[dest].lineas.push({ codigo: l.product_code || '', ean: l.product_barcode || '', nombre: l.product_name, cant: q }); } })); });
   const b = $('#ac-ok'); b.disabled = true; b.textContent = 'Validando…';
   // la ventana de impresión se abre ya (con el clic) para que el navegador no la bloquee; se rellena al validar
@@ -262,11 +262,14 @@ async function acValidar(keys) {
     const bh = $('#ac-hoja'); if (bh) bh.onclick = () => acHojaReparto(Object.fromEntries(Object.entries(hoja).filter(([, h]) => h.tipo !== 'cliente')), r.picking_names || []);
     // tiendas: hoja de reparto unificada · clientes: su albarán de Odoo (como siempre)
     const hojaT = Object.fromEntries(Object.entries(hoja).filter(([, h]) => h.tipo !== 'cliente'));
-    const docsCli = (r.documents || []).filter(x => x.type !== 'reposicion' && (!x.store || Object.values(hoja).some(h => h.tipo === 'traspaso')));
+    const hayTras = Object.values(hoja).some(h => h.tras);   // pedido de cliente hecho en tienda: albarán del cliente + traspaso a la tienda
+    const docsCli = (r.documents || []).filter(x => x.type !== 'reposicion' && (!x.store || hayTras));
     const pdf = x => `${ODOO}/report/pdf/${encodeURIComponent(x.report_name)}/${x.id}`;
     let w = wImp;
     if (Object.keys(hojaT).length) { acHojaReparto(hojaT, r.picking_names || [], w); w = null; }
-    docsCli.forEach(x => { if (w) { w.location.href = pdf(x); w = null; } else window.open(pdf(x), '_blank'); });
+    if (w && docsCli.length > 1) {   // todos en un solo PDF (albarán del cliente y traspaso), en la ventana ya abierta: se imprime de una vez
+      w.location.href = `${ODOO}/report/pdf/stock.report_deliveryslip/${docsCli.map(x => x.id).join(',')}`; w = null;
+    } else docsCli.forEach(x => { if (w) { w.location.href = pdf(x); w = null; } else window.open(pdf(x), '_blank'); });
     if (w) w.close();
     if (docsCli.length) d.insertAdjacentHTML('beforeend', ' ' + docsCli.map(x => `<a class="lnk" target="_blank" rel="noopener" href="${pdf(x)}">🖨 ${escH(x.name)}</a>`).join(' '));
     d.hidden = false; clearTimeout(d._t); d._t = setTimeout(() => { d.hidden = true; }, 8000);
