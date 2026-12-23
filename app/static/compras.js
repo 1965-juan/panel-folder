@@ -485,6 +485,7 @@ async function coFac() {
   $('#kf-esp-l').innerHTML = (ADMIN ? '<p><button class="ac-go" onclick="coTab(\'cua\')">⚖️ Ir al Cuadre por proveedor</button></p>' : '<p class="muted">Las está cuadrando el administrador. En cuanto las valide aparecerán arriba para contabilizar.</p>')
     + esp.map(x => `<div class="fac-esp-r"><b>${escH(x.proveedor || 'Sin proveedor')}</b> · ${x.numero ? 'Nº ' + escH(x.numero) : '<i>sin nº</i>'} · ${coDate(x.fecha) || ''} · <b>${eur(x.total)}</b>
       ${x.pdf ? ` · <a class="lnk" target="_blank" rel="noopener" href="${ODOO}/web/content/${x.pdf}">PDF</a>` : ''}</div>`).join('');
+  coAcr();
   const pinta = (k, l) => {
     const box = document.querySelector(`.col[data-k="${k}"] .cards`); box.innerHTML = l.length ? '' : '<p class="empty">Nada por aquí</p>';
     document.querySelector(`.col[data-k="${k}"] .n`).textContent = l.length;
@@ -967,4 +968,25 @@ function coProvMano(x, card) {
       alertBox(`✓ Factura de ${r.proveedor} en ${r.empresa}. Ahora ya la puedes cruzar con sus albaranes o validarla.`); coDocs();
     } catch (e) { alertBox(e.message); bt.disabled = false; bt.textContent = 'Guardar'; }
   };
+}
+
+
+// ── Acreedores de gastos fijos (luz, teléfono, asesoría…): sus facturas pasan directas a contabilidad, sin el OK de Juan ──
+async function coAcr() {
+  let box = $('#kf-acr');
+  if (!box) { const e = $('#kf-esp'); if (!e) return; box = document.createElement('details'); box.id = 'kf-acr'; box.className = 'fac-esp'; e.parentNode.insertBefore(box, e); }
+  let D; try { D = await api('/api/compras/acreedores'); } catch (e) { box.hidden = true; return; }
+  const abierto = box.open;
+  box.innerHTML = `<summary>⭐ Acreedores de gastos fijos (${D.lista.length}) · sus facturas pasan directas a contabilidad, sin esperar el OK de Juan</summary>
+    <div style="padding:6px 4px">
+      ${D.lista.length ? D.lista.map(a => `<span class="chip verde" style="margin:2px">${escH(a.nombre)} <button class="lnk" data-q="${a.partner_id}" title="Quitar">✕</button></span>`).join('') : '<p class="muted">Todavía no hay ninguno.</p>'}
+      ${D.sugeridos.length ? `<p class="muted" style="margin:8px 0 4px">Proveedores con varias facturas este año y sin pedidos de compra (gastos, no mercadería). Marca los de gasto fijo:</p>
+        ${D.sugeridos.map(a => `<button class="btn" style="margin:2px" data-a="${a.partner_id}" data-n="${escH(a.nombre)}">+ ${escH(a.nombre)} <small class="muted">${a.n} fact.</small></button>`).join('')}` : ''}
+    </div>`;
+  box.open = abierto;
+  box.querySelectorAll('[data-a]').forEach(b => b.onclick = async () => {
+    if (!confirm(`¿${b.dataset.n} es un gasto fijo? Sus facturas pasarán directas a contabilidad sin el OK de Juan (también las que ya están en borrador).`)) return;
+    try { const r = await jpost('/api/compras/acreedores', { partner_id: +b.dataset.a, nombre: b.dataset.n }); if (r.pasadas) alertBox(`${r.pasadas} factura(s) en borrador pasadas ya a contabilidad`); box.open = true; coFac(); } catch (e) { alertBox(e.message); } });
+  box.querySelectorAll('[data-q]').forEach(b => b.onclick = async () => {
+    try { await jpost('/api/compras/acreedores', { partner_id: +b.dataset.q, quitar: true }); box.open = true; coAcr(); } catch (e) { alertBox(e.message); } });
 }

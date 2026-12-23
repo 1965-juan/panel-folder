@@ -257,6 +257,25 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard, es_admin, de
     # --- plazo de pago de cada proveedor (días desde la fecha de factura): el vencimiento se pone solo ---
     with con() as _c:
         _c.execute("CREATE TABLE IF NOT EXISTS prov_plazo (partner_id INTEGER PRIMARY KEY, dias INTEGER, usuario TEXT, cuando REAL)")
+        # acreedores de gastos fijos (luz, teléfono, asesoría, alquileres…): sus facturas pasan directas a Mayte, sin el OK de Juan
+        _c.execute("CREATE TABLE IF NOT EXISTS acreedor_auto (partner_id INTEGER PRIMARY KEY, nombre TEXT, usuario TEXT, cuando REAL)")
+
+    def es_acreedor_auto(pid):
+        if not pid:
+            return False
+        try:
+            com = odoo.search_read("res.partner", [("id", "=", pid)], ["commercial_partner_id"], company_ids=TODAS)
+            com = com[0]["commercial_partner_id"][0] if com else pid
+        except Exception:
+            com = pid
+        with con() as c:
+            return bool(c.execute("SELECT 1 FROM acreedor_auto WHERE partner_id IN (?,?)", (pid, com)).fetchone())
+
+    def pasar_acreedor(mid, nombre=""):
+        ok_juan(mid, True)
+        with lock, con() as c:
+            if not c.execute("SELECT 1 FROM factura_marcas WHERE move_id=?", (mid,)).fetchone():
+                c.execute("INSERT INTO factura_marcas VALUES (?,?,?,?,?)", (mid, "gasto", "automático", time.time(), f"Acreedor fijo {nombre}: pasa directo a contabilidad".strip()))
 
     def _comercial(pid):
         r = odoo.search_read("res.partner", [("id", "=", pid)], ["commercial_partner_id"], company_ids=TODAS)
@@ -403,6 +422,8 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard, es_admin, de
             c.execute("UPDATE docs SET empresa=?, estado='en_odoo', odoo_model='account.move', odoo_id=? WHERE id=?", (cid, mid, did))
         if prov and re.search(r"atramentum", prov.get("name") or prov.get("display_name") or "", re.I):
             atramentum_auto(mid, prov["id"], r)
+        elif prov and es_acreedor_auto(prov["id"]):
+            pasar_acreedor(mid, prov.get("name") or "")
 
     def atramentum_auto(mid, pid, r):
         """Atramentum solo manda facturas (sin albarán): la factura (de Logipaper) se da por buena sola, vence a 30 días (giro)
@@ -2147,6 +2168,55 @@ th{{background:#f6f1fb}}tr.mal td{{background:#fdecea}}ul{{margin:4px 0;padding-
                                                      "|", ("state", "in", ["draft", "sent"]), "&", ("state", "=", "purchase"), ("receipt_status", "in", ["pending", "partial"])],
                                   ["name", "state", "amount_untaxed", "origin", "date_order"], company_ids=[pk["company_id"][0]], order="id desc", limit=15)
             return [{"id": p["id"], "name": p["name"], "lanzado": p["state"] == "purchase", "base": p["amount_untaxed"], "origen": p.get("origin") or ""} for p in ps]
+        return guard(run)
+
+    # ---------- acreedores de gastos fijos: pasan directos a Mayte ----------
+    @app.get("/api/compras/acreedores")
+    def acreedores(request: Request):
+        u_ = current_user(request)
+        if not (es_admin(u_) or u_ == "contabilidad"):
+            raise HTTPException(403, "Solo administración y contabilidad")
+
+        def run():
+            with con() as c:
+                lista = [dict(r) for r in c.execute("SELECT * FROM acreedor_auto ORDER BY nombre")]
+            ya = {a["partner_id"] for a in lista}
+            # sugerencias: proveedores con facturas este año y sin ningún pedido de compra (no son de mercadería)
+            mv = odoo.search_read("account.move", [("move_type", "=", "in_invoice"), ("state", "!=", "cancel"), ("invoice_date", ">=", f"{dt.date.today().year}-01-01")],
+                                  ["commercial_partner_id", "amount_total"], company_ids=TODAS, limit=5000)
+            cnt = {}
+            for m in mv:
+                if m.get("commercial_partner_id"):
+                    k = m["commercial_partner_id"][0]
+                    x = cnt.setdefault(k, {"partner_id": k, "nombre": m["commercial_partner_id"][1], "n": 0, "total": 0})
+                    x["n"] += 1; x["total"] = round(x["total"] + m["amount_total"], 2)
+            con_po = {p["partner_id"][0] for p in odoo.search_read("purchase.order", [("partner_id", "in", list(cnt))], ["partner_id"], company_ids=TODAS, limit=20000)} if cnt else set()
+            sug = sorted([x for k, x in cnt.items() if k not in ya and k not in con_po and x["n"] >= 2], key=lambda x: -x["n"])[:40]
+            return {"lista": lista, "sugeridos": sug}
+        return guard(run)
+
+    @app.post("/api/compras/acreedores")
+    async def acreedores_set(request: Request):
+        """{partner_id, nombre, quitar}: Juan o Mayte marcan un acreedor de gastos fijos. Sus borradores pendientes pasan ya a contabilidad."""
+        u_ = current_user(request)
+        if not (es_admin(u_) or u_ == "contabilidad"):
+            raise HTTPException(403, "Solo administración y contabilidad")
+        b = await request.json()
+        pid = int(b["partner_id"])
+        if b.get("quitar"):
+            with lock, con() as c:
+                c.execute("DELETE FROM acreedor_auto WHERE partner_id=?", (pid,))
+            return {"ok": True}
+
+        def run():
+            nombre = (b.get("nombre") or "").strip() or odoo.search_read("res.partner", [("id", "=", pid)], ["name"], company_ids=TODAS)[0]["name"]
+            with lock, con() as c:
+                c.execute("INSERT OR REPLACE INTO acreedor_auto VALUES (?,?,?,?)", (pid, nombre[:120], u_, time.time()))
+            n = 0
+            for m in odoo.search_read("account.move", [("partner_id", "child_of", pid), ("move_type", "in", ["in_invoice", "in_refund"]), ("state", "=", "draft")],
+                                      ["id"], company_ids=TODAS):
+                pasar_acreedor(m["id"], nombre); n += 1
+            return {"ok": True, "pasadas": n}
         return guard(run)
 
     # ---------- facturas para Mayte ----------
