@@ -733,7 +733,14 @@ def setup(app, *, data_dir: Path, odoo, current_user, es_admin, demo):
     @app.get("/api/wa/telegram")
     def wa_tg(request: Request):
         solo_admin(request)
-        return {"token": bool(tg_token()), "chats": tg_chats()}
+        bot = None
+        if tg_token():
+            try:
+                r = http.get(f"https://api.telegram.org/bot{tg_token()}/getMe", timeout=10)
+                bot = r.json().get("result", {}).get("username")
+            except Exception:
+                pass
+        return {"token": bool(tg_token()), "chats": tg_chats(), "bot": bot}
 
     @app.post("/api/wa/telegram/token")
     async def wa_tg_token(request: Request):
