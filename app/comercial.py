@@ -1,0 +1,153 @@
+"""Panel comercial (Marta): resumen de stocks y cajas, artículos vendidos por tienda entre fechas y estadística de un artículo.
+Solo Distriplus y Logipaper (papelería)."""
+import datetime as dt
+import time
+
+from fastapi import HTTPException, Request
+
+EMPRESAS = [1, 4]
+SITIOS = {"AC": (8, "Almacén central"), "T1": (34, "Tienda 1"), "T2": (40, "Tienda 2"), "T3": (46, "Tienda 3 / VP")}
+
+
+def setup(app, *, odoo, current_user, guard, es_admin):
+    cache = {}
+
+    def permiso(request):
+        u = current_user(request)
+        if not (es_admin(u) or "comercial" in app.state.modulos_de(u)):
+            raise HTTPException(403, "No tienes permiso para esto")
+        return u
+
+    def configs():
+        if "cfg" not in cache or cache["cfg"][0] < time.time() - 3600:
+            cs = odoo.search_read("pos.config", [("company_id", "in", EMPRESAS)], ["name", "company_id"], EMPRESAS)
+            cache["cfg"] = (time.time(), cs)
+        return cache["cfg"][1]
+
+    def clave_tienda(nombre):
+        n = (nombre or "").lower()
+        return "AC" if "almac" in n else "T1" if "1" in n else "T2" if "2" in n else "T3"
+
+    @app.get("/api/comercial/resumen")
+    def resumen(request: Request):
+        permiso(request)
+
+        def run():
+            stock = {}
+            for k, (loc, nom) in SITIOS.items():
+                qs = odoo.search_read("stock.quant", [("location_id", "=", loc), ("quantity", "!=", 0)], ["quantity"], EMPRESAS, limit=50000)
+                pos_ = [x["quantity"] for x in qs if x["quantity"] > 0]
+                g = [{"quantity": sum(pos_)}]; n = len(pos_); neg = sum(1 for x in qs if x["quantity"] < 0)
+                stock[k] = {"nombre": nom, "unidades": round((g[0] if g else {}).get("quantity") or 0), "articulos": n, "negativos": neg}
+            cajas = []
+            for c in configs():
+                ss = odoo.search_read("pos.session", [("config_id", "=", c["id"])], ["name", "state", "start_at", "stop_at", "cash_register_balance_start",
+                                                                                   "cash_register_balance_end", "cash_register_balance_end_real"],
+                                      [c["company_id"][0]], order="id desc", limit=8)
+                if not ss:
+                    continue
+                s = ss[0]
+                abierta = s["state"] in ("opened", "closing_control")
+                hoy = [{"amount_total": sum(o["amount_total"] for o in odoo.search_read("pos.order", [("session_id", "=", s["id"])], ["amount_total"],
+                                                                         [c["company_id"][0]], limit=5000))}] if abierta else []
+                cajas.append({"tienda": c["name"], "abierta": abierta, "sesion": s["name"],
+                              "efectivo_ahora": round(s.get("cash_register_balance_end") or 0, 2) if abierta else None,
+                              "ventas_hoy": round((hoy[0] if hoy else {}).get("amount_total") or 0, 2) if abierta else None,
+                              "cierres": [{"sesion": x["name"], "cerrada": (x.get("stop_at") or "")[:16], "abrio": round(x.get("cash_register_balance_start") or 0, 2),
+                                           "contado": round(x.get("cash_register_balance_end_real") or 0, 2),
+                                           "teorico": round(x.get("cash_register_balance_end") or 0, 2)}
+                                          for x in ss if x["state"] == "closed"][:7]})
+            return {"stock": stock, "cajas": cajas}
+        return guard(run)
+
+    @app.get("/api/comercial/vendidos")
+    def vendidos(request: Request, desde: str = "", hasta: str = "", tienda: str = ""):
+        """Artículos vendidos en las tiendas (TPV) entre fechas, por artículo, con lo vendido en cada tienda."""
+        permiso(request)
+        hoy = dt.date.today().isoformat()
+        desde, hasta = (desde or hoy)[:10], (hasta or desde or hoy)[:10]
+
+        def run():
+            cfg = {c["id"]: clave_tienda(c["name"]) for c in configs()}
+            ids = [i for i, k in cfg.items() if not tienda or k == tienda]
+            if not ids:
+                return {"lineas": [], "tiendas": []}
+            dom = [("order_id.config_id", "in", ids), ("order_id.date_order", ">=", desde + " 00:00:00"), ("order_id.date_order", "<=", hasta + " 23:59:59"),
+                   ("order_id.state", "in", ["paid", "done", "invoiced"])]
+            ls = odoo.search_read("pos.order.line", dom, ["product_id", "qty", "price_subtotal", "order_id"], EMPRESAS, limit=60000)
+            oc = {}
+            oids = list({l["order_id"][0] for l in ls})
+            for i in range(0, len(oids), 2000):
+                for o in odoo.search_read("pos.order", [("id", "in", oids[i:i + 2000])], ["config_id"], EMPRESAS, limit=2000):
+                    oc[o["id"]] = cfg.get(o["config_id"][0], "?")
+            pids = list({l["product_id"][0] for l in ls if l.get("product_id")})
+            info = {}
+            for i in range(0, len(pids), 2000):
+                for p in odoo.search_read("product.product", [("id", "in", pids[i:i + 2000])], ["default_code", "barcode", "categ_id"], EMPRESAS, limit=2000):
+                    info[p["id"]] = p
+            agr = {}
+            for l in ls:
+                if not l.get("product_id"):
+                    continue
+                pid = l["product_id"][0]
+                x = agr.setdefault(pid, {"id": pid, "nombre": l["product_id"][1], "ref": (info.get(pid) or {}).get("default_code") or "",
+                                         "familia": ((info.get(pid) or {}).get("categ_id") or [0, ""])[1].split(" / ")[-1],
+                                         "qty": 0, "importe": 0, "tickets": set(), "por": {}})
+                k = oc.get(l["order_id"][0], "?")
+                x["qty"] += l["qty"]; x["importe"] += l["price_subtotal"]; x["tickets"].add(l["order_id"][0])
+                x["por"][k] = round(x["por"].get(k, 0) + l["qty"], 2)
+            out = []
+            for x in agr.values():
+                x["tickets"] = len(x["tickets"]); x["qty"] = round(x["qty"], 2); x["importe"] = round(x["importe"], 2)
+                out.append(x)
+            out.sort(key=lambda x: -x["importe"])
+            return {"desde": desde, "hasta": hasta, "lineas": out, "tiendas": sorted({k for k in cfg.values()})}
+        return guard(run)
+
+    @app.get("/api/comercial/articulo")
+    def articulo(request: Request, q: str = "", id: int = 0):
+        """Buscar artículos (q) o la estadística de uno (id): ventas por mes en tiendas y a clientes, y stock en cada sitio."""
+        permiso(request)
+
+        def run():
+            if not id:
+                if len(q.strip()) < 2:
+                    return []
+                ps = odoo.search_read("product.product", ["|", "|", ("barcode", "=", q.strip()), ("default_code", "=ilike", q.strip()), ("name", "ilike", q.strip())],
+                                      ["display_name", "default_code"], EMPRESAS, limit=25)
+                return [{"id": p["id"], "nombre": p["display_name"]} for p in ps]
+            p = odoo.search_read("product.product", [("id", "=", id)], ["display_name", "default_code", "barcode", "list_price", "standard_price", "categ_id"], EMPRESAS)
+            if not p:
+                raise HTTPException(404, "No existe")
+            p = p[0]
+            desde = (dt.date.today().replace(day=1) - dt.timedelta(days=365)).replace(day=1).isoformat()
+            cfg = {c["id"]: clave_tienda(c["name"]) for c in configs()}
+            meses = {}
+            for l in odoo.search_read("pos.order.line", [("product_id", "=", id), ("order_id.date_order", ">=", desde), ("order_id.state", "in", ["paid", "done", "invoiced"])],
+                                      ["qty", "price_subtotal", "order_id", "create_date"], EMPRESAS, limit=20000):
+                m = (l.get("create_date") or "")[:7]
+                x = meses.setdefault(m, {"mes": m, "tiendas": 0, "clientes": 0, "importe": 0})
+                x["tiendas"] += l["qty"]; x["importe"] += l["price_subtotal"]
+            ocs = {o["id"]: o for o in odoo.search_read("pos.order", [("lines.product_id", "=", id), ("date_order", ">=", desde)], ["config_id"], EMPRESAS, limit=20000)}
+            por_tienda = {}
+            for l in odoo.search_read("pos.order.line", [("product_id", "=", id), ("order_id.date_order", ">=", desde)], ["qty", "order_id"], EMPRESAS, limit=20000):
+                o = ocs.get(l["order_id"][0])
+                k = cfg.get(o["config_id"][0], "?") if o else "?"
+                por_tienda[k] = round(por_tienda.get(k, 0) + l["qty"], 2)
+            for l in odoo.search_read("sale.order.line", [("product_id", "=", id), ("state", "=", "sale"), ("order_id.date_order", ">=", desde)],
+                                      ["qty_delivered", "price_subtotal", "order_id", "create_date"], EMPRESAS, limit=20000):
+                m = (l.get("create_date") or "")[:7]
+                x = meses.setdefault(m, {"mes": m, "tiendas": 0, "clientes": 0, "importe": 0})
+                x["clientes"] += l["qty_delivered"]; x["importe"] += l["price_subtotal"]
+            stock = {k: 0 for k in SITIOS}
+            for x in odoo.search_read("stock.quant", [("product_id", "=", id), ("location_id", "in", [v[0] for v in SITIOS.values()])], ["location_id", "quantity"], EMPRESAS):
+                k = next((k for k, v in SITIOS.items() if v[0] == x["location_id"][0]), None)
+                if k:
+                    stock[k] = round(stock[k] + x["quantity"], 2)
+            ult = odoo.search_read("pos.order.line", [("product_id", "=", id)], ["create_date"], EMPRESAS, order="id desc", limit=1)
+            return {"producto": {"id": id, "nombre": p["display_name"], "ref": p.get("default_code") or "", "ean": p.get("barcode") or "",
+                                 "pvp": p.get("list_price"), "familia": (p.get("categ_id") or [0, ""])[1]},
+                    "meses": sorted([{**x, "tiendas": round(x["tiendas"], 2), "clientes": round(x["clientes"], 2), "importe": round(x["importe"], 2)} for x in meses.values()],
+                                    key=lambda x: x["mes"]),
+                    "por_tienda": por_tienda, "stock": stock, "ultima_venta": (ult[0]["create_date"][:10] if ult else None)}
+        return guard(run)

@@ -27,10 +27,11 @@ def setup(app, *, data_dir, current_user, es_admin, nombre_usuario):
         c.execute("""CREATE TABLE IF NOT EXISTS tareas (id INTEGER PRIMARY KEY AUTOINCREMENT, creada REAL, autor TEXT, tipo TEXT,
                      texto TEXT, fecha TEXT, estado TEXT DEFAULT 'abierta', hecha REAL, msgs TEXT DEFAULT '[]',
                      visto_juan REAL DEFAULT 0, visto_autor REAL DEFAULT 0, cambio REAL, quien TEXT)""")
-        try:
-            c.execute("ALTER TABLE tareas ADD COLUMN adj TEXT DEFAULT '[]'")
-        except sqlite3.OperationalError:
-            pass
+        for col in ("adj TEXT DEFAULT '[]'", "para TEXT"):
+            try:
+                c.execute(f"ALTER TABLE tareas ADD COLUMN {col}")
+            except sqlite3.OperationalError:
+                pass
         return c
 
     carpeta = data_dir / "tareas_adjuntos"
@@ -77,12 +78,13 @@ def setup(app, *, data_dir, current_user, es_admin, nombre_usuario):
         u = puede(current_user(request))
         adm = es_admin(u)
         with con() as c:
-            q = "SELECT * FROM tareas WHERE (estado='abierta' OR hecha > ?)" + ("" if adm else " AND autor=?")
-            args = (time.time() - 45 * 86400,) + (() if adm else (u,))
+            q = "SELECT * FROM tareas WHERE (estado='abierta' OR hecha > ?)" + ("" if adm else " AND (autor=? OR para=?)")
+            args = (time.time() - 45 * 86400,) + (() if adm else (u, u))
             rs = [fila(r) for r in c.execute(q + " ORDER BY id DESC", args)]
         for t in rs:
             t["nuevo"] = (t["cambio"] or 0) > (t["visto_juan"] if adm else t["visto_autor"]) and (t["quien"] or t["autor"]) != u
-        return {"tareas": rs, "hoy": dt.date.today().isoformat(), "admin": adm, "tipos": TIPOS}
+        return {"tareas": rs, "hoy": dt.date.today().isoformat(), "admin": adm, "tipos": TIPOS, "yo": u,
+                "destinos": [{"u": x, "nombre": n} for x, n in (("almacen", "Almacén"), ("comercial", "Marta (comercial)"), ("contabilidad", "Mayte"))] if adm else []}
 
     @app.get("/api/tareas/contador")
     def contador(request: Request):
@@ -104,10 +106,11 @@ def setup(app, *, data_dir, current_user, es_admin, nombre_usuario):
             raise HTTPException(400, "Escribe qué necesitas")
         tipo = b.get("tipo") if b.get("tipo") in TIPOS else "tarea"
         fecha = (b.get("fecha") or "")[:10] or None
+        para = (b.get("para") or "").strip() if es_admin(u) else None   # Juan manda tareas a almacén, comercial o contabilidad
         ahora = time.time()
         with lock, con() as c:
-            cur = c.execute("INSERT INTO tareas (creada, autor, tipo, texto, fecha, cambio, visto_autor, quien, adj) VALUES (?,?,?,?,?,?,?,?,?)",
-                            (ahora, u, tipo, texto[:4000], fecha, ahora, ahora, u, json.dumps(adj, ensure_ascii=False)))
+            cur = c.execute("INSERT INTO tareas (creada, autor, tipo, texto, fecha, cambio, visto_autor, quien, adj, para, visto_juan) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                            (ahora, u, tipo, texto[:4000], fecha, ahora, 0 if para else ahora, u, json.dumps(adj, ensure_ascii=False), para or None, ahora))
             tid = cur.lastrowid
         if not es_admin(u):
             aviso(f"{TIPOS[tipo]} de {nombre_usuario(u).capitalize()}" + (f" · para el {fecha[8:10]}/{fecha[5:7]}" if fecha else "")
@@ -127,7 +130,7 @@ def setup(app, *, data_dir, current_user, es_admin, nombre_usuario):
         ahora = time.time()
         with lock, con() as c:
             r = c.execute("SELECT * FROM tareas WHERE id=?", (tid,)).fetchone()
-            if not r or (not es_admin(u) and r["autor"] != u):
+            if not r or (not es_admin(u) and r["autor"] != u and r["para"] != u):
                 raise HTTPException(404, "Esa tarea no existe")
             t = fila(r)
             if texto:
@@ -135,7 +138,7 @@ def setup(app, *, data_dir, current_user, es_admin, nombre_usuario):
             estado, hecha = t["estado"], t["hecha"]
             if b.get("cerrar"):
                 estado, hecha = "hecha", ahora
-            elif b.get("reabrir") or (texto and not es_admin(u)):
+            elif b.get("reabrir") or (texto and not es_admin(u) and r["para"] != u):
                 estado, hecha = "abierta", None
             if not texto and estado == t["estado"]:
                 raise HTTPException(400, "Escribe la respuesta")
@@ -154,7 +157,7 @@ def setup(app, *, data_dir, current_user, es_admin, nombre_usuario):
             raise HTTPException(404, "No existe")
         with con() as c:
             rs = [fila(r) for r in c.execute("SELECT * FROM tareas WHERE adj LIKE ? OR msgs LIKE ?", (f"%{fid}%", f"%{fid}%"))]
-        if not rs or (not es_admin(u) and rs[0]["autor"] != u):
+        if not rs or (not es_admin(u) and rs[0]["autor"] != u and rs[0].get("para") != u):
             raise HTTPException(404, "No existe")
         f = next(carpeta.glob(f"{fid}__*"), None)
         if not f:
@@ -166,7 +169,7 @@ def setup(app, *, data_dir, current_user, es_admin, nombre_usuario):
         u = puede(current_user(request))
         campo = "visto_juan" if es_admin(u) else "visto_autor"
         with lock, con() as c:
-            c.execute(f"UPDATE tareas SET {campo}=?" + ("" if es_admin(u) else " WHERE autor=?"), (time.time(),) + (() if es_admin(u) else (u,)))
+            c.execute(f"UPDATE tareas SET {campo}=?" + ("" if es_admin(u) else " WHERE autor=? OR para=?"), (time.time(),) + (() if es_admin(u) else (u, u)))
         return {"ok": True}
 
     def para_resumen():
