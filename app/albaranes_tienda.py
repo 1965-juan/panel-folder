@@ -671,6 +671,8 @@ th,td{{border-bottom:1px solid #ccc;padding:5px;text-align:left}} .n{{text-align
         return guard(lambda: facturar(u, int(b.get("partner_id") or 0), int(b.get("factura_empresa") or b.get("empresa") or 1), alb_ids, so_ids, (b.get("ref") or "").strip()[:60]))
 
     # ── Cierre de año: tickets antiguos «a su cuenta» que se quedaron sin facturar (recuperados) ──
+    NORMAL = ("<p>Estimado cliente:</p><p>Le adjuntamos la factura <b>{fac}</b>, por importe de <b>{imp}</b>, de las compras retiradas en nuestras tiendas "
+              "(aparece cada ticket con su número y lo que llevaba).</p><p>Para cualquier duda, conteste a este correo.</p><p>Un saludo,<br>Folder Castellón</p>")
     CARTA = ("<p>Estimado cliente:</p><p>Al hacer el cierre del ejercicio hemos visto que unas compras que retiraron en nuestras tiendas "
              "con ticket, a cuenta, se quedaron sin facturar. Le adjuntamos la factura <b>{fac}</b>, por importe de <b>{imp}</b>, "
              "en la que aparece cada ticket con su número y lo que llevaba.</p>"
@@ -697,10 +699,12 @@ th,td{{border-bottom:1px solid #ccc;padding:5px;text-align:left}} .n{{text-align
                 x["n"] += 1; x["total"] = round(x["total"] + r["importe"], 2); x["hasta"] = r["fecha"]
                 if r["estado"] == "pendiente":
                     x["ids"].append(r["id"]); x["pendientes"] += 1; x["imp_pend"] = round(x["imp_pend"] + r["importe"], 2)
+                    x["min_pend"] = min(x.get("min_pend") or r["fecha"], r["fecha"])
                 elif r["estado"] == "facturado" and not r.get("factura_id"):
                     x["ya"] += 1
                 elif r["estado"] == "facturado" and r.get("factura_id"):
-                    x["facturas"][r["factura_id"]] = {"id": r["factura_id"], "nombre": r["factura"], "empresa": r.get("empresa_factura") or r["empresa"]}
+                    fx = x["facturas"].setdefault(r["factura_id"], {"id": r["factura_id"], "nombre": r["factura"], "empresa": r.get("empresa_factura") or r["empresa"], "desde": r["fecha"]})
+                    fx["desde"] = min(fx["desde"], r["fecha"])
             pids = list({x["partner_id"] for x in g.values()})
             ult, mails = {}, {}
             for m in odoo.search_read("account.move", [("commercial_partner_id", "in", pids), ("move_type", "=", "out_invoice"), ("state", "=", "posted"),
@@ -764,8 +768,9 @@ th,td{{border-bottom:1px solid #ccc;padding:5px;text-align:left}} .n{{text-align
             emp = odoo.search_read("res.company", [("id", "=", cid2)], ["email", "name"], [cid2])[0]
             de = formataddr(("Folder Castellón", emp.get("email") or ""))
             imp = f"{m['amount_total']:,.2f} €".replace(",", "X").replace(".", ",").replace("X", ".")
-            vals = {"subject": f"Factura {m['name']} - tickets pendientes de facturar - Folder Castellón", "email_from": de, "reply_to": de, "email_to": para,
-                    "body_html": CARTA.format(fac=m["name"], imp=imp), "model": "account.move", "res_id": mid, "auto_delete": False}
+            carta = b.get("carta", True)
+            vals = {"subject": f"Factura {m['name']} - tickets pendientes de facturar - Folder Castellón" if carta else f"Factura {m['name']} - Folder Castellón", "email_from": de, "reply_to": de, "email_to": para,
+                    "body_html": (CARTA if carta else NORMAL).format(fac=m["name"], imp=imp), "model": "account.move", "res_id": mid, "auto_delete": False}
             if m.get("invoice_pdf_report_id"):
                 vals["attachment_ids"] = [[6, 0, [m["invoice_pdf_report_id"][0]]]]
             r = odoo.call("mail.mail", "create", [cid2], vals_list=[vals])
@@ -773,7 +778,7 @@ th,td{{border-bottom:1px solid #ccc;padding:5px;text-align:left}} .n{{text-align
             odoo.call("mail.mail", "send", [cid2], ids=[r])
             try:
                 odoo.call("account.move", "write", [cid2], ids=[mid], vals={"is_move_sent": True})
-                odoo.call("account.move", "message_post", [cid2], ids=[mid], body=f"Enviada desde el panel (cierre de año, tickets) a {para} por {u}.",
+                odoo.call("account.move", "message_post", [cid2], ids=[mid], body=f"Enviada desde el panel ({'con carta de cierre de año' if carta else 'envío normal'}) a {para} por {u}.",
                           message_type="comment", subtype_xmlid="mail.mt_note")
             except Exception:
                 pass

@@ -222,13 +222,13 @@ async function ciOpen() {
       <button class="ac-go" id="ci-go">🧾 Facturar marcados</button><span id="ci-st" class="muted"></span></div>
     ${pend.length ? `<table class="co-t"><thead><tr><th></th><th>Cliente</th><th class="num">Tickets</th><th class="num">Importe</th><th>Fechas</th><th>Factura con</th><th>Email</th></tr></thead><tbody>
       ${pend.map((x, i) => `<tr><td><input type="checkbox" class="ci-c" data-i="${i}"></td><td><b>${escH(x.cliente)}</b></td><td class="num">${x.pendientes}${x.ya ? ` <small class="muted" title="Tickets que ya estaban en una factura de Odoo">(+${x.ya} ya facturados)</small>` : ''}</td><td class="num">${eur(x.imp_pend)}</td>
-        <td><small>${(x.desde || '').slice(0, 10)} → ${(x.hasta || '').slice(0, 10)}</small></td>
+        <td><small>${(x.min_pend || '').slice(0, 10)} → ${(x.hasta || '').slice(0, 10)}</small>${(x.min_pend || '') < '2026-11-01' ? ' <small style="color:#b45309">antiguo</small>' : ''}</td>
         <td><select class="ci-e" data-i="${i}">${[1, 4, 5].map(e => `<option value="${e}" ${e === x.sugerida ? 'selected' : ''}>${CI_EMP[e]}${e === x.sugerida ? ' (última)' : ''}</option>`).join('')}</select></td>
         <td><small>${x.email ? escH(x.email) : '<span style="color:#b00020">sin email</span>'}</small></td></tr>`).join('')}</tbody></table>` : '<p class="empty">No quedan tickets antiguos por facturar.</p>'}
-    ${hechas.length ? `<h4 style="margin:14px 0 4px">Ya facturados</h4><div class="tb-barra"><button class="btn" id="ci-envall">✉️ Enviar con carta todas las no enviadas</button></div>
+    ${hechas.length ? `<h4 style="margin:14px 0 4px">Ya facturados</h4><div class="tb-barra"><button class="btn" id="ci-envall">✉️ Enviar todas las no enviadas (normal o con carta según tengan tickets antiguos)</button></div>
       <table class="co-t"><thead><tr><th>Cliente</th><th>Factura</th><th class="num">Total</th><th>Email</th><th></th></tr></thead><tbody>
       ${hechas.flatMap(x => x.facturas.map(f => `<tr><td>${escH(x.cliente)}</td><td><b>${escH(f.nombre)}</b> <small class="muted">${CI_EMP[f.empresa] || ''}</small></td><td class="num">${f.total != null ? eur(f.total) : ''}</td>
-        <td><small>${escH(x.email || '—')}</small></td><td>${f.enviada ? '✅ enviada' : `<button class="lnk ci-env" data-f="${f.id}" data-e="${f.empresa}" ${x.email ? '' : 'disabled title="Sin email en Odoo"'}>✉️ Enviar con carta</button>`}</td></tr>`)).join('')}</tbody></table>` : ''}`;
+        <td><small>${escH(x.email || '—')}</small></td><td>${f.enviada ? '✅ enviada' : (x.email ? `<button class="lnk ci-env" data-c="0" data-f="${f.id}" data-e="${f.empresa}">✉️ Normal</button> · <button class="lnk ci-env" data-c="1" data-f="${f.id}" data-e="${f.empresa}">📜 Con carta</button> ${(f.desde || '') < '2026-11-01' ? '<small style="color:#b45309">tiene tickets antiguos → mejor con carta</small>' : '<small class="muted">solo nov/dic → normal</small>'}` : '<small style="color:#b00020">sin email</small>')}</td></tr>`)).join('')}</tbody></table>` : ''}`;
   $('#ci-f').onchange = e => { try { localStorage.ci_fecha = e.target.value; } catch (_) {} };
   if ($('#ci-all')) $('#ci-all').onchange = e => B.querySelectorAll('.ci-c').forEach(c => c.checked = e.target.checked);
   $('#ci-go').onclick = async () => {
@@ -240,8 +240,8 @@ async function ciOpen() {
     if (mal.length) alertBox('No se han podido facturar:\n' + mal.join('\n'));
     ciOpen();
   };
-  const envia = async b => { b.disabled = true; try { const r = await jpost('/api/albt/cierre/enviar', { factura_id: +b.dataset.f, empresa: +b.dataset.e }); b.outerHTML = '✅ enviada a ' + escH(r.para); } catch (e) { b.disabled = false; alertBox(e.message); } };
+  const envia = async b => { b.disabled = true; try { const r = await jpost('/api/albt/cierre/enviar', { factura_id: +b.dataset.f, empresa: +b.dataset.e, carta: b.dataset.c === '1' }); b.parentElement.innerHTML = '✅ enviada a ' + escH(r.para); } catch (e) { b.disabled = false; alertBox(e.message); } };
   B.querySelectorAll('.ci-env').forEach(b => b.onclick = () => envia(b));
-  if ($('#ci-envall')) $('#ci-envall').onclick = async () => { const bs = [...B.querySelectorAll('.ci-env:not([disabled])')]; if (!bs.length) return alertBox('No hay ninguna pendiente de enviar');
-    if (!confirm(`¿Enviar ${bs.length} factura(s) con la carta de cierre de año?`)) return; for (const b of bs) await envia(b); };
+  if ($('#ci-envall')) $('#ci-envall').onclick = async () => { const bs = [...B.querySelectorAll('tr')].map(tr => { const bb = tr.querySelectorAll('.ci-env'); if (!bb.length) return null; return /antiguos/.test(tr.textContent) ? bb[1] : bb[0]; }).filter(Boolean); if (!bs.length) return alertBox('No hay ninguna pendiente de enviar');
+    if (!confirm(`¿Enviar ${bs.length} factura(s)? Las que tienen tickets antiguos van con la carta y el resto normal.`)) return; for (const b of bs) await envia(b); };
 }
