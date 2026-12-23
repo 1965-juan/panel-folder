@@ -1635,8 +1635,9 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard, es_admin, de
                 if r["tipo"] == "albaran":
                     tras_cuadrar(did)
                 return
-            if r["tipo"] == "factura":
-                # una factura no crea pedidos ni entradas sola: se cruza con sus albaranes, se valida o es un gasto
+            if r["tipo"] == "factura" and not info.get("pedido"):
+                # una factura sin pedido abierto no crea pedidos ni entradas sola: se cruza con sus albaranes, se valida o es un gasto.
+                # Si es de un pedido abierto (lo normal en almacén), sigue como un albarán: se cuadra sola y almacén solo cuenta.
                 with lock, con() as c:
                     c.execute("UPDATE docs SET nota=NULL WHERE id=?", (did,))
                 return
