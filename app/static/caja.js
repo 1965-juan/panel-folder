@@ -8,7 +8,7 @@ async function cjOpen() {
       <div style="display:flex;justify-content:space-between;align-items:center"><b style="font-size:17px">${escH(c.nombre)}</b>
         <span class="bdg ${c.abierta ? 'b-ok' : ''}">${c.abierta ? '🟢 caja abierta' : '🔒 cerrada ' + hora(c.desde)}</span></div>
       <div style="font-size:26px;font-weight:bold;margin:8px 0 2px">${eur(c.queda)}</div>
-      <small class="muted">${c.abierta ? 'Efectivo que debería haber ahora' : 'Efectivo que dejó al cerrar'}${c.pendiente ? ` · ${eur(c.efectivo)} ${c.pendiente < 0 ? '−' : '+'} ${eur(Math.abs(c.pendiente))} pendiente de apuntar` : ''}</small>
+      <small class="muted">${c.abierta ? `Efectivo que debería haber ahora${c.inicio != null ? ` <br>(abrió hoy con ${eur(c.inicio)} = cierre de anoche; ${c.efectivo - c.inicio >= 0 ? '+' : '−'} ${eur(Math.abs(c.efectivo - c.inicio))} de cobros en efectivo y retiradas de hoy)` : ''}` : 'Efectivo que dejó al cerrar'}${c.pendiente ? ` · ${eur(c.efectivo)} ${c.pendiente < 0 ? '−' : '+'} ${eur(Math.abs(c.pendiente))} pendiente de apuntar` : ''}</small>
       <div style="display:flex;gap:6px;margin-top:10px"><input class="cj-imp" data-t="${c.tienda}" inputmode="decimal" placeholder="Importe €" style="width:110px">
         <button class="ac-go cj-out" data-t="${c.tienda}">💶 Me lo llevo</button><button class="lnk cj-in" data-t="${c.tienda}" title="Dejar cambio en la caja">+ ingreso</button></div>
       ${c.salidas.length ? `<details style="margin-top:8px"><summary class="muted">Últimas retiradas</summary>${c.salidas.map(s => `<div><small>${fdate(s.fecha)} · <b>${eur(-s.importe)}</b> · ${escH(s.quien)}</small></div>`).join('')}</details>` : ''}</div>`;

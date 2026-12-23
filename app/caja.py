@@ -106,7 +106,8 @@ def setup(app, *, odoo, current_user, guard, data_dir, es_admin):
                                           ["date", "payment_ref", "amount", "create_uid"], [cfg["empresa"]], limit=6, order="id desc")
                 out.append({"tienda": t, "nombre": cfg["nombre"], "abierta": abierta, "sesion": s.get("name") or "",
                             "desde": (s.get("start_at") or "") if abierta else (s.get("stop_at") or ""),
-                            "efectivo": round(efectivo or 0, 2), "pendiente": round(pend, 2), "queda": round((efectivo or 0) + pend, 2),
+                            "efectivo": round(efectivo or 0, 2), "pendiente": round(pend, 2),
+                            "inicio": round(s.get("cash_register_balance_start") or 0, 2) if abierta else None, "queda": round((efectivo or 0) + pend, 2),
                             "salidas": [{"fecha": x["date"], "ref": x["payment_ref"], "importe": x["amount"], "quien": (x.get("create_uid") or [0, ""])[1]} for x in lineas
                                         if "-out-" in (x.get("payment_ref") or "")]})
             return {"cajas": out, "movs": movs}
