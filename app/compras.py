@@ -769,9 +769,9 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard, es_admin, de
             return None
         ref = re.sub(r"^0+", "", str(l.get("ref") or "").strip()).lower()
         ean = re.sub(r"\D", "", str(l.get("ean") or "")).lstrip("0")
-        if not ref and len(ean) < 7:
-            return None
         pp = odoo.search_read("product.product", [("id", "in", pids)], ["display_name", "default_code", "barcode", "product_tmpl_id"], company_ids=cids)
+        if not ref and len(ean) < 7:
+            return _parecido_pedido(l, po_lines, pp)
         bcs = {}
         try:
             for b in odoo.search_read("product.barcode", [("product_id", "in", pids)], ["name", "product_id"], company_ids=cids):
@@ -791,6 +791,68 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard, es_admin, de
         for x in pp:
             if ref and (ref == re.sub(r"^0+", "", (x.get("default_code") or "").strip()).lower() or ref in cods.get(x["product_tmpl_id"][0], set())):
                 return x["id"], x["display_name"], "lo pedido (referencia)"
+        # por la descripción: si lo que viene se parece claramente a un artículo del pedido, es ese (luego se le añaden sus códigos)
+        hit = _parecido_pedido(l, po_lines, pp)
+        if hit:
+            return hit
+        return None
+
+    _VACIAS = {"de", "del", "la", "el", "los", "las", "con", "sin", "para", "y", "en", "a", "x", "ud", "uds", "unid", "unidades", "pack", "caja",
+               "color", "punta", "tinta", "cartucho", "toner", "boligrafo", "bolig", "rotulador", "rotul", "marcador", "generico", "original", "compatible", "comp"}
+
+    def _norm(t):
+        t = (t or "").lower()
+        for a, b in (("á", "a"), ("é", "e"), ("í", "i"), ("ó", "o"), ("ú", "u"), ("ñ", "n")):
+            t = t.replace(a, b)
+        return t
+
+    def _tokens(t):
+        t = re.sub(r"\[[^\]]*\]", " ", _norm(t))
+        return {w for w in re.findall(r"[a-z0-9]+(?:/[a-z0-9]+)?", t) if len(w) >= 2 and w not in _VACIAS}
+
+    def _cod(t):
+        m = re.match(r"\s*\[([^\]]+)\]", t or "")
+        return _norm(m.group(1)).strip() if m else ""
+
+    def _compat(t):
+        return bool(re.search(r"generic|compatib|\bcomp\b|\(p\)|\(u\)|\*\*\*", _norm(t)))
+
+    def _parecido_pedido(l, po_lines, pp=None):
+        """Lo que viene se parece claramente a un artículo del pedido (palabras en común, modelo, código entre corchetes,
+        original/compatible y cantidad): es ese artículo. Si hay duda entre dos, no se elige ninguno."""
+        desc = l.get("descripcion") or ""
+        if l.get("ref") and not _cod(desc):
+            desc = f"[{l['ref']}] {desc}"
+        d = _tokens(desc)
+        if len(d) < 2:
+            return None
+        nombres = {x["id"]: x["display_name"] for x in (pp or [])}
+        q = float(l.get("cantidad") or 0)
+        cand = []
+        for pl in po_lines:
+            if not pl.get("product_id"):
+                continue
+            pid = pl["product_id"][0]
+            n = nombres.get(pid) or pl["product_id"][1]
+            t = _tokens(n) | _tokens(pl.get("name") or "")
+            if not t:
+                continue
+            com = d & t
+            sc = 2 * len(com) / (len(d) + len(t))
+            if any(re.search(r"\d", w) and re.search(r"[a-z]", w) and len(w) >= 3 for w in com):
+                sc += 0.35
+            if any(w.isdigit() and len(w) >= 2 for w in com):
+                sc += 0.15
+            if _cod(desc) and _cod(desc) in (_cod(n), _cod(pl.get("name") or "")):
+                sc += 1
+            if _compat(desc) != _compat(n):
+                sc -= 0.4
+            if q and abs(float(pl.get("product_qty") or 0) - q) < 0.001:
+                sc += 0.15
+            cand.append((sc, pid, n))
+        cand.sort(key=lambda x: -x[0])
+        if cand and cand[0][0] >= 0.6 and (len(cand) == 1 or cand[0][0] - cand[1][0] >= 0.15):
+            return cand[0][1], cand[0][2], "lo pedido (por la descripción)"
         return None
 
     def _identificar(l, partner_id, cids, po_lines):
