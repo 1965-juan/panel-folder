@@ -221,7 +221,7 @@ async function ciOpen() {
     <div class="tb-barra"><label>Fecha de factura <input type="date" id="ci-f" value="${fe}"></label><label><input type="checkbox" id="ci-all"> marcar todos</label>
       <button class="ac-go" id="ci-go">🧾 Facturar marcados</button><span id="ci-st" class="muted"></span></div>
     ${pend.length ? `<table class="co-t"><thead><tr><th></th><th>Cliente</th><th class="num">Tickets</th><th class="num">Importe</th><th>Fechas</th><th>Factura con</th><th>Email</th></tr></thead><tbody>
-      ${pend.map((x, i) => `<tr><td><input type="checkbox" class="ci-c" data-i="${i}"></td><td><b>${escH(x.cliente)}</b></td><td class="num">${x.pendientes}</td><td class="num">${eur(x.total)}</td>
+      ${pend.map((x, i) => `<tr><td><input type="checkbox" class="ci-c" data-i="${i}"></td><td><b>${escH(x.cliente)}</b></td><td class="num">${x.pendientes}${x.ya ? ` <small class="muted" title="Tickets que ya estaban en una factura de Odoo">(+${x.ya} ya facturados)</small>` : ''}</td><td class="num">${eur(x.imp_pend)}</td>
         <td><small>${(x.desde || '').slice(0, 10)} → ${(x.hasta || '').slice(0, 10)}</small></td>
         <td><select class="ci-e" data-i="${i}">${[1, 4, 5].map(e => `<option value="${e}" ${e === x.sugerida ? 'selected' : ''}>${CI_EMP[e]}${e === x.sugerida ? ' (última)' : ''}</option>`).join('')}</select></td>
         <td><small>${x.email ? escH(x.email) : '<span style="color:#b00020">sin email</span>'}</small></td></tr>`).join('')}</tbody></table>` : '<p class="empty">No quedan tickets antiguos por facturar.</p>'}

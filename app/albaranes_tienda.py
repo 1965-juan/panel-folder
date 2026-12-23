@@ -693,10 +693,12 @@ th,td{{border-bottom:1px solid #ccc;padding:5px;text-align:left}} .n{{text-align
                 cp = coms[r["partner_id"]]
                 k = (cp[0], r["empresa"])
                 x = g.setdefault(k, {"partner_id": cp[0], "cliente": cp[1], "empresa": r["empresa"], "n": 0, "total": 0, "desde": r["fecha"], "hasta": r["fecha"],
-                                     "ids": [], "facturas": {}, "pendientes": 0})
+                                     "ids": [], "facturas": {}, "pendientes": 0, "imp_pend": 0, "ya": 0})
                 x["n"] += 1; x["total"] = round(x["total"] + r["importe"], 2); x["hasta"] = r["fecha"]
                 if r["estado"] == "pendiente":
-                    x["ids"].append(r["id"]); x["pendientes"] += 1
+                    x["ids"].append(r["id"]); x["pendientes"] += 1; x["imp_pend"] = round(x["imp_pend"] + r["importe"], 2)
+                elif r["estado"] == "facturado" and not r.get("factura_id"):
+                    x["ya"] += 1
                 elif r["estado"] == "facturado" and r.get("factura_id"):
                     x["facturas"][r["factura_id"]] = {"id": r["factura_id"], "nombre": r["factura"], "empresa": r.get("empresa_factura") or r["empresa"]}
             pids = list({x["partner_id"] for x in g.values()})
