@@ -146,8 +146,20 @@ def setup(app, *, odoo, current_user, guard, es_admin, ventas_datos):
 
     # ---------- entre empresas y socios ----------
     def entre_empresas():
-        cos = odoo.search_read("res.company", [], ["name", "partner_id"], TODAS, limit=20)
+        cos = odoo.search_read("res.company", [], ["name", "partner_id", "vat"], TODAS, limit=20)
         socio = {c["partner_id"][0]: c["id"] for c in cos if c.get("partner_id")}
+        # contactos duplicados de nuestras empresas (p. ej. «FERMASA 2025 SOCIEDAD LIMITADA.» suelto, con el mismo NIF): cuentan como la empresa
+        norm = lambda v: re.sub(r"[^A-Z0-9]", "", (v or "").upper()).removeprefix("ES")
+        por_nif = {norm(c["vat"]): c["id"] for c in cos if c.get("vat")}
+        for pr in odoo.search_read("res.partner", [("vat", "!=", False), ("parent_id", "=", False)], ["vat", "name"], TODAS, limit=20000):
+            cid_ = por_nif.get(norm(pr["vat"]))
+            if cid_ and pr["id"] not in socio:
+                socio[pr["id"]] = cid_
+        for c in cos:   # empresas cuyo contacto no tiene NIF: por el nombre exacto de la sociedad
+            base = re.sub(r"\b(S\.?L\.?U?\.?|SOCIEDAD LIMITADA( UNIPERSONAL)?)\W*$", "", c["name"].upper()).strip(" .,")
+            for pr in odoo.search_read("res.partner", [("name", "=ilike", base + "%"), ("parent_id", "=", False)], ["name", "vat"], TODAS, limit=20):
+                if pr["id"] not in socio and (not pr.get("vat") or norm(pr["vat"]) in por_nif or not por_nif.get(norm(pr["vat"]))):
+                    socio[pr["id"]] = c["id"]
         g = rg("account.move.line", [("partner_id.commercial_partner_id", "in", list(socio)), ("parent_state", "=", "posted"),
                                      ("account_id.account_type", "in", ["asset_receivable", "liability_payable"])],
                ["balance:sum"], ["company_id", "partner_id"])
