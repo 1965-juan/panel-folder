@@ -71,7 +71,7 @@ TODOS_MODULOS = ["ventas", "seguimiento", "web", "whatsapp", "presupuestos", "ac
 
 # Usuarios «solo lectura» (contabilidad): solo pueden escribir en lo suyo; en el resto del panel solo consultan.
 ESCRIBE_SOLO_LECTURA = ("/api/compras", "/api/facturar", "/api/entre_empresas", "/api/bancos", "/api/vencimientos", "/api/remesas",
-                        "/api/cruce", "/api/fichas", "/api/tareas", "/api/mi_clave", "/api/ver_como", "/api/albt/cobros")
+                        "/api/cruce", "/api/fichas", "/api/tareas", "/api/face", "/api/mi_clave", "/api/ver_como", "/api/albt/cobros")
 
 
 def solo_lectura(u):
@@ -3400,6 +3400,8 @@ from . import comprobar as _comp  # noqa: E402
 _comp.setup(app, odoo=odoo, current_user=current_user, guard=guard, data_dir=DATA, es_admin=es_admin, tienda_de=tienda_de, nombre_usuario=nombre_usuario)
 from . import remesas as _rem  # noqa: E402
 _rem.setup(app, odoo=odoo, current_user=current_user, guard=guard, data_dir=DATA, es_admin=es_admin, modulos_de=modulos_de, nombre_usuario=nombre_usuario)
+from . import face as _face  # noqa: E402
+_face.setup(app, odoo=odoo, current_user=current_user, guard=guard, data_dir=DATA, es_admin=es_admin)
 from . import clientes as _cli  # noqa: E402
 _cli.setup(app, odoo=odoo, current_user=current_user, guard=guard, es_admin=es_admin, modulos_de=modulos_de, tienda_de=tienda_de,
            nombre_usuario=nombre_usuario, odoo_url=ODOO_URL)
