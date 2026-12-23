@@ -125,3 +125,19 @@ function caPedido(it) {
   location.hash = '#pedidos';
   if (!it.ficha) setTimeout(() => { const q = $('#pe-cq'); if (q) { q.value = (it.cliente || it.nombre || (it.de || '').split('@')[1] || '').slice(0, 40); q.dispatchEvent(new Event('input')); q.focus(); } }, 300);
 }
+
+// Refresco automático: cada minuto (y al volver a la pestaña) se recarga solo, sin molestar si está escribiendo una respuesta
+async function caAuto() {
+  const v = $('#v-ca'); if (!v || v.hidden || document.hidden) return;
+  const a = document.activeElement;
+  if (a && v.contains(a) && a.id !== 'ca-q' && /INPUT|TEXTAREA|SELECT/.test(a.tagName)) return;   // está escribiendo
+  if (v.querySelector('textarea')) return;                                                         // tiene una respuesta abierta
+  const antes = new Set(CA.items.map(i => i.clave));
+  try { CA = await api('/api/seg/almacen'); } catch (e) { return; }
+  const nuevos = CA.items.filter(i => !antes.has(i.clave)).length;
+  caPinta(); caBadge();
+  if (nuevos && antes.size) { const t = document.title; document.title = `(${nuevos}) nuevo${nuevos > 1 ? 's' : ''} · ` + t.replace(/^\(\d+\) nuevos? · /, ''); setTimeout(() => { document.title = document.title.replace(/^\(\d+\) nuevos? · /, ''); }, 15000); }
+}
+setInterval(caAuto, 60 * 1000);
+window.addEventListener('focus', caAuto);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) caAuto(); });
