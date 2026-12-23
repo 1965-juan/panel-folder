@@ -99,8 +99,8 @@ def setup(app, *, odoo, current_user, guard, data_dir, es_admin, modulos_de, nom
             ls = [l for l in ls if l["move_id"][0] not in en_curso]
             mids = list({l["move_id"][0] for l in ls})
             mv = {m["id"]: m for m in odoo.search_read("account.move", [("id", "in", mids)],
-                                                         ["name", "invoice_date", "invoice_payment_term_id", "commercial_partner_id", "amount_total", "invoice_origin"],
-                                                         cs(e))} if mids else {}
+                                                         ["name", "invoice_date", "invoice_payment_term_id", "commercial_partner_id", "amount_total", "invoice_origin", "payment_state"],
+                                                         cs(e)) if m.get("payment_state") in ("not_paid", "partial")} if mids else {}
             cps = list({m["commercial_partner_id"][0] for m in mv.values() if m.get("commercial_partner_id")})
             mand = {}
             for m in odoo.search_read("sdd.mandate", [("partner_id", "in", cps), ("company_id", "=", e), ("state", "in", ["active", "draft"])],
