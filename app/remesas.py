@@ -92,6 +92,11 @@ def setup(app, *, odoo, current_user, guard, data_dir, es_admin, modulos_de, nom
             ls = odoo.search_read("account.move.line", [("account_type", "=", "asset_receivable"), ("parent_state", "=", "posted"), ("reconciled", "=", False),
                                                         ("amount_residual", ">", 0), ("move_id.move_type", "=", "out_invoice"), ("company_id", "=", e)],
                                   ["move_id", "partner_id", "date_maturity", "amount_residual"], cs(e), limit=3000)
+            # las que ya van en una remesa (cobro SEPA en curso) no se pueden volver a remesar
+            en_curso = {i for p in odoo.search_read("account.payment", [("company_id", "=", e), ("state", "=", "in_process"), ("payment_type", "=", "inbound"),
+                                                                         ("payment_method_line_id.code", "=", "sdd")], ["reconciled_invoice_ids"], cs(e), limit=3000)
+                        for i in p["reconciled_invoice_ids"]}
+            ls = [l for l in ls if l["move_id"][0] not in en_curso]
             mids = list({l["move_id"][0] for l in ls})
             mv = {m["id"]: m for m in odoo.search_read("account.move", [("id", "in", mids)],
                                                          ["name", "invoice_date", "invoice_payment_term_id", "commercial_partner_id", "amount_total", "invoice_origin"],
