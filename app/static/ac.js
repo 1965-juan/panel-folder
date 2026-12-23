@@ -207,6 +207,10 @@ function acElegirDestino(n) {
 }
 async function acValidar(keys) {
   const cen = acLocs().find(x => x.is_central);
+  // Odoo no deja validar pedidos de clientes sin condiciones de pago: se avisa antes, con el nombre del cliente
+  const sinPago = [...new Set(keys.map(k => ACSEL[k]).filter(s => s && s.tipo === 'cliente')
+    .flatMap(s => AC.orders.filter(o => o.lines.some(l => l.line_id === s.id) && !o.has_payment_term).map(o => `${o.order_name} · ${o.partner_name}`)))];
+  if (sinPago.length) return alertBox('⚠️ No se puede validar: estos clientes no tienen condiciones de pago en su ficha de Odoo (contado, 30 días, recibo…). Pónselas y vuelve a validar:\n\n' + sinPago.join('\n'));
   // 1) lo de las tiendas -> peticiones
   const items = [];
   keys.forEach(k => { const s = ACSEL[k]; if (!s) return;
@@ -265,7 +269,8 @@ async function acValidar(keys) {
     if (docsCli.length) d.insertAdjacentHTML('beforeend', ' ' + docsCli.map(x => `<a class="lnk" target="_blank" rel="noopener" href="${pdf(x)}">🖨 ${escH(x.name)}</a>`).join(' '));
     d.hidden = false; clearTimeout(d._t); d._t = setTimeout(() => { d.hidden = true; }, 8000);
     acLoad();
-  } catch (e) { if (wImp) wImp.close(); alertBox(e.message); acRender(); }
+  } catch (e) { if (wImp) wImp.close(); const d = $('#ac-docs'); if (d) { d.innerHTML = `<b style="color:#b00020">✗ No se ha validado:</b> ${escH(e.message)} <button class="x2" onclick="this.parentNode.hidden=true">×</button>`; d.hidden = false; clearTimeout(d._t); }
+    b.disabled = false; b.textContent = 'Validar'; alertBox(e.message); acRender(); }
 }
 $('#ac-ok').onclick = () => acValidar(Object.keys(ACSEL));
 let acT; $('#ac-q').oninput = () => { clearTimeout(acT); acT = setTimeout(acRender, 200); };
