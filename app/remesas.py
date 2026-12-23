@@ -243,9 +243,17 @@ def setup(app, *, odoo, current_user, guard, data_dir, es_admin, modulos_de, nom
                                                 ["id", "amount", "partner_id"], cs(e)) if p["id"] not in antes]
             if not pays:
                 raise HTTPException(500, "Odoo no ha creado los cobros SEPA")
-            bt = odoo.call("account.batch.payment", "create", cs(e), vals_list=[{
-                "journal_id": cu["id"], "batch_type": "inbound", "payment_method_id": SDD, "date": fecha,
-                "sdd_required_collection_date": fecha, "payment_ids": [[6, 0, [p["id"] for p in pays]]]}])
+            try:
+                bt = odoo.call("account.batch.payment", "create", cs(e), vals_list=[{
+                    "journal_id": cu["id"], "batch_type": "inbound", "payment_method_id": SDD, "date": fecha,
+                    "sdd_required_collection_date": fecha, "payment_ids": [[6, 0, [p["id"] for p in pays]]]}])
+            except Exception as ex:
+                # sin remesa no se pueden quedar los cobros sueltos: se anulan para que la lista quede como estaba
+                try:
+                    odoo.call("account.payment", "action_cancel", cs(e), ids=[p["id"] for p in pays])
+                except Exception as ex2:
+                    print("[remesas] no se pudieron anular los cobros", ex2, flush=True)
+                raise HTTPException(400, f"Odoo no ha aceptado la remesa (no se ha creado nada): {str(ex)[:300]}")
             bt = bt[0] if isinstance(bt, list) else bt
             aviso = ""
             try:
@@ -268,6 +276,33 @@ def setup(app, *, odoo, current_user, guard, data_dir, es_admin, modulos_de, nom
             print(f"[remesas] {emp} {d['name']} {len(pays)} recibos {total} € cobro {fecha} en {cu['nombre']}", flush=True)
             return {"ok": True, "batch_id": bt, "nombre": d["name"], "importe": total, "n": len(pays), "estado": d["state"],
                     "fichero": d.get("export_filename") or "", "aviso": aviso}
+        return guard(run)
+
+    @app.post("/api/remesas/registrar")
+    async def registrar(request: Request):
+        """{batch_id}: apunta en el panel (lista de remesas y Vencimientos) una remesa que se terminó en Odoo."""
+        u = permiso(request)
+        bt = int((await request.json()).get("batch_id") or 0)
+
+        def run():
+            d = odoo.search_read("account.batch.payment", [("id", "=", bt)], ["name", "amount", "journal_id", "company_id", "sdd_required_collection_date", "date",
+                                                                            "export_filename", "payment_ids"], T)
+            if not d:
+                raise HTTPException(404, "Remesa no encontrada")
+            d = d[0]; e = d["company_id"][0]; fecha = d.get("sdd_required_collection_date") or d["date"]
+            cu = next((x for x in cuentas(e) if x["id"] == d["journal_id"][0]), {"nombre": d["journal_id"][1], "iban": ""})
+            with con() as c:
+                if c.execute("SELECT 1 FROM remesa WHERE batch_id=?", (bt,)).fetchone():
+                    return {"ok": True, "ya": True}
+            with vcon() as v:
+                cur = v.execute("INSERT INTO manuales (empresa, tipo, concepto, tercero, fecha, importe, nota, usuario, creado, ref_doc) VALUES (?,?,?,?,?,?,?,?,?,?)",
+                                (e, "cobros", f"Remesa SEPA {d['name']} · {len(d['payment_ids'])} recibos", cu["nombre"] + (f" ({cu['iban']})" if cu["iban"] else ""),
+                                 fecha, d["amount"], f"Cobro de la remesa en {cu['nombre']}.", u, time.time(), f"batch:{bt}"))
+                vid = cur.lastrowid
+            with lock, con() as c:
+                c.execute("INSERT OR REPLACE INTO remesa (batch_id, nombre, empresa, cuenta, fecha, importe, n, fichero, venc_id, usuario, cuando) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                          (bt, d["name"], e, cu["nombre"], fecha, d["amount"], len(d["payment_ids"]), d.get("export_filename") or "", vid, u, time.time()))
+            return {"ok": True}
         return guard(run)
 
     @app.get("/api/remesas/fichero/{bt}")
