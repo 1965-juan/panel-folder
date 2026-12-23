@@ -258,6 +258,44 @@ def setup(app, *, odoo, current_user, scope, guard, odoo_url):
             return {"ok": True}
         return guard(run)
 
+    def desde_tienda(b, cen, out):
+        """Pedido de cliente del almacén central que se sirve con género de una tienda (T1/T2): el albarán del cliente
+        tiene que seguir saliendo del almacén central. Se hace antes un traslado interno tienda → central (validado)
+        y la línea se sirve desde el central."""
+        TIPO = {34: 16, 40: 25}   # T1/Stock y T2/Stock → su tipo de traslado interno (Distriplus)
+        cand = [int(x["id"]) for x in b.get("lineas", []) if any(int(k) in TIPO and float(v or 0) > 0 for k, v in (x.get("transfers") or {}).items())]
+        if not cand:
+            return
+        ls = {l["id"]: l for l in odoo.search_read("sale.order.line", [("id", "in", cand), ("company_id", "=", 1)], ["product_id", "order_id"], company_ids=TODAS)}
+        if not ls:
+            return
+        oids = list({l["order_id"][0] for l in ls.values()})
+        central = {o["id"]: o["name"] for o in odoo.search_read("sale.order", [("id", "in", oids), ("warehouse_id", "=", 1)], ["name"], company_ids=[1])}
+        por_loc = {}
+        for x in b.get("lineas", []):
+            l = ls.get(int(x["id"]))
+            if not l or l["order_id"][0] not in central:
+                continue
+            t = x["transfers"]
+            for k in list(t):
+                if int(k) in TIPO and float(t[k] or 0) > 0:
+                    q = float(t.pop(k))
+                    t[str(cen)] = float(t.get(str(cen)) or 0) + q
+                    por_loc.setdefault(int(k), {"prods": {}, "pedidos": set()})
+                    por_loc[int(k)]["prods"][l["product_id"][0]] = por_loc[int(k)]["prods"].get(l["product_id"][0], 0) + q
+                    por_loc[int(k)]["pedidos"].add(central[l["order_id"][0]])
+        for loc, d in por_loc.items():
+            pk = odoo.call("stock.picking", "create", [1], vals_list=[{
+                "picking_type_id": TIPO[loc], "location_id": loc, "location_dest_id": cen, "origin": "Panel AC: para " + ", ".join(sorted(d["pedidos"])),
+                "move_ids": [[0, 0, {"product_id": p, "product_uom_qty": q, "location_id": loc, "location_dest_id": cen, "name": "Panel AC"}] for p, q in d["prods"].items()]}])
+            pk = pk[0] if isinstance(pk, list) else pk
+            odoo.call("stock.picking", "action_confirm", [1], ids=[pk])
+            for m in odoo.search_read("stock.move", [("picking_id", "=", pk)], ["product_uom_qty"], company_ids=[1]):
+                odoo.call("stock.move", "write", [1], ids=[m["id"]], vals={"quantity": m["product_uom_qty"], "picked": True})
+            odoo.call("stock.picking", "button_validate", [1], ids=[pk], context={"skip_backorder": True, "skip_sms": True})
+            n = odoo.search_read("stock.picking", [("id", "=", pk)], ["name"], company_ids=[1])[0]["name"]
+            out["picking_names"].append(f"{n} (cogido de {'Tienda 1' if loc == 34 else 'Tienda 2'} para el almacén central)")
+
     def desde_vp(b, vp, cen, out):
         """Lo que se coge del almacén VP (Logipaper) no es un traspaso: se hace la venta de Logipaper a Distriplus (precio coste + 5 %).
         Odoo crea solo la compra de Distriplus y su entrada en el almacén central; se validan la salida de VP y esa entrada,
@@ -317,6 +355,8 @@ def setup(app, *, odoo, current_user, scope, guard, odoo_url):
             vp, cen = int(b.get("vp") or 0), int(b.get("central") or 0)
             if vp and cen:
                 desde_vp(b, vp, cen, out)
+            if cen:
+                desde_tienda(b, cen, out)
             for tipo, metodo, clave in (("lineas", "validate_panel_selection", "order_line_id"),
                                         ("reposicion", "validate_reposicion_selection", "move_id")):
                 sel = [{clave: int(x["id"]), "transfers": {str(k): float(v) for k, v in x["transfers"].items() if float(v) > 0}}
