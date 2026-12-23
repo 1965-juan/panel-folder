@@ -161,13 +161,14 @@ async function fmCobros() {   // cobros libres en tiendas pendientes de aplicar 
 async function fmOpen() {
   const B = $('#fm'); B.innerHTML = '<p class="muted">Cargando…</p>';
   let L; try { L = await api('/api/albt/fmes?empresa=' + FM.emp); } catch (e) { B.innerHTML = `<p class="err">${escH(e.message)}</p>`; return; }
-  B.innerHTML = `<div id="fm-cb"></div><div class="tb-barra"><select id="fm-emp"><option value="1" ${FM.emp === 1 ? 'selected' : ''}>Distriplus</option><option value="4" ${FM.emp === 4 ? 'selected' : ''}>Logipaper</option></select>
+  B.innerHTML = `<div id="fm-cb"></div><details id="fm-ci" class="card" style="padding:10px 14px;margin:8px 0;border-left:5px solid #b45309"><summary><b>🗂 Tickets antiguos sin facturar (cierre de año)</b> <span class="muted">· los que se retiraron de tienda a cuenta antes del 9/12</span></summary><div id="fm-ci-b"><p class="muted">Cargando…</p></div></details><div class="tb-barra"><select id="fm-emp"><option value="1" ${FM.emp === 1 ? 'selected' : ''}>Distriplus</option><option value="4" ${FM.emp === 4 ? 'selected' : ''}>Logipaper</option></select>
       <input id="fm-q" type="search" placeholder="Otro cliente (nombre o NIF): ver lo que tiene pendiente" autocomplete="off" style="flex:1"></div><div id="fm-sug"></div>
     <p class="muted">Clientes con <b>tickets de tienda pasados a albarán</b> sin facturar. Al abrir uno salen también sus <b>pedidos con albarán</b> sin facturar: marca lo que quieras y sale <b>una sola factura</b>. Lo cobrado en tienda sale ya cobrado; lo que iba a su cuenta queda pendiente. La venta y el IVA no se duplican.</p>
     ${L.length ? `<table class="co-t"><thead><tr><th>Cliente</th><th class="num">Albaranes</th><th class="num">A su cuenta</th><th class="num">Pagado en tienda</th><th class="num">Total</th><th>Desde</th></tr></thead><tbody>
       ${L.map(x => `<tr class="fm-c" data-p="${x.partner_id}" style="cursor:pointer"><td><b>${escH(x.cliente)}</b></td><td class="num">${x.n}</td><td class="num">${eur(x.a_cuenta)}</td><td class="num">${eur(x.pagado)}</td><td class="num"><b>${eur(x.total)}</b></td><td>${fdate(x.desde.slice(0, 10))}</td></tr>`).join('')}</tbody></table>`
       : '<p class="empty">No hay albaranes de tienda pendientes en esta empresa.</p>'}<div id="fm-d"></div>`;
   $('#fm-emp').onchange = e => { FM.emp = +e.target.value; fmOpen(); };
+  $('#fm-ci').addEventListener('toggle', e => { if (e.target.open) ciOpen(); });
   fmCobros();
   B.querySelectorAll('.fm-c').forEach(r => r.onclick = () => { FM.fe = FM.emp; fmCliente(+r.dataset.p); });
   let tm; $('#fm-q').oninput = e => { clearTimeout(tm); tm = setTimeout(async () => { const q = e.target.value.trim(); if (q.length < 2) return $('#fm-sug').innerHTML = '';
@@ -206,4 +207,41 @@ async function fmCliente(pid, fe) {
       bt.textContent = '✓ Hecha'; setTimeout(fmOpen, 4000); }
     catch (e) { alertBox(e.message); bt.disabled = false; bt.textContent = '🧾 Hacer la factura'; }
   };
+}
+
+
+// ── Cierre de año: tickets antiguos «a su cuenta» recuperados ──
+const CI_EMP = { 1: 'Distriplus', 4: 'Logipaper', 5: 'Ingraf' };
+async function ciOpen() {
+  const B = $('#fm-ci-b'); B.innerHTML = '<p class="muted">Cargando…</p>';
+  let L; try { L = await api('/api/albt/cierre'); } catch (e) { B.innerHTML = `<p class="err">${escH(e.message)}</p>`; return; }
+  const pend = L.filter(x => x.pendientes), hechas = L.filter(x => x.facturas.length);
+  const fe = (localStorage.ci_fecha || '2026-11-30');
+  B.innerHTML = `<p class="muted" style="margin:6px 0">Marca los clientes, elige <b>con qué empresa</b> se factura cada uno (sale la de su última factura) y la <b>fecha</b>. Cada cliente lleva <b>una factura</b> con todos sus tickets (número de ticket y lo que llevaba). Después, «✉️ Enviar con carta» le manda la factura con la explicación.</p>
+    <div class="tb-barra"><label>Fecha de factura <input type="date" id="ci-f" value="${fe}"></label><label><input type="checkbox" id="ci-all"> marcar todos</label>
+      <button class="ac-go" id="ci-go">🧾 Facturar marcados</button><span id="ci-st" class="muted"></span></div>
+    ${pend.length ? `<table class="co-t"><thead><tr><th></th><th>Cliente</th><th class="num">Tickets</th><th class="num">Importe</th><th>Fechas</th><th>Factura con</th><th>Email</th></tr></thead><tbody>
+      ${pend.map((x, i) => `<tr><td><input type="checkbox" class="ci-c" data-i="${i}"></td><td><b>${escH(x.cliente)}</b></td><td class="num">${x.pendientes}</td><td class="num">${eur(x.total)}</td>
+        <td><small>${(x.desde || '').slice(0, 10)} → ${(x.hasta || '').slice(0, 10)}</small></td>
+        <td><select class="ci-e" data-i="${i}">${[1, 4, 5].map(e => `<option value="${e}" ${e === x.sugerida ? 'selected' : ''}>${CI_EMP[e]}${e === x.sugerida ? ' (última)' : ''}</option>`).join('')}</select></td>
+        <td><small>${x.email ? escH(x.email) : '<span style="color:#b00020">sin email</span>'}</small></td></tr>`).join('')}</tbody></table>` : '<p class="empty">No quedan tickets antiguos por facturar.</p>'}
+    ${hechas.length ? `<h4 style="margin:14px 0 4px">Ya facturados</h4><div class="tb-barra"><button class="btn" id="ci-envall">✉️ Enviar con carta todas las no enviadas</button></div>
+      <table class="co-t"><thead><tr><th>Cliente</th><th>Factura</th><th class="num">Total</th><th>Email</th><th></th></tr></thead><tbody>
+      ${hechas.flatMap(x => x.facturas.map(f => `<tr><td>${escH(x.cliente)}</td><td><b>${escH(f.nombre)}</b> <small class="muted">${CI_EMP[f.empresa] || ''}</small></td><td class="num">${f.total != null ? eur(f.total) : ''}</td>
+        <td><small>${escH(x.email || '—')}</small></td><td>${f.enviada ? '✅ enviada' : `<button class="lnk ci-env" data-f="${f.id}" data-e="${f.empresa}" ${x.email ? '' : 'disabled title="Sin email en Odoo"'}>✉️ Enviar con carta</button>`}</td></tr>`)).join('')}</tbody></table>` : ''}`;
+  $('#ci-f').onchange = e => { try { localStorage.ci_fecha = e.target.value; } catch (_) {} };
+  if ($('#ci-all')) $('#ci-all').onchange = e => B.querySelectorAll('.ci-c').forEach(c => c.checked = e.target.checked);
+  $('#ci-go').onclick = async () => {
+    const sel = [...B.querySelectorAll('.ci-c:checked')].map(c => +c.dataset.i); if (!sel.length) return alertBox('Marca algún cliente');
+    const fecha = $('#ci-f').value; if (!confirm(`¿Facturar ${sel.length} cliente(s) con fecha ${fecha.split('-').reverse().join('/')}?`)) return;
+    $('#ci-go').disabled = true; const st = $('#ci-st'), mal = []; let n = 0;
+    for (const i of sel) { const x = pend[i], emp = +B.querySelector(`.ci-e[data-i="${i}"]`).value; st.textContent = `Facturando ${++n}/${sel.length}: ${x.cliente}…`;
+      try { await jpost('/api/albt/cierre/facturar', { partner_id: x.partner_id, empresa: emp, fecha, ids: x.ids }); } catch (e) { mal.push(`${x.cliente}: ${e.message}`); } }
+    if (mal.length) alertBox('No se han podido facturar:\n' + mal.join('\n'));
+    ciOpen();
+  };
+  const envia = async b => { b.disabled = true; try { const r = await jpost('/api/albt/cierre/enviar', { factura_id: +b.dataset.f, empresa: +b.dataset.e }); b.outerHTML = '✅ enviada a ' + escH(r.para); } catch (e) { b.disabled = false; alertBox(e.message); } };
+  B.querySelectorAll('.ci-env').forEach(b => b.onclick = () => envia(b));
+  if ($('#ci-envall')) $('#ci-envall').onclick = async () => { const bs = [...B.querySelectorAll('.ci-env:not([disabled])')]; if (!bs.length) return alertBox('No hay ninguna pendiente de enviar');
+    if (!confirm(`¿Enviar ${bs.length} factura(s) con la carta de cierre de año?`)) return; for (const b of bs) await envia(b); };
 }

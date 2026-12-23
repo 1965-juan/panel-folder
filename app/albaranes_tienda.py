@@ -10,6 +10,7 @@ Cuándo y desde qué empresa se factura lo decide administración (lista «pendi
 """
 import datetime as dt
 import html
+import re
 import sqlite3
 import threading
 import time
@@ -267,6 +268,7 @@ def setup(app, *, odoo, current_user, guard, data_dir, es_admin, tienda_de, nomb
     # ---------- Cobros libres en tienda: un cliente paga algo que no es un ticket de hoy (albarán o factura de días atrás) ----------
     def cb_con():
         c = con()
+        c.execute("CREATE TABLE IF NOT EXISTS cierre_env (factura_id INTEGER PRIMARY KEY, email TEXT, cuando REAL)")
         c.execute("""CREATE TABLE IF NOT EXISTS cobros (id INTEGER PRIMARY KEY AUTOINCREMENT, tienda TEXT, empresa INTEGER, cuando REAL, usuario TEXT,
                      cliente TEXT, importe REAL, forma TEXT, concepto TEXT, sesion TEXT, estado TEXT DEFAULT 'pendiente', aplicado_por TEXT, aplicado REAL, nota TEXT)""")
         return c
@@ -511,8 +513,9 @@ th,td{{border-bottom:1px solid #ccc;padding:5px;text-align:left}} .n{{text-align
             raise HTTPException(400, "No encuentro el mismo IVA en la empresa que factura")
         return _cache[k]
 
-    def facturar(u, pid, empresa, alb_ids, so_ids, ref=""):
+    def facturar(u, pid, empresa, alb_ids, so_ids, ref="", fecha=None):
         cid = empresa   # empresa que hace la factura
+        fecha = fecha or time.strftime("%Y-%m-%d")
         with con() as c:
             als = [fila(r) for r in c.execute(f"SELECT * FROM alb WHERE id IN ({','.join('?' * len(alb_ids))})", alb_ids).fetchall()] if alb_ids else []
         if any(a["estado"] != "pendiente" for a in als):
@@ -562,12 +565,14 @@ th,td{{border-bottom:1px solid #ccc;padding:5px;text-align:left}} .n{{text-align
             if ref:
                 odoo.call("account.move", "write", [cid], ids=[inv], vals={"ref": ref})
         else:
-            v = {"move_type": "out_invoice", "partner_id": pid, "company_id": cid, "invoice_date": time.strftime("%Y-%m-%d"), "invoice_origin": origen,
+            v = {"move_type": "out_invoice", "partner_id": pid, "company_id": cid, "invoice_date": fecha, "invoice_origin": origen,
                  "invoice_line_ids": lineas}
             if ref:
                 v["ref"] = ref
             r = odoo.call("account.move", "create", [cid], vals_list=[v], context={"default_move_type": "out_invoice"})
             inv = r[0] if isinstance(r, list) else r
+        if fecha != time.strftime("%Y-%m-%d"):
+            odoo.call("account.move", "write", [cid], ids=[inv], vals={"invoice_date": fecha})
         odoo.call("account.move", "action_post", [cid], ids=[inv])
         fac = odoo.search_read("account.move", [("id", "=", inv)], ["name", "amount_total", "line_ids"], [cid])[0]
         from .odoo import pdf_oficial
@@ -605,7 +610,7 @@ th,td{{border-bottom:1px solid #ccc;padding:5px;text-align:left}} .n{{text-align
                 lin.append([0, 0, {"account_id": r430, "partner_id": pid, "credit": round(cuenta_t, 2), "debit": 0, "name": f"TPV a su cuenta facturado en {fac['name']}"}])
             if pagado_t:
                 lin.append([0, 0, {"account_id": r430, "partner_id": pid, "credit": round(pagado_t, 2), "debit": 0, "name": f"Cobrado en tienda · {fac['name']}"}])
-            r = odoo.call("account.move", "create", [cid], vals_list=[{"move_type": "entry", "journal_id": diario_varios(cid), "date": time.strftime("%Y-%m-%d"),
+            r = odoo.call("account.move", "create", [cid], vals_list=[{"move_type": "entry", "journal_id": diario_varios(cid), "date": fecha,
                                                                        "ref": f"{fac['name']}: anula venta TPV de {origen}", "line_ids": lin}])
             aj = r[0] if isinstance(r, list) else r
             odoo.call("account.move", "action_post", [cid], ids=[aj])
@@ -664,6 +669,116 @@ th,td{{border-bottom:1px solid #ccc;padding:5px;text-align:left}} .n{{text-align
         if not alb_ids and not so_ids:
             raise HTTPException(400, "Marca algún albarán")
         return guard(lambda: facturar(u, int(b.get("partner_id") or 0), int(b.get("factura_empresa") or b.get("empresa") or 1), alb_ids, so_ids, (b.get("ref") or "").strip()[:60]))
+
+    # ── Cierre de año: tickets antiguos «a su cuenta» que se quedaron sin facturar (recuperados) ──
+    CARTA = ("<p>Estimado cliente:</p><p>Al hacer el cierre del ejercicio hemos visto que unas compras que retiraron en nuestras tiendas "
+             "con ticket, a cuenta, se quedaron sin facturar. Le adjuntamos la factura <b>{fac}</b>, por importe de <b>{imp}</b>, "
+             "en la que aparece cada ticket con su número y lo que llevaba.</p>"
+             "<p>Si tiene cualquier duda o no reconoce alguno de los tickets, conteste a este correo y lo revisamos.</p>"
+             "<p>Disculpe las molestias y muchas gracias.</p><p>Un saludo,<br>Folder Castellón</p>")
+
+    @app.get("/api/albt/cierre")
+    def cierre_lista(request: Request):
+        u = current_user(request)
+        if not puede_facturar(u):
+            raise HTTPException(403, "Solo administración y contabilidad")
+        with con() as c:
+            rs = [fila(r) for r in c.execute("SELECT * FROM alb WHERE origen='recuperado' ORDER BY fecha").fetchall()]
+
+        def run():
+            coms, g = {}, {}
+            for pid in {r["partner_id"] for r in rs}:
+                coms[pid] = partner_com(pid)
+            for r in rs:
+                cp = coms[r["partner_id"]]
+                k = (cp[0], r["empresa"])
+                x = g.setdefault(k, {"partner_id": cp[0], "cliente": cp[1], "empresa": r["empresa"], "n": 0, "total": 0, "desde": r["fecha"], "hasta": r["fecha"],
+                                     "ids": [], "facturas": {}, "pendientes": 0})
+                x["n"] += 1; x["total"] = round(x["total"] + r["importe"], 2); x["hasta"] = r["fecha"]
+                if r["estado"] == "pendiente":
+                    x["ids"].append(r["id"]); x["pendientes"] += 1
+                elif r["estado"] == "facturado" and r.get("factura_id"):
+                    x["facturas"][r["factura_id"]] = {"id": r["factura_id"], "nombre": r["factura"], "empresa": r.get("empresa_factura") or r["empresa"]}
+            pids = list({x["partner_id"] for x in g.values()})
+            ult, mails = {}, {}
+            for m in odoo.search_read("account.move", [("commercial_partner_id", "in", pids), ("move_type", "=", "out_invoice"), ("state", "=", "posted"),
+                                                       ("company_id", "in", [1, 4, 5])], ["commercial_partner_id", "company_id"], TODAS, order="invoice_date desc, id desc", limit=3000):
+                ult.setdefault(m["commercial_partner_id"][0], m["company_id"][0])
+            for p in odoo.search_read("res.partner", [("id", "in", pids)], ["email"], TODAS):
+                mails[p["id"]] = p.get("email") or ""
+            enviadas = {}
+            fids = [f for x in g.values() for f in x["facturas"]]
+            if fids:
+                for m in odoo.search_read("account.move", [("id", "in", fids)], ["amount_total", "state", "payment_state"], TODAS):
+                    enviadas[m["id"]] = m
+            with cb_con() as c:
+                env = {r["factura_id"] for r in c.execute("SELECT factura_id FROM cierre_env").fetchall()}
+            out = []
+            for x in g.values():
+                x["sugerida"] = ult.get(x["partner_id"], x["empresa"])
+                x["email"] = mails.get(x["partner_id"], "")
+                x["facturas"] = [dict(f, total=(enviadas.get(f["id"]) or {}).get("amount_total"), enviada=f["id"] in env) for f in x["facturas"].values()]
+                out.append(x)
+            return sorted(out, key=lambda x: x["cliente"])
+        return guard(run)
+
+    @app.post("/api/albt/cierre/facturar")
+    async def cierre_facturar(request: Request):
+        """{partner_id, empresa (la que factura), fecha, ids}: una factura con todos sus tickets recuperados, con la fecha elegida."""
+        u = current_user(request)
+        if not puede_facturar(u) or not es_admin(u):
+            raise HTTPException(403, "Solo administración")
+        b = await request.json()
+        fecha = (b.get("fecha") or "").strip()
+        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", fecha):
+            raise HTTPException(400, "Fecha no válida")
+        ids = [int(x) for x in b.get("ids") or []]
+        if not ids:
+            raise HTTPException(400, "Sin tickets")
+        return guard(lambda: facturar(u, int(b["partner_id"]), int(b.get("empresa") or 1), ids, [], (b.get("ref") or "").strip()[:60], fecha))
+
+    @app.post("/api/albt/cierre/enviar")
+    async def cierre_enviar(request: Request):
+        """{factura_id, empresa}: manda al cliente la factura con la carta de cierre de año."""
+        u = current_user(request)
+        if not es_admin(u):
+            raise HTTPException(403, "Solo administración")
+        b = await request.json()
+        mid, cid = int(b["factura_id"]), int(b.get("empresa") or 1)
+
+        def run():
+            from email.utils import formataddr
+            m = odoo.search_read("account.move", [("id", "=", mid)], ["name", "amount_total", "commercial_partner_id", "invoice_pdf_report_id", "company_id"], TODAS)
+            if not m:
+                raise HTTPException(404, "Factura no encontrada")
+            m = m[0]; cid2 = m["company_id"][0]
+            if not m.get("invoice_pdf_report_id"):
+                from .odoo import pdf_oficial
+                pdf_oficial(odoo, mid, cid2)
+                m = odoo.search_read("account.move", [("id", "=", mid)], ["name", "amount_total", "commercial_partner_id", "invoice_pdf_report_id", "company_id"], TODAS)[0]
+            para = (b.get("email") or "").strip() or (odoo.search_read("res.partner", [("id", "=", m["commercial_partner_id"][0])], ["email"], TODAS)[0].get("email") or "")
+            if "@" not in para:
+                raise HTTPException(400, "El cliente no tiene email en Odoo")
+            emp = odoo.search_read("res.company", [("id", "=", cid2)], ["email", "name"], [cid2])[0]
+            de = formataddr(("Folder Castellón", emp.get("email") or ""))
+            imp = f"{m['amount_total']:,.2f} €".replace(",", "X").replace(".", ",").replace("X", ".")
+            vals = {"subject": f"Factura {m['name']} - tickets pendientes de facturar - Folder Castellón", "email_from": de, "reply_to": de, "email_to": para,
+                    "body_html": CARTA.format(fac=m["name"], imp=imp), "model": "account.move", "res_id": mid, "auto_delete": False}
+            if m.get("invoice_pdf_report_id"):
+                vals["attachment_ids"] = [[6, 0, [m["invoice_pdf_report_id"][0]]]]
+            r = odoo.call("mail.mail", "create", [cid2], vals_list=[vals])
+            r = r[0] if isinstance(r, list) else r
+            odoo.call("mail.mail", "send", [cid2], ids=[r])
+            try:
+                odoo.call("account.move", "write", [cid2], ids=[mid], vals={"is_move_sent": True})
+                odoo.call("account.move", "message_post", [cid2], ids=[mid], body=f"Enviada desde el panel (cierre de año, tickets) a {para} por {u}.",
+                          message_type="comment", subtype_xmlid="mail.mt_note")
+            except Exception:
+                pass
+            with lock, cb_con() as c:
+                c.execute("INSERT OR REPLACE INTO cierre_env VALUES (?,?,?)", (mid, para, time.time()))
+            return {"ok": True, "para": para}
+        return guard(run)
 
     @app.post("/api/albt/factura_ahora")
     async def factura_ahora(request: Request):
