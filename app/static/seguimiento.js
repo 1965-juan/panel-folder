@@ -287,7 +287,7 @@ async function ordBox(revisar) {
       <button class="lnk" id="ord-rev" style="margin-left:8px">🔄 revisar ahora</button></summary>
     ${dud.length ? `<h4 style="margin:8px 0 4px">Por decidir</h4>${dud.map(o => `<div class="card" style="padding:8px 10px;margin:6px 0">
       <b>${escH(o.ord)}</b> · <small>${escH(o.de || '')} · ${escH(o.asunto || '')}</small><br><small class="muted">${escH(o.nota || '')}</small>
-      <div style="margin-top:4px">${(o.cand || []).map(c => `<button class="btn" style="margin:2px" data-h="${escH(o.hist_id)}" data-o="${c.id}" title="${escH((c.por || []).join(', '))}">Poner en <b>${escH(c.pedido)}</b> · ${eur(c.importe)} · ${c.fecha.split('-').reverse().join('/')}${c.por && c.por.length ? ' ✓' : ''}</button>`).join('')}
+      <div style="margin-top:4px">${(o.cand || []).map(c => `<button class="btn" style="margin:2px" data-h="${escH(o.hist_id)}" data-o="${c.id}" title="${escH((c.por || []).join(', '))}">Poner en <b>${escH(c.pedido)}</b> · ${eur(c.importe)} · ${c.fecha.split('-').reverse().join('/')}${c.otra ? ` <small style="color:#b00020">(ya tiene ${escH(c.otra)})</small>` : c.por && c.por.length ? ' ✓' : ''}</button>`).join('')}
         <button class="lnk" data-x="${escH(o.hist_id)}">no es de ningún pedido</button></div></div>`).join('')}` : ''}
     ${ok.length ? `<h4 style="margin:10px 0 4px">Puestas</h4><table class="co-t"><tbody>${ok.map(o => `<tr><td><b>${escH(o.ord)}</b></td><td>→ <b>${escH(o.pedido)}</b></td><td><small>${escH(o.de || '')}</small></td><td><small class="muted">${escH(o.nota || '')} · ${escH(o.usuario || '')}</small></td></tr>`).join('')}</tbody></table>` : ''}
     ${!L.length ? '<p class="muted">Todavía no ha llegado ninguna ORD.</p>' : ''}`;

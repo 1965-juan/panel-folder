@@ -70,11 +70,18 @@ def setup(app, *, odoo, current_user, guard, es_admin, data_dir):
         return mv[0]["name"] if mv else None
 
     def candidatos(coms, texto, que):
-        sos = odoo.search_read("sale.order", [("partner_id", "child_of", list(coms)), ("state", "in", ["draft", "sent", "sale"]),
+        sos = [] if not coms else odoo.search_read("sale.order", [("partner_id", "child_of", list(coms)), ("state", "in", ["draft", "sent", "sale"]),
                                               ("date_order", ">=", time.strftime("%Y-%m-%d", time.localtime(time.time() - 150 * 86400)))],
                                ["name", "client_order_ref", "amount_untaxed", "amount_total", "date_order", "company_id", "partner_id", "state", "invoice_status"],
                                T, order="date_order desc", limit=60)
         sos = [s for s in sos if not ords_de(s.get("client_order_ref") or "")]
+        # los pedidos que el correo nombra (S03105…) entran siempre, aunque la ficha del cliente sea otra (Fobesa tiene dos CIF)
+        nombrados = ["S" + m.group(1).zfill(5) for m in RX_SO.finditer(texto or "")]
+        if nombrados:
+            ya = {s["id"] for s in sos}
+            sos += [s for s in odoo.search_read("sale.order", [("name", "in", nombrados), ("state", "in", ["draft", "sent", "sale"])],
+                                                ["name", "client_order_ref", "amount_untaxed", "amount_total", "date_order", "company_id", "partner_id", "state",
+                                                 "invoice_status"], T) if s["id"] not in ya]
         if not sos:
             return []
         lineas = {}
@@ -100,7 +107,10 @@ def setup(app, *, odoo, current_user, guard, es_admin, data_dir):
                 r = len(tl & tq) / max(1, len(tl))
                 if r >= 0.3:
                     sc += 3 * r; por.append(f"coinciden artículos ({int(r * 100)} %)")
-            out.append({"id": s["id"], "pedido": s["name"], "importe": s["amount_total"], "fecha": (s["date_order"] or "")[:10], "empresa": s["company_id"][1].split()[0],
+            otra = ords_de(s.get("client_order_ref") or "")
+            if otra:
+                por.append(f"ya tiene {otra[0]}")
+            out.append({"id": s["id"], "otra": otra[0] if otra else None, "pedido": s["name"], "importe": s["amount_total"], "fecha": (s["date_order"] or "")[:10], "empresa": s["company_id"][1].split()[0],
                         "cliente": s["partner_id"][1], "estado": s["state"], "score": round(sc, 2), "por": por})
         out.sort(key=lambda x: x["fecha"], reverse=True)
         out.sort(key=lambda x: -x["score"])
@@ -145,6 +155,15 @@ def setup(app, *, odoo, current_user, guard, es_admin, data_dir):
             if not os_:
                 continue
             o = os_[0]
+            with con() as c:
+                previa = c.execute("SELECT estado, pedido FROM ord WHERE ord=? AND estado IN ('puesta','ya_estaba') LIMIT 1", (o,)).fetchone()
+                otra_dud = c.execute("SELECT hist_id FROM ord WHERE ord=? AND estado='dudas' LIMIT 1", (o,)).fetchone()
+            if previa or otra_dud:   # la misma ORD en otro correo del hilo: no se repite
+                with lock, con() as c:
+                    c.execute("INSERT OR REPLACE INTO ord (hist_id, ord, de, asunto, ts, estado, pedido, nota, cuando, usuario) VALUES (?,?,?,?,?,?,?,?,?,?)",
+                              (f["id"], o, f["de"], (f["asunto"] or "")[:200], f["ts"], "repetida", previa["pedido"] if previa else None, "otro correo del mismo hilo",
+                               time.time(), "automático"))
+                continue
             rec = {"hist_id": f["id"], "ord": o, "de": f["de"], "asunto": (f["asunto"] or "")[:200], "ts": f["ts"], "partner": f["cli"] or "", "estado": "", "pedido": None,
                    "pedido_id": None, "cand": "[]", "nota": "", "cuando": time.time(), "usuario": "automático"}
             try:
@@ -153,16 +172,16 @@ def setup(app, *, odoo, current_user, guard, es_admin, data_dir):
                     rec.update(estado="ya_estaba", pedido=ya, nota=f"Ya estaba puesta en {ya}")
                 else:
                     coms = clientes(f["de"])
-                    cand = candidatos(coms, txt, f["que"] or "") if coms else []
+                    cand = candidatos(coms, txt, f["que"] or "")
                     rec["cand"] = json.dumps(cand[:6], ensure_ascii=False)
-                    if not coms:
+                    if not cand and not coms:
                         rec.update(estado="dudas", nota="No sé de qué cliente es el correo")
                     elif not cand:
                         rec.update(estado="dudas", nota="El cliente no tiene pedidos abiertos sin ORD")
                     else:
                         b = cand[0]
                         segundo = cand[1]["score"] if len(cand) > 1 else 0
-                        if b["score"] >= 3 and b["score"] - segundo >= 2:
+                        if b["score"] >= 3 and b["score"] - segundo >= 2 and not b.get("otra"):
                             nom, fact = poner(b["id"], o, "automático")
                             rec.update(estado="puesta", pedido=nom, pedido_id=b["id"],
                                        nota=", ".join(b["por"]) + (f" · también en la factura {', '.join(fact)}" if fact else ""))
@@ -177,6 +196,11 @@ def setup(app, *, odoo, current_user, guard, es_admin, data_dir):
 
     def bucle():
         time.sleep(240)
+        try:   # lo que estaba en duda se vuelve a mirar con lo último (al reiniciar)
+            with lock, con() as c:
+                c.execute("DELETE FROM ord WHERE estado IN ('dudas','repetida')")
+        except Exception:
+            pass
         while True:
             try:
                 revisar()
@@ -202,6 +226,7 @@ def setup(app, *, odoo, current_user, guard, es_admin, data_dir):
                 rs = [dict(r) for r in c.execute("SELECT * FROM ord WHERE ts>? ORDER BY ts DESC", (time.time() - 30 * 86400,))]
             for r in rs:
                 r["cand"] = json.loads(r["cand"] or "[]")
+            rs = [r for r in rs if r["estado"] != "repetida"]
             return {"ords": rs}
         return guard(run)
 
@@ -220,6 +245,7 @@ def setup(app, *, odoo, current_user, guard, es_admin, data_dir):
             with lock, con() as c:
                 c.execute("UPDATE ord SET estado='puesta', pedido=?, pedido_id=?, nota=?, usuario=?, cuando=? WHERE hist_id=?",
                           (nom, int(b["order_id"]), "puesta a mano" + (f" · también en la factura {', '.join(fact)}" if fact else ""), u, time.time(), b["hist_id"]))
+                c.execute("UPDATE ord SET estado='repetida', pedido=? WHERE ord=? AND hist_id!=? AND estado='dudas'", (nom, r["ord"], b["hist_id"]))
             return {"ok": True, "pedido": nom, "facturas": fact}
         return guard(run)
 
