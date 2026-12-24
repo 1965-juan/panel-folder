@@ -34,9 +34,7 @@ def setup(app, *, odoo, current_user, scope, guard, odoo_url, allowed_companies,
             ids = [p["id"] for p in ps]
             stock = {}
             for nom, emp, loc in STOCKS:
-                if emp not in empresas(u) and emp != 1:
-                    continue
-                try:
+                try:   # el stock de las 4 tiendas lo ve todo el mundo (almacén y comercial también la Tienda Logipaper)
                     for qq in odoo.search_read("stock.quant", [("product_id", "in", ids), ("location_id", "child_of", loc)],
                                                ["product_id", "quantity", "reserved_quantity"], [emp] + [c for c in cids if c != emp], limit=5000):
                         s = stock.setdefault(qq["product_id"][0], {}).setdefault(nom, [0, 0])
@@ -61,7 +59,7 @@ def setup(app, *, odoo, current_user, scope, guard, odoo_url, allowed_companies,
                             "nombre": p["name"], "pvp": p.get("lst_price") or 0, "coste": p.get("standard_price") or 0,
                             "ud": (p.get("uom_id") or [0, ""])[1], "ean": p.get("barcode") or "", "venta": p.get("sale_ok"), "compra": p.get("purchase_ok"),
                             "stock": [{"donde": nom, "hay": round(st.get(nom, [0, 0])[0], 2), "reservado": round(st.get(nom, [0, 0])[1], 2)}
-                                      for nom, emp, loc in STOCKS if emp in empresas(u) or emp == 1],
+                                      for nom, emp, loc in STOCKS],
                             "proveedores": prov.get(p["product_tmpl_id"][0], [])[:4]})
             return {"articulos": out, "odoo_url": odoo_url}
         return guard(run)
