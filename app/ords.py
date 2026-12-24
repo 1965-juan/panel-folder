@@ -69,11 +69,19 @@ def setup(app, *, odoo, current_user, guard, es_admin, data_dir):
         mv = odoo.search_read("account.move", [("ref", "ilike", num), ("move_type", "=", "out_invoice"), ("state", "!=", "cancel")], ["name"], T, limit=1)
         return mv[0]["name"] if mv else None
 
+    def entrega(s):
+        """Nombre corto de la dirección de entrega (FACSA ALMUNIA, SEDE CS…), si es distinta del cliente."""
+        e = s.get("partner_shipping_id")
+        if not e or e[0] == s["partner_id"][0]:
+            return ""
+        n = e[1]
+        return n.split(", ", 1)[1] if ", " in n else n
+
     def candidatos(coms, texto, que):
         sos = [] if not coms else odoo.search_read("sale.order", [("partner_id", "child_of", list(coms)), ("state", "in", ["draft", "sent", "sale"]),
                                               ("date_order", ">=", time.strftime("%Y-%m-%d", time.localtime(time.time() - 150 * 86400)))],
-                               ["name", "client_order_ref", "amount_untaxed", "amount_total", "date_order", "company_id", "partner_id", "state", "invoice_status"],
-                               T, order="date_order desc", limit=60)
+                               ["name", "client_order_ref", "amount_untaxed", "amount_total", "date_order", "company_id", "partner_id", "state", "invoice_status",
+                                "partner_shipping_id"], T, order="date_order desc", limit=60)
         sos = [s for s in sos if not ords_de(s.get("client_order_ref") or "")]
         # los pedidos que el correo nombra (S03105…) entran siempre, aunque la ficha del cliente sea otra (Fobesa tiene dos CIF)
         nombrados = ["S" + m.group(1).zfill(5) for m in RX_SO.finditer(texto or "")]
@@ -81,9 +89,9 @@ def setup(app, *, odoo, current_user, guard, es_admin, data_dir):
             ya = {s["id"] for s in sos}
             sos += [s for s in odoo.search_read("sale.order", [("name", "in", nombrados), ("state", "in", ["draft", "sent", "sale"])],
                                                 ["name", "client_order_ref", "amount_untaxed", "amount_total", "date_order", "company_id", "partner_id", "state",
-                                                 "invoice_status"], T) if s["id"] not in ya]
+                                                 "invoice_status", "partner_shipping_id"], T) if s["id"] not in ya]
         if not sos:
-            return []
+            return sorted(rechazadas(coms, texto, (), tokens(que) | tokens(texto)), key=lambda x: -x["score"])
         lineas = {}
         for l in odoo.search_read("sale.order.line", [("order_id", "in", [s["id"] for s in sos]), ("display_type", "=", False)], ["order_id", "name"], T, limit=2000):
             lineas.setdefault(l["order_id"][0], set()).update(tokens(l["name"]))
@@ -107,13 +115,57 @@ def setup(app, *, odoo, current_user, guard, es_admin, data_dir):
                 r = len(tl & tq) / max(1, len(tl))
                 if r >= 0.3:
                     sc += 3 * r; por.append(f"coinciden artículos ({int(r * 100)} %)")
+            env = entrega(s)
+            te = tokens(env) - tokens(s["partner_id"][1]) - {"sede", "sociedad", "almacen", "oficina", "delegacion"}
+            if te and te & tq:
+                sc += 4; por.append(f"coincide la entrega ({env})")
             otra = ords_de(s.get("client_order_ref") or "")
             if otra:
                 por.append(f"ya tiene {otra[0]}")
             out.append({"id": s["id"], "otra": otra[0] if otra else None, "pedido": s["name"], "importe": s["amount_total"], "fecha": (s["date_order"] or "")[:10], "empresa": s["company_id"][1].split()[0],
-                        "cliente": s["partner_id"][1], "estado": s["state"], "score": round(sc, 2), "por": por})
+                        "cliente": s["partner_id"][1], "entrega": env, "estado": s["state"], "score": round(sc, 2), "por": por})
+        out += rechazadas(coms, texto, imps, tq)
         out.sort(key=lambda x: x["fecha"], reverse=True)
         out.sort(key=lambda x: -x["score"])
+        return out
+
+    def rechazadas(coms, texto, imps=(), tq=()):
+        """Facturas rechazadas en el portal de Gimeno y sin resolver: la ORD que manda el cliente puede ser para una de ellas."""
+        f = data_dir / "cruce_gimeno.db"
+        if not f.exists():
+            return []
+        try:
+            c = sqlite3.connect(f, timeout=20); c.row_factory = sqlite3.Row
+            rs = {r["move_id"]: dict(r) for r in c.execute("SELECT numero, move_id, motivo FROM rech WHERE gestion != 'resuelta' AND move_id IS NOT NULL")}
+            c.close()
+        except Exception:
+            return []
+        if not rs:
+            return []
+        dom = [("id", "in", list(rs)), ("state", "=", "posted")]
+        mvs = odoo.search_read("account.move", dom, ["name", "ref", "amount_untaxed", "amount_total", "invoice_date", "company_id", "partner_id", "partner_shipping_id",
+                                                     "commercial_partner_id", "invoice_origin"], T)
+        nombra = {m.group(0).upper() for m in re.finditer(r"\b[A-Z0-9]{1,4}/\d{4}/\d{3,6}\b", texto or "", re.I)}
+        out = []
+        for m in mvs:
+            dice = m["name"].upper() in nombra
+            if coms and m["commercial_partner_id"][0] not in coms and not dice:
+                continue
+            if not coms and not dice:
+                continue
+            sc, por = 2.0, [f"factura rechazada: {(rs[m['id']]['motivo'] or '')[:80]}"]
+            if dice:
+                sc += 10; por.insert(0, "el correo nombra la factura")
+            if any(abs(i - m["amount_untaxed"]) < 0.02 or abs(i - m["amount_total"]) < 0.02 for i in imps):
+                sc += 5; por.append("coincide el importe")
+            env = entrega({"partner_shipping_id": m.get("partner_shipping_id"), "partner_id": m["partner_id"]})
+            te = tokens(env) - tokens(m["partner_id"][1]) - {"sede", "sociedad", "almacen", "oficina", "delegacion"}
+            if te and te & set(tq):
+                sc += 4; por.append(f"coincide la entrega ({env})")
+            otra = ords_de(m.get("ref") or "")
+            out.append({"id": m["id"], "tipo": "factura", "otra": otra[0] if otra else (m.get("ref") or None), "pedido": m["name"], "origen": m.get("invoice_origin") or "",
+                        "importe": m["amount_total"], "fecha": m["invoice_date"] or "", "empresa": m["company_id"][1].split()[0], "cliente": m["partner_id"][1],
+                        "entrega": env, "estado": "rechazada", "score": round(sc, 2), "por": por})
         return out
 
     def poner(order_id, o, usuario):
@@ -133,6 +185,21 @@ def setup(app, *, odoo, current_user, guard, es_admin, data_dir):
         except Exception:
             pass
         return so["name"], fact
+
+    def poner_factura(move_id, o, usuario):
+        m = odoo.search_read("account.move", [("id", "=", move_id)], ["name", "company_id", "invoice_origin", "line_ids"], T)[0]
+        cid = m["company_id"][0]
+        odoo.call("account.move", "write", [cid], ids=[move_id], vals={"ref": o})
+        sos = []
+        if m.get("invoice_origin"):
+            for so in odoo.search_read("sale.order", [("name", "in", [x.strip() for x in m["invoice_origin"].split(",")])], ["name"], [cid]):
+                odoo.call("sale.order", "write", [cid], ids=[so["id"]], vals={"client_order_ref": o}); sos.append(so["name"])
+        try:
+            odoo.call("account.move", "message_post", [cid], ids=[move_id], body=f"{o} puesta desde el panel ({usuario}) al llegar por correo.", message_type="comment",
+                      subtype_xmlid="mail.mt_note")
+        except Exception:
+            pass
+        return m["name"], sos
 
     def revisar():
         """Mira el correo de los últimos 45 días: cada ORD nueva se busca y, si el pedido está claro, se pone sola."""
@@ -181,7 +248,9 @@ def setup(app, *, odoo, current_user, guard, es_admin, data_dir):
                     else:
                         b = cand[0]
                         segundo = cand[1]["score"] if len(cand) > 1 else 0
-                        if b["score"] >= 3 and b["score"] - segundo >= 2 and not b.get("otra"):
+                        if b.get("tipo") == "factura":
+                            rec.update(estado="dudas", nota=f"Puede ser para la factura rechazada {b['pedido']}: compruébalo")
+                        elif b["score"] >= 3 and b["score"] - segundo >= 2 and not b.get("otra"):
                             nom, fact = poner(b["id"], o, "automático")
                             rec.update(estado="puesta", pedido=nom, pedido_id=b["id"],
                                        nota=", ".join(b["por"]) + (f" · también en la factura {', '.join(fact)}" if fact else ""))
@@ -251,6 +320,13 @@ def setup(app, *, odoo, current_user, guard, es_admin, data_dir):
                     raise HTTPException(409, f"La {o} ya está puesta en {ya}")
                 with lock, con() as c:
                     c.execute("UPDATE ord SET ord=? WHERE hist_id=?", (o, b["hist_id"]))
+            if b.get("move_id"):
+                nom, sos = poner_factura(int(b["move_id"]), o, u)
+                fact = []
+                with lock, con() as c:
+                    c.execute("UPDATE ord SET estado='puesta', pedido=?, pedido_id=NULL, nota=?, usuario=?, cuando=? WHERE hist_id=?",
+                              (nom, "puesta en la factura rechazada" + (f" y en el pedido {', '.join(sos)}" if sos else "") + " · hay que volver a mandarla", u, time.time(), b["hist_id"]))
+                return {"ok": True, "pedido": nom, "facturas": [], "pedidos": sos, "es_factura": True}
             nom, fact = poner(int(b["order_id"]), o, u)
             with lock, con() as c:
                 c.execute("UPDATE ord SET estado='puesta', pedido=?, pedido_id=?, nota=?, usuario=?, cuando=? WHERE hist_id=?",
@@ -288,19 +364,26 @@ def setup(app, *, odoo, current_user, guard, es_admin, data_dir):
             coms = clientes(r["de"])
             cand = candidatos(coms, txt, (f["que"] if f else "") or "")
             if r["pedido_id"] and not any(c_["id"] == r["pedido_id"] for c_ in cand):
-                so = odoo.search_read("sale.order", [("id", "=", r["pedido_id"])], ["name", "client_order_ref", "amount_total", "date_order", "company_id", "partner_id", "state"], T)
+                so = odoo.search_read("sale.order", [("id", "=", r["pedido_id"])], ["name", "client_order_ref", "amount_total", "date_order", "company_id", "partner_id", "state", "partner_shipping_id"], T)
                 if so:
                     s_ = so[0]
                     cand.insert(0, {"id": s_["id"], "otra": s_.get("client_order_ref") or None, "pedido": s_["name"], "importe": s_["amount_total"], "fecha": (s_["date_order"] or "")[:10],
-                                    "empresa": s_["company_id"][1].split()[0], "cliente": s_["partner_id"][1], "estado": s_["state"], "score": 0, "por": ["donde se puso"]})
+                                    "empresa": s_["company_id"][1].split()[0], "cliente": s_["partner_id"][1], "entrega": entrega(s_), "estado": s_["state"], "score": 0, "por": ["donde se puso"]})
             cand = cand[:12]
-            L = lineas_de([c_["id"] for c_ in cand])
+            L = lineas_de([c_["id"] for c_ in cand if c_.get("tipo") != "factura"])
+            F = {}
+            fids = [c_["id"] for c_ in cand if c_.get("tipo") == "factura"]
+            if fids:
+                for l in odoo.search_read("account.move.line", [("move_id", "in", fids), ("display_type", "in", ["product", "line_section"])],
+                                          ["move_id", "name", "quantity", "price_unit", "price_subtotal", "display_type"], T, limit=1000, order="sequence, id"):
+                    F.setdefault(l["move_id"][0], []).append({"art": (l["name"] or "").split("\n")[0][:120], "cant": l["quantity"], "precio": l["price_unit"],
+                                                              "imp": l["price_subtotal"], "seccion": l["display_type"] == "line_section"})
             for c_ in cand:
-                c_["lineas"] = L.get(c_["id"], [])
+                c_["lineas"] = (F if c_.get("tipo") == "factura" else L).get(c_["id"], [])
             usada = ya_usada(r["ord"])
             return {"ord": r["ord"], "estado": r["estado"], "pedido": r["pedido"], "nota": r["nota"], "de": r["de"], "asunto": r["asunto"],
                     "fecha": time.strftime("%d/%m/%Y %H:%M", time.localtime(r["ts"] or 0)), "texto": texto[:20000], "cliente": (f["cli"] if f else "") or "",
-                    "ya_usada": usada, "pedidos": cand}
+                    "ya_usada": usada, "pedidos": cand}  # incluye las facturas rechazadas (tipo=factura)
         return guard(run)
 
     @app.get("/api/ords/buscar_pedido")
@@ -309,12 +392,12 @@ def setup(app, *, odoo, current_user, guard, es_admin, data_dir):
 
         def run():
             qq = q.strip()
-            dom = ["|", ("name", "ilike", qq), ("partner_id", "ilike", qq)]
+            dom = ["|", "|", ("name", "ilike", qq), ("partner_id", "ilike", qq), ("partner_shipping_id", "ilike", qq)]
             sos = odoo.search_read("sale.order", [("state", "in", ["draft", "sent", "sale"])] + dom, ["name", "client_order_ref", "amount_total", "date_order", "company_id",
-                                                                                                    "partner_id", "state"], T, order="date_order desc", limit=10)
+                                                                                                    "partner_id", "state", "partner_shipping_id"], T, order="date_order desc", limit=10)
             L = lineas_de([s["id"] for s in sos])
             return [{"id": s["id"], "otra": s.get("client_order_ref") or None, "pedido": s["name"], "importe": s["amount_total"], "fecha": (s["date_order"] or "")[:10],
-                     "empresa": s["company_id"][1].split()[0], "cliente": s["partner_id"][1], "estado": s["state"], "score": 0, "por": ["buscado a mano"],
+                     "empresa": s["company_id"][1].split()[0], "cliente": s["partner_id"][1], "entrega": env, "estado": s["state"], "score": 0, "por": ["buscado a mano"],
                      "lineas": L.get(s["id"], [])} for s in sos]
         return guard(run)
 

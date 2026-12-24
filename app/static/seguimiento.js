@@ -301,9 +301,9 @@ async function ordAbrir(h) {
   const [cuerpo, citado] = (d.texto || '').split('[mensaje citado]');
   const est = { draft: 'presupuesto', sent: 'presupuesto enviado', sale: 'pedido' };
   const ped = p => `<div class="card" style="padding:8px 10px;margin:0 0 8px;${p.pedido === d.pedido ? 'border:2px solid #1e8e3e' : ''}">
-      <div style="display:flex;justify-content:space-between;gap:6px;flex-wrap:wrap"><div><b>${escH(p.pedido)}</b> · ${escH(p.empresa)} · ${p.fecha.split('-').reverse().join('/')} · <b>${eur(p.importe)}</b> <small class="muted">${est[p.estado] || p.estado}</small>
-        <br><small>${escH(p.cliente)}</small>${p.otra ? ` <small style="color:#b00020">· ya tiene ref. ${escH(p.otra)}</small>` : ''}${(p.por || []).length ? ` <small class="ok-t">· ${escH(p.por.join(', '))}</small>` : ''}</div>
-        <div><button class="ac-go" data-o="${p.id}">Poner ORD aquí</button> <a class="lnk" target="_blank" rel="noopener" href="${ODOO}/odoo/sale.order/${p.id}">Odoo</a></div></div>
+      <div style="display:flex;justify-content:space-between;gap:6px;flex-wrap:wrap"><div>${p.tipo === 'factura' ? '<span class="bdg b-warn">🚩 Factura rechazada</span> ' : ''}<b>${escH(p.pedido)}</b>${p.origen ? ` <small class="muted">(${escH(p.origen)})</small>` : ''} · ${escH(p.empresa)} · ${p.fecha.split('-').reverse().join('/')} · <b>${eur(p.importe)}</b> <small class="muted">${est[p.estado] || p.estado}</small>
+        <br>${p.entrega ? `<b style="font-size:15px;color:#0b57d0">📍 ${escH(p.entrega)}</b> <small class="muted">${escH(p.cliente.split(',')[0])}</small>` : `<small>${escH(p.cliente)}</small>`}${p.otra ? ` <small style="color:#b00020">· ya tiene ref. ${escH(p.otra)}</small>` : ''}${(p.por || []).length ? ` <small class="ok-t">· ${escH(p.por.join(', '))}</small>` : ''}</div>
+        <div><button class="ac-go" ${p.tipo === 'factura' ? 'data-f' : 'data-o'}="${p.id}">Poner ORD aquí</button> <a class="lnk" target="_blank" rel="noopener" href="${ODOO}/odoo/${p.tipo === 'factura' ? 'account.move' : 'sale.order'}/${p.id}">Odoo</a></div></div>
       <table class="co-t" style="margin-top:4px;font-size:13px"><tbody>${(p.lineas || []).map(l => l.seccion ? `<tr><td colspan="4"><b>${escH(l.art)}</b></td></tr>`
         : `<tr><td>${escH(l.art)}</td><td style="text-align:right">${+l.cant}</td><td style="text-align:right">${eur(l.precio)}</td><td style="text-align:right">${eur(l.imp)}</td></tr>`).join('') || '<tr><td class="muted">Sin líneas</td></tr>'}</tbody></table></div>`;
   const pinta = lista => {
@@ -314,11 +314,17 @@ async function ordAbrir(h) {
       <div style="display:flex;gap:12px;flex-wrap:wrap;margin-top:8px">
         <div style="flex:1 1 380px;min-width:0"><h4 style="margin:0 0 4px">✉️ ${escH(d.asunto || '(sin asunto)')}</h4><div class="muted">De <b>${escH(d.de || '')}</b> · ${escH(d.fecha)}</div>
           <div class="ma-txt" style="max-height:520px;overflow:auto;margin-top:6px">${escH(cuerpo || '').replace(/\n/g, '<br>')}${citado ? `<details><summary class="muted">mensaje citado</summary>${escH(citado).replace(/\n/g, '<br>')}</details>` : ''}</div></div>
-        <div style="flex:1 1 380px;min-width:0"><h4 style="margin:0 0 4px">🛒 Pedidos abiertos del cliente <small class="muted">${escH(d.cliente || '')}</small></h4>
-          <div style="margin-bottom:6px"><input id="ord-bq" placeholder="Buscar otro pedido (S03xxx o cliente)" style="width:100%"></div>
+        <div style="flex:1 1 380px;min-width:0"><h4 style="margin:0 0 4px">🛒 Pedidos abiertos y facturas rechazadas del cliente <small class="muted">${escH(d.cliente || '')}</small></h4>
+          <div style="margin-bottom:6px"><input id="ord-bq" placeholder="Buscar otro pedido (S03xxx, cliente o dirección de entrega: almunia…)" style="width:100%"></div>
           <div style="max-height:520px;overflow:auto">${lista.length ? lista.map(ped).join('') : '<p class="muted">No tiene pedidos abiertos sin ORD. Búscalo arriba.</p>'}</div></div></div></div>`;
     $('#ord-c').onclick = () => W.innerHTML = '';
     $('#ord-x').onclick = async () => { try { await jpost('/api/ords/descartar', { hist_id: h }); W.innerHTML = ''; ordBox(); } catch (e) { alertBox(e.message); } };
+    W.querySelectorAll('[data-f]').forEach(b => b.onclick = async () => {
+      const o = $('#ord-in').value.trim(); if (!o) return alertBox('Escribe la ORD');
+      b.disabled = true;
+      try { const r = await jpost('/api/ords/poner', { hist_id: h, move_id: +b.dataset.f, ord: o, forzar: 1 });
+        alertBox(`${o} puesta en la factura ${r.pedido}` + (r.pedidos.length ? ` y en el pedido ${r.pedidos.join(', ')}` : '') + '. Ahora vuelve a mandarla desde Cruce Gimeno.'); W.innerHTML = ''; ordBox(); }
+      catch (e) { alertBox(e.message); b.disabled = false; } });
     W.querySelectorAll('[data-o]').forEach(b => b.onclick = async () => {
       const o = $('#ord-in').value.trim(); if (!o) return alertBox('Escribe la ORD');
       b.disabled = true;
