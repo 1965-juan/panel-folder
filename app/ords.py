@@ -240,13 +240,82 @@ def setup(app, *, odoo, current_user, guard, es_admin, data_dir):
         if not r:
             raise HTTPException(404, "No encuentro ese correo")
 
+        o = re.sub(r"\s+", "", (b.get("ord") or r["ord"] or "")).upper()
+        if not o:
+            raise HTTPException(400, "Falta la ORD")
+
         def run():
-            nom, fact = poner(int(b["order_id"]), r["ord"], u)
+            if o != r["ord"]:
+                ya = ya_usada(o)
+                if ya and not b.get("forzar"):
+                    raise HTTPException(409, f"La {o} ya está puesta en {ya}")
+                with lock, con() as c:
+                    c.execute("UPDATE ord SET ord=? WHERE hist_id=?", (o, b["hist_id"]))
+            nom, fact = poner(int(b["order_id"]), o, u)
             with lock, con() as c:
                 c.execute("UPDATE ord SET estado='puesta', pedido=?, pedido_id=?, nota=?, usuario=?, cuando=? WHERE hist_id=?",
                           (nom, int(b["order_id"]), "puesta a mano" + (f" · también en la factura {', '.join(fact)}" if fact else ""), u, time.time(), b["hist_id"]))
                 c.execute("UPDATE ord SET estado='repetida', pedido=? WHERE ord=? AND hist_id!=? AND estado='dudas'", (nom, r["ord"], b["hist_id"]))
             return {"ok": True, "pedido": nom, "facturas": fact}
+        return guard(run)
+
+    def lineas_de(ids):
+        out = {}
+        if not ids:
+            return out
+        for l in odoo.search_read("sale.order.line", [("order_id", "in", ids)], ["order_id", "name", "product_uom_qty", "price_unit", "price_subtotal", "display_type"],
+                                  T, limit=3000, order="order_id, sequence, id"):
+            out.setdefault(l["order_id"][0], []).append({"art": (l["name"] or "").split("\n")[0][:120], "cant": l["product_uom_qty"], "precio": l["price_unit"],
+                                                         "imp": l["price_subtotal"], "seccion": bool(l.get("display_type"))})
+        return out
+
+    @app.get("/api/ords/detalle")
+    def detalle(request: Request, hist_id: str):
+        """El correo entero y los pedidos abiertos del cliente con lo que llevan, para elegir a la vista."""
+        solo_admin(request)
+        with con() as c:
+            r = c.execute("SELECT * FROM ord WHERE hist_id=?", (hist_id,)).fetchone()
+        if not r:
+            raise HTTPException(404, "No encuentro ese correo")
+
+        def run():
+            s = sqlite3.connect(seg_db, timeout=30)
+            s.row_factory = sqlite3.Row
+            f = s.execute("SELECT id, de, asunto, ts, texto, ref, que, cli FROM hist WHERE id=?", (hist_id,)).fetchone()
+            s.close()
+            texto = (f["texto"] if f else "") or ""
+            txt = "\n".join([(f["ref"] if f else "") or "", r["asunto"] or "", texto.split("[mensaje citado]")[0][:6000]])
+            coms = clientes(r["de"])
+            cand = candidatos(coms, txt, (f["que"] if f else "") or "")
+            if r["pedido_id"] and not any(c_["id"] == r["pedido_id"] for c_ in cand):
+                so = odoo.search_read("sale.order", [("id", "=", r["pedido_id"])], ["name", "client_order_ref", "amount_total", "date_order", "company_id", "partner_id", "state"], T)
+                if so:
+                    s_ = so[0]
+                    cand.insert(0, {"id": s_["id"], "otra": s_.get("client_order_ref") or None, "pedido": s_["name"], "importe": s_["amount_total"], "fecha": (s_["date_order"] or "")[:10],
+                                    "empresa": s_["company_id"][1].split()[0], "cliente": s_["partner_id"][1], "estado": s_["state"], "score": 0, "por": ["donde se puso"]})
+            cand = cand[:12]
+            L = lineas_de([c_["id"] for c_ in cand])
+            for c_ in cand:
+                c_["lineas"] = L.get(c_["id"], [])
+            usada = ya_usada(r["ord"])
+            return {"ord": r["ord"], "estado": r["estado"], "pedido": r["pedido"], "nota": r["nota"], "de": r["de"], "asunto": r["asunto"],
+                    "fecha": time.strftime("%d/%m/%Y %H:%M", time.localtime(r["ts"] or 0)), "texto": texto[:20000], "cliente": (f["cli"] if f else "") or "",
+                    "ya_usada": usada, "pedidos": cand}
+        return guard(run)
+
+    @app.get("/api/ords/buscar_pedido")
+    def buscar_pedido(request: Request, q: str):
+        solo_admin(request)
+
+        def run():
+            qq = q.strip()
+            dom = ["|", ("name", "ilike", qq), ("partner_id", "ilike", qq)]
+            sos = odoo.search_read("sale.order", [("state", "in", ["draft", "sent", "sale"])] + dom, ["name", "client_order_ref", "amount_total", "date_order", "company_id",
+                                                                                                    "partner_id", "state"], T, order="date_order desc", limit=10)
+            L = lineas_de([s["id"] for s in sos])
+            return [{"id": s["id"], "otra": s.get("client_order_ref") or None, "pedido": s["name"], "importe": s["amount_total"], "fecha": (s["date_order"] or "")[:10],
+                     "empresa": s["company_id"][1].split()[0], "cliente": s["partner_id"][1], "estado": s["state"], "score": 0, "por": ["buscado a mano"],
+                     "lineas": L.get(s["id"], [])} for s in sos]
         return guard(run)
 
     @app.post("/api/ords/descartar")

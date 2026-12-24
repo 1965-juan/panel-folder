@@ -274,7 +274,7 @@ $('#sg-cf').onsubmit = async e => {
   catch (er) { r.textContent = '❌ ' + er.message; r.className = 'err-t'; $('#sg-cp').value = ''; }
 };
 
-// ── 📎 ORD que mandan los clientes: se busca su pedido y se pone sola; si hay dudas se elige aquí ──
+// ── 📎 ORD que mandan los clientes: se busca su pedido y se pone sola; si hay dudas se abre el correo y sus pedidos ──
 async function ordBox(revisar) {
   const v = $('#v-sg'); if (!v) return;
   let B = $('#ord-box');
@@ -283,17 +283,52 @@ async function ordBox(revisar) {
   const L = D.ords.filter(o => o.estado !== 'descartada'), dud = L.filter(o => o.estado === 'dudas'), ok = L.filter(o => o.estado === 'puesta');
   const abierto = B.open || !!dud.length;
   B.hidden = false;
+  const fila = o => `<tr data-h="${escH(o.hist_id)}" style="cursor:pointer"><td><b>${escH(o.ord)}</b></td><td>${o.pedido ? '→ <b>' + escH(o.pedido) + '</b>' : '<span style="color:#b45309">sin pedido</span>'}</td>
+      <td><small>${escH(o.de || '')}</small><br><small class="muted">${escH(o.asunto || '')}</small></td><td><small class="muted">${escH(o.nota || '')}</small></td><td><button class="btn">📖 Abrir</button></td></tr>`;
   B.innerHTML = `<summary style="cursor:pointer"><b>📎 ORD recibidas por correo</b> · ${ok.length} puestas solas${dud.length ? ` · <b style="color:#b45309">${dud.length} por decidir</b>` : ''} <span class="muted">(últimos 30 días)</span>
       <button class="lnk" id="ord-rev" style="margin-left:8px">🔄 revisar ahora</button></summary>
-    ${dud.length ? `<h4 style="margin:8px 0 4px">Por decidir</h4>${dud.map(o => `<div class="card" style="padding:8px 10px;margin:6px 0">
-      <b>${escH(o.ord)}</b> · <small>${escH(o.de || '')} · ${escH(o.asunto || '')}</small><br><small class="muted">${escH(o.nota || '')}</small>
-      <div style="margin-top:4px">${(o.cand || []).map(c => `<button class="btn" style="margin:2px" data-h="${escH(o.hist_id)}" data-o="${c.id}" title="${escH((c.por || []).join(', '))}">Poner en <b>${escH(c.pedido)}</b> · ${eur(c.importe)} · ${c.fecha.split('-').reverse().join('/')}${c.otra ? ` <small style="color:#b00020">(ya tiene ${escH(c.otra)})</small>` : c.por && c.por.length ? ' ✓' : ''}</button>`).join('')}
-        <button class="lnk" data-x="${escH(o.hist_id)}">no es de ningún pedido</button></div></div>`).join('')}` : ''}
-    ${ok.length ? `<h4 style="margin:10px 0 4px">Puestas</h4><table class="co-t"><tbody>${ok.map(o => `<tr><td><b>${escH(o.ord)}</b></td><td>→ <b>${escH(o.pedido)}</b></td><td><small>${escH(o.de || '')}</small></td><td><small class="muted">${escH(o.nota || '')} · ${escH(o.usuario || '')}</small></td></tr>`).join('')}</tbody></table>` : ''}
+    <div id="ord-det"></div>
+    ${dud.length ? `<h4 style="margin:8px 0 4px">Por decidir <small class="muted">(pulsa para ver el correo y los pedidos del cliente)</small></h4><table class="co-t"><tbody>${dud.map(fila).join('')}</tbody></table>` : ''}
+    ${ok.length ? `<h4 style="margin:10px 0 4px">Puestas</h4><table class="co-t"><tbody>${ok.map(fila).join('')}</tbody></table>` : ''}
     ${!L.length ? '<p class="muted">Todavía no ha llegado ninguna ORD.</p>' : ''}`;
   B.open = abierto;
   $('#ord-rev').onclick = e => { e.preventDefault(); B.open = true; ordBox(true); };
-  B.querySelectorAll('[data-o]').forEach(b => b.onclick = async () => { b.disabled = true;
-    try { const r = await jpost('/api/ords/poner', { hist_id: b.dataset.h, order_id: +b.dataset.o }); alertBox(`ORD puesta en ${r.pedido}` + (r.facturas.length ? ` y en la factura ${r.facturas.join(', ')}` : '')); ordBox(); } catch (e) { alertBox(e.message); b.disabled = false; } });
-  B.querySelectorAll('[data-x]').forEach(b => b.onclick = async () => { try { await jpost('/api/ords/descartar', { hist_id: b.dataset.x }); ordBox(); } catch (e) { alertBox(e.message); } });
+  B.querySelectorAll('tr[data-h]').forEach(t => t.onclick = () => ordAbrir(t.dataset.h));
+}
+async function ordAbrir(h) {
+  const W = $('#ord-det'); W.innerHTML = '<p class="muted">Abriendo el correo y buscando los pedidos del cliente…</p>'; W.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  let d; try { d = await api('/api/ords/detalle?hist_id=' + encodeURIComponent(h)); } catch (e) { W.innerHTML = `<p class="err">${escH(e.message)}</p>`; return; }
+  const [cuerpo, citado] = (d.texto || '').split('[mensaje citado]');
+  const est = { draft: 'presupuesto', sent: 'presupuesto enviado', sale: 'pedido' };
+  const ped = p => `<div class="card" style="padding:8px 10px;margin:0 0 8px;${p.pedido === d.pedido ? 'border:2px solid #1e8e3e' : ''}">
+      <div style="display:flex;justify-content:space-between;gap:6px;flex-wrap:wrap"><div><b>${escH(p.pedido)}</b> · ${escH(p.empresa)} · ${p.fecha.split('-').reverse().join('/')} · <b>${eur(p.importe)}</b> <small class="muted">${est[p.estado] || p.estado}</small>
+        <br><small>${escH(p.cliente)}</small>${p.otra ? ` <small style="color:#b00020">· ya tiene ref. ${escH(p.otra)}</small>` : ''}${(p.por || []).length ? ` <small class="ok-t">· ${escH(p.por.join(', '))}</small>` : ''}</div>
+        <div><button class="ac-go" data-o="${p.id}">Poner ORD aquí</button> <a class="lnk" target="_blank" rel="noopener" href="${ODOO}/odoo/sale.order/${p.id}">Odoo</a></div></div>
+      <table class="co-t" style="margin-top:4px;font-size:13px"><tbody>${(p.lineas || []).map(l => l.seccion ? `<tr><td colspan="4"><b>${escH(l.art)}</b></td></tr>`
+        : `<tr><td>${escH(l.art)}</td><td style="text-align:right">${+l.cant}</td><td style="text-align:right">${eur(l.precio)}</td><td style="text-align:right">${eur(l.imp)}</td></tr>`).join('') || '<tr><td class="muted">Sin líneas</td></tr>'}</tbody></table></div>`;
+  const pinta = lista => {
+    W.innerHTML = `<div style="background:#fff;border:1px solid #e4e1da;border-radius:12px;padding:10px;margin:8px 0">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+        <div style="font-size:16px">ORD <input id="ord-in" value="${escH(d.ord)}" style="font-size:16px;font-weight:bold;width:180px"> ${d.ya_usada ? `<span class="bdg b-warn">ya puesta en ${escH(d.ya_usada)}</span>` : ''}</div>
+        <div><button class="lnk del" id="ord-x">no es de ningún pedido</button> <button class="lnk" id="ord-c">✕ cerrar</button></div></div>
+      <div style="display:flex;gap:12px;flex-wrap:wrap;margin-top:8px">
+        <div style="flex:1 1 380px;min-width:0"><h4 style="margin:0 0 4px">✉️ ${escH(d.asunto || '(sin asunto)')}</h4><div class="muted">De <b>${escH(d.de || '')}</b> · ${escH(d.fecha)}</div>
+          <div class="ma-txt" style="max-height:520px;overflow:auto;margin-top:6px">${escH(cuerpo || '').replace(/\n/g, '<br>')}${citado ? `<details><summary class="muted">mensaje citado</summary>${escH(citado).replace(/\n/g, '<br>')}</details>` : ''}</div></div>
+        <div style="flex:1 1 380px;min-width:0"><h4 style="margin:0 0 4px">🛒 Pedidos abiertos del cliente <small class="muted">${escH(d.cliente || '')}</small></h4>
+          <div style="margin-bottom:6px"><input id="ord-bq" placeholder="Buscar otro pedido (S03xxx o cliente)" style="width:100%"></div>
+          <div style="max-height:520px;overflow:auto">${lista.length ? lista.map(ped).join('') : '<p class="muted">No tiene pedidos abiertos sin ORD. Búscalo arriba.</p>'}</div></div></div></div>`;
+    $('#ord-c').onclick = () => W.innerHTML = '';
+    $('#ord-x').onclick = async () => { try { await jpost('/api/ords/descartar', { hist_id: h }); W.innerHTML = ''; ordBox(); } catch (e) { alertBox(e.message); } };
+    W.querySelectorAll('[data-o]').forEach(b => b.onclick = async () => {
+      const o = $('#ord-in').value.trim(); if (!o) return alertBox('Escribe la ORD');
+      b.disabled = true;
+      try { const r = await jpost('/api/ords/poner', { hist_id: h, order_id: +b.dataset.o, ord: o });
+        alertBox(`${o} puesta en ${r.pedido}` + (r.facturas.length ? ` y en la factura ${r.facturas.join(', ')}` : '')); W.innerHTML = ''; ordBox(); }
+      catch (e) { if (/ya está puesta/.test(e.message) && confirm(e.message + '. ¿Ponerla igualmente?')) {
+          try { const r = await jpost('/api/ords/poner', { hist_id: h, order_id: +b.dataset.o, ord: o, forzar: 1 }); alertBox(`${o} puesta en ${r.pedido}`); W.innerHTML = ''; ordBox(); } catch (e2) { alertBox(e2.message); } }
+        else alertBox(e.message); b.disabled = false; } });
+    const q = $('#ord-bq'); let t;
+    q.onkeydown = e => { if (e.key !== 'Enter') return; clearTimeout(t); t = setTimeout(async () => { try { const r = await api('/api/ords/buscar_pedido?q=' + encodeURIComponent(q.value)); pinta(r); } catch (er) { alertBox(er.message); } }, 10); };
+  };
+  pinta(d.pedidos || []);
 }
