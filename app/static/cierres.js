@@ -1,12 +1,12 @@
 // 🧾 Cierres de caja del día (Almacén, T1, T2, T3): lo que llegaba por correo cada noche, ahora aquí
-let CI_F = '';
-function ciHoy() { const d = new Date(); return new Date(d - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10); }
-async function ciOpen() {
-  const el = $('#ci'); if (!CI_F) CI_F = ciHoy();
+let CIE_F = '';
+function cieHoy() { const d = new Date(); return new Date(d - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10); }
+async function cieOpen() {
+  const el = $('#ci'); if (!CIE_F) CIE_F = cieHoy();
   el.innerHTML = '<p class="muted">Leyendo los cierres en Odoo…</p>';
-  let d; try { d = await api('/api/cierres?fecha=' + CI_F); } catch (e) { el.innerHTML = `<p class="err">${escH(e.message)}</p>`; return; }
+  let d; try { d = await api('/api/cierres?fecha=' + CIE_F); } catch (e) { el.innerHTML = `<p class="err">${escH(e.message)}</p>`; return; }
   const e = v => eur(+v || 0);
-  const mov = (dd) => { const x = new Date(CI_F + 'T12:00:00'); x.setDate(x.getDate() + dd); CI_F = x.toISOString().slice(0, 10); ciOpen(); };
+  const mov = (dd) => { const x = new Date(CIE_F + 'T12:00:00'); x.setDate(x.getDate() + dd); CIE_F = x.toISOString().slice(0, 10); cieOpen(); };
   const card = t => `<div class="card" style="padding:0;overflow:hidden;border:1px solid #D5D8DC">
       <div style="background:#2874A6;color:#fff;padding:8px 12px;display:flex;justify-content:space-between;gap:6px"><b>${escH(t.nombre)}</b>
         <span><span style="background:${t.estado === 'CERRADA' ? '#AED6F1' : t.estado === 'ABIERTA' ? '#fdebd0' : '#ddd'};color:#1A252F;border-radius:4px;padding:1px 6px;font-size:12px">${t.estado}</span> <small>${escH(t.empresa)}</small></span></div>
@@ -22,8 +22,8 @@ async function ciOpen() {
   const movs = d.tpvs.flatMap(t => t.sesiones.flatMap(s => s.movimientos.map(m => `<li>${escH(t.nombre)}: <b>${e(m.importe)}</b> · ${escH(m.motivo)}</li>`))).join('');
   const lst = (xs, v) => xs.length ? xs.map(x => `<li style="color:#c0392b"><b>${escH(x)}</b></li>`).join('') : `<li class="muted">${v}</li>`;
   const g = d.global;
-  el.innerHTML = `<div class="fa-bar" style="align-items:center"><button class="btn" id="ci-a">◀</button><input type="date" id="ci-f" value="${CI_F}"><button class="btn" id="ci-s">▶</button>
-      <button class="lnk" id="ci-h">hoy</button><a class="btn" target="_blank" rel="noopener" href="/api/cierres/imprimir?fecha=${CI_F}">🖨 Imprimir / PDF</a> <small class="muted">actualizado ${escH(d.generado)} · horas de Madrid</small></div>
+  el.innerHTML = `<div class="fa-bar" style="align-items:center"><button class="btn" id="ci-a">◀</button><input type="date" id="ci-f" value="${CIE_F}"><button class="btn" id="ci-s">▶</button>
+      <button class="lnk" id="ci-h">hoy</button><a class="btn" target="_blank" rel="noopener" href="/api/cierres/imprimir?fecha=${CIE_F}">🖨 Imprimir / PDF</a> <small class="muted">actualizado ${escH(d.generado)} · horas de Madrid</small></div>
     <div style="background:#2C3E50;color:#fff;padding:12px 16px;border-radius:10px;margin:8px 0"><b style="font-size:18px">INFORME CIERRE DE CAJA</b><br>${escH(d.titulo)}</div>
     <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:10px">${d.tpvs.map(card).join('')}</div>
     <div class="card" style="padding:0;overflow:hidden;border:3px solid #1A252F;margin-top:10px"><div style="background:#1A252F;color:#fff;padding:8px 12px"><b>RESUMEN GLOBAL</b></div>
@@ -35,6 +35,6 @@ async function ciOpen() {
     <h3 style="margin:16px 0 6px">Retiradas y movimientos de efectivo</h3><ul>${movs || '<li class="muted">No hay retiradas ni entradas de efectivo ese día.</li>'}</ul>
     <h3 style="margin:16px 0 6px">Incidencias</h3><ul>${lst(d.incidencias, 'Ninguna: todas las cajas cuadran.')}</ul>
     <h3 style="margin:16px 0 6px">Observaciones</h3><ul>${lst(d.observaciones, 'Nada que revisar.')}</ul>`;
-  $('#ci-a').onclick = () => mov(-1); $('#ci-s').onclick = () => mov(1); $('#ci-h').onclick = () => { CI_F = ciHoy(); ciOpen(); };
-  $('#ci-f').onchange = ev => { CI_F = ev.target.value || ciHoy(); ciOpen(); };
+  $('#ci-a').onclick = () => mov(-1); $('#ci-s').onclick = () => mov(1); $('#ci-h').onclick = () => { CIE_F = cieHoy(); cieOpen(); };
+  $('#ci-f').onchange = ev => { CIE_F = ev.target.value || cieHoy(); cieOpen(); };
 }
