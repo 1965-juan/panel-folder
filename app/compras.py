@@ -562,7 +562,9 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard, es_admin, de
         u_ = current_user(request)
         with con() as c:
             r = c.execute("SELECT fichero, nombre, tipo FROM docs WHERE id=?", (did,)).fetchone()
-        if not r or (solo_albaranes(u_) and r["tipo"] == "factura"):
+        # almacén no ve facturas, pero sí los albaranes / packing lists aunque se hayan leído como factura (Atramentum)
+        es_alb = bool(r) and bool(re.search(r"packing|albar|delivery|entrega", r["nombre"] or "", re.I))
+        if not r or (solo_albaranes(u_) and r["tipo"] == "factura" and not es_alb):
             raise HTTPException(404)
         return FileResponse(carpeta / r["fichero"], media_type=_mime(r["fichero"]), filename=r["nombre"],
                             content_disposition_type="inline")
@@ -817,6 +819,16 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard, es_admin, de
     def _compat(t):
         return bool(re.search(r"generic|compatib|\bcomp\b|\(p\)|\(u\)|\*\*\*", _norm(t)))
 
+    COLORES = {"rojo": "rojo", "roja": "rojo", "red": "rojo", "verde": "verde", "green": "verde", "azul": "azul", "blue": "azul", "negro": "negro", "negra": "negro",
+               "black": "negro", "amarillo": "amarillo", "yellow": "amarillo", "naranja": "naranja", "orange": "naranja", "rosa": "rosa", "pink": "rosa",
+               "violeta": "violeta", "morado": "violeta", "lila": "violeta", "purple": "violeta", "blanco": "blanco", "white": "blanco", "gris": "gris", "grey": "gris",
+               "marron": "marron", "marrón": "marron", "brown": "marron", "turquesa": "turquesa", "fucsia": "rosa", "burdeos": "rojo", "borgo": "rojo", "granate": "rojo",
+               "plata": "plata", "oro": "oro", "dorado": "oro"}
+
+    def _colores(t):
+        ws = re.findall(r"[a-záéíóúñ]+", (t or "").lower())
+        return {COLORES[w] for w in ws if w in COLORES}
+
     def _parecido_pedido(l, po_lines, pp=None):
         """Lo que viene se parece claramente a un artículo del pedido (palabras en común, modelo, código entre corchetes,
         original/compatible y cantidad): es ese artículo. Si hay duda entre dos, no se elige ninguno."""
@@ -849,6 +861,9 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard, es_admin, de
                 sc -= 0.4
             if q and abs(float(pl.get("product_qty") or 0) - q) < 0.001:
                 sc += 0.15
+            cd, cn = _colores(desc), _colores(n + " " + (pl.get("name") or ""))
+            if cd and cn and not (cd & cn):   # viene verde y lo pedido era rojo: no es lo mismo
+                sc -= 1
             cand.append((sc, pid, n))
         cand.sort(key=lambda x: -x[0])
         if cand and cand[0][0] >= 0.6 and (len(cand) == 1 or cand[0][0] - cand[1][0] >= 0.15):
