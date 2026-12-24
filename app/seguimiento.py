@@ -888,6 +888,8 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard, es_admin):
         M.login(c["usuario"], c["clave"])
         return M, c
 
+    DONDE = {}   # correos que se han movido de carpeta: dónde se han encontrado
+
     def mensaje_entero(mid):
         cta, carpeta, uv, uid = mid.rsplit("|", 3)
         M, _ = abrir_imap(cta)
@@ -920,6 +922,7 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard, es_admin):
                                 typ, d = M.uid("fetch", u2[-1], "(BODY.PEEK[])")
                                 raw = next((x[1] for x in d or [] if isinstance(x, tuple)), None)
                                 if raw:
+                                    DONDE[mid] = n
                                     break
                         except Exception:
                             continue
@@ -931,6 +934,17 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard, es_admin):
         if not raw:
             raise HTTPException(404, "No encuentro ese correo en el servidor (¿lo han movido o borrado?)")
         return email.message_from_bytes(raw)
+
+    @app.get("/api/seg/estructura")
+    def seg_estructura(mid: str, request: Request):
+        """Admin: las partes del correo (para ver adjuntos que no salen) y en qué carpeta está ahora."""
+        solo_admin(request)
+        msg = mensaje_entero(mid)
+        partes = []
+        for part in msg.walk():
+            partes.append({"tipo": part.get_content_type(), "nombre": dec(part.get_filename()) or "", "disp": part.get_content_disposition() or "",
+                           "multi": part.is_multipart(), "bytes": 0 if part.is_multipart() else len(part.get_payload(decode=True) or b"")})
+        return {"carpeta": DONDE.get(mid) or mid.rsplit("|", 3)[1], "partes": partes}
 
     @app.get("/api/seg/adjunto")
     def seg_adjunto(mid: str, i: int, request: Request):
