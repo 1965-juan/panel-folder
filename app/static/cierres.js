@@ -2,7 +2,7 @@
 let CIE_F = '';
 function cieHoy() { const d = new Date(); return new Date(d - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10); }
 async function cieOpen() {
-  const el = $('#ci'); if (!CIE_F) CIE_F = cieHoy();
+  const el = $('#ci'); if (!CIE_F) { CIE_F = cieHoy(); if (new Date().getHours() < 14) { const x = new Date(CIE_F + 'T12:00:00'); x.setDate(x.getDate() - 1); CIE_F = x.toISOString().slice(0, 10); } }   // por la mañana, el cierre de ayer
   el.innerHTML = '<p class="muted">Leyendo los cierres en Odoo…</p>';
   let d; try { d = await api('/api/cierres?fecha=' + CIE_F); } catch (e) { el.innerHTML = `<p class="err">${escH(e.message)}</p>`; return; }
   const e = v => eur(+v || 0);
