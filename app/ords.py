@@ -284,6 +284,53 @@ def setup(app, *, odoo, current_user, guard, es_admin, data_dir):
             raise HTTPException(403, "Solo el administrador")
         return u
 
+    cache_gim = {}
+
+    @app.get("/api/ords/pide_ord")
+    def pide_ord(request: Request):
+        """Clientes (empresa) que exigen ORD en la factura: Grupo Gimeno. Para marcar en rojo/verde en Facturar albaranes."""
+        current_user(request)
+
+        def run():
+            if cache_gim.get("t", 0) > time.time() - 1800:
+                return {"ids": cache_gim["ids"]}
+            nombres = ("nealis", "fobesa", "facsa", "fomento urbano", "genera facility", "obremo", "inturex", "intelier", "aguas de benic", "gimeno",
+                       "aguas canalizadas", "aigua sa figuereta", "ad levante")
+            dom = ["|", ("category_id.name", "ilike", "e-Factura Gimeno"), ("email", "ilike", "nealis.com")]
+            ps = odoo.search_read("res.partner", dom, ["commercial_partner_id"], T, limit=3000)
+            for n in nombres:
+                ps += odoo.search_read("res.partner", [("name", "ilike", n), ("parent_id", "=", False)], ["commercial_partner_id"], T, limit=200)
+            coms = {p["commercial_partner_id"][0] for p in ps}
+            hijos = {p["id"] for p in odoo.search_read("res.partner", [("commercial_partner_id", "in", list(coms)), ("active", "in", [True, False])], ["id"], T, limit=10000)}
+            ids = sorted(coms | hijos)
+            cache_gim.update(t=time.time(), ids=ids)
+            return {"ids": ids}
+        return guard(run)
+
+    @app.get("/api/ords/de_cliente")
+    def de_cliente(request: Request, partner_id: int):
+        """ORD que han llegado por correo de las personas de ese cliente (últimos 45 días), para ponerla al facturar."""
+        solo_admin(request)
+
+        def run():
+            ps = odoo.search_read("res.partner", ["|", ("commercial_partner_id", "=", partner_id), ("id", "=", partner_id)], ["email", "vat"], T, limit=500)
+            vats = {p["vat"] for p in ps if p.get("vat")}
+            if vats:
+                ps += odoo.search_read("res.partner", [("vat", "in", list(vats))], ["email"], T, limit=500)
+                ps += odoo.search_read("res.partner", [("commercial_partner_id.vat", "in", list(vats))], ["email"], T, limit=2000)
+            mails = {(p.get("email") or "").lower().strip() for p in ps if p.get("email")}
+            doms = {m.split("@")[1] for m in mails if "@" in m} - set(GENERICOS)
+            with con() as c:
+                rs = c.execute("SELECT * FROM ord WHERE estado != 'descartada' ORDER BY ts DESC LIMIT 400").fetchall()
+            out = []
+            for r in rs:
+                de = (r["de"] or "").lower()
+                if de in mails or (("@" in de) and de.split("@")[1] in doms):
+                    out.append({"hist_id": r["hist_id"], "ord": r["ord"], "de": r["de"], "asunto": r["asunto"], "estado": r["estado"], "pedido": r["pedido"],
+                                "fecha": time.strftime("%d/%m/%Y", time.localtime(r["ts"] or 0)), "ya_usada": ya_usada(r["ord"]) if r["estado"] != "puesta" else r["pedido"]})
+            return out[:30]
+        return guard(run)
+
     @app.get("/api/ords")
     def lista(request: Request, revisar_ya: int = 0):
         solo_admin(request)

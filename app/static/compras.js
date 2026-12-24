@@ -551,10 +551,11 @@ async function coFacCuadrar(x) {
   } catch (e) { db.innerHTML += `<p class="err">${escH(e.message)}</p>`; }
 }
 /* --- facturar albaranes (asistente de Nextdoo, con la empresa por defecto de cada cliente) --- */
-let FA = null, FA_SIN = {};   // FA_SIN: encargos de tienda aún no entregados (pedido → texto)
+let FA = null, FA_SIN = {}, FA_GIM = null;   // FA_SIN: encargos de tienda aún no entregados (pedido → texto)
 async function faCargar() {
   $('#fa-l').innerHTML = '<p class="muted">Cargando albaranes…</p>'; $('#fa-out').innerHTML = '';
   try { FA = await api('/api/facturar/albaranes'); } catch (e) { $('#fa-l').innerHTML = `<p class="err">${escH(e.message)}</p>`; return; }
+  if (!FA_GIM) { try { FA_GIM = new Set((await api('/api/ords/pide_ord')).ids); } catch (e) { FA_GIM = new Set(); } }
   try { FA_SIN = {}; (await api('/api/tienda/llegados_todos')).forEach(x => FA_SIN[x.ref] = x.directo ? 'sin albarán firmado' : 'sin recoger en ' + x.tienda_nombre); } catch (e) { }
   FA.grupos.forEach(g => g.albaranes.forEach(a => a.marcado = false));
   $('#fa-emp').innerHTML = '<option value="">la de cada cliente</option>' + FA.empresas.map(e => `<option value="${e.id}">${escH(e.nombre.split(' ')[0])}</option>`).join('');
@@ -638,10 +639,29 @@ function faPinta() {
         <span>${eur(g.total)}</span><select data-e="${i}">${opt(g.empresa)}</select><small class="muted">${g.ultima ? 'última: ' + escH(g.ultima) : 'sin facturas anteriores'}</small></div>
       ${g.albaranes.map((a, k) => `<div class="fa-arow"><label class="fa-a"><input type="checkbox" data-g="${i}" data-k="${k}" ${a.marcado ? 'checked' : ''}> ${escH(a.ref)} · ${escH(a.pedido)} · ${coDate(a.fecha)} · ${eur(a.importe)}
         ${a.almacen.startsWith('AC') ? '' : `<span class="bdg b-warn">sale de ${escH(a.almacen)}</span>`}${(FA_SIN || {})[a.pedido] ? `<span class="bdg b-warn" title="Encargo de tienda: aún no consta entregado al cliente">⏳ ${escH(FA_SIN[a.pedido])}</span>` : ''}</label> <a href="#" class="lnk fa-ver" data-id="${a.id}">ver qué lleva</a>
-        ${a.entrega || a.ord ? `<div style="margin:1px 0 0 26px;font-size:.86em;color:#355">${a.entrega ? '📍 ' + escH(a.entrega) : ''}${a.ord ? ` <b style="color:#7a4a00">· ORD ${escH(a.ord)}</b>` : ''}</div>` : ''}
+        ${a.entrega || (a.ord && !faPide(g)) ? `<div style="margin:1px 0 0 26px;font-size:.86em;color:#355">${a.entrega ? '📍 ' + escH(a.entrega) : ''}${a.ord && !faPide(g) ? ` <b style="color:#7a4a00">· ORD ${escH(a.ord)}</b>` : ''}</div>` : ''}
+        ${faPide(g) ? `<div class="fa-ordrow" data-id="${a.id}" data-p="${g.partner_id}" style="margin:3px 0 2px 26px;display:flex;gap:6px;align-items:center;flex-wrap:wrap;font-size:.9em">
+          ${a.ord ? `<span style="background:#e6f4ea;color:#1e8e3e;border:1px solid #1e8e3e;border-radius:6px;padding:1px 8px;font-weight:700">✅ ORD ${escH(a.ord)}</span>`
+                  : `<span style="background:#fdecea;color:#b00020;border:1px solid #b00020;border-radius:6px;padding:1px 8px;font-weight:700">❌ SIN ORD</span>`}
+          <input class="fa-oi" placeholder="ORD…" value="${escH(a.ord || '')}" style="width:130px"><button class="btn fa-og">Guardar</button>
+          <button class="lnk fa-ob">🔍 buscar en correos</button><span class="fa-or"></span></div>` : ''}
         <div class="fa-det" id="fa-det-${a.id}" hidden></div></div>`).join('')}</div>`; }).join('')
     : '<p class="empty">No hay albaranes pendientes de facturar</p>';
   $('#fa-l').querySelectorAll('.fa-ver').forEach(x => x.onclick = e => { e.preventDefault(); faVer(+x.dataset.id, x); });
+  $('#fa-l').querySelectorAll('.fa-ordrow').forEach(r => {
+    const id = +r.dataset.id, out = r.querySelector('.fa-or');
+    const guardar = async o => { o = (o || '').trim(); if (!o) return alertBox('Escribe la ORD');
+      try { await jpost(`/api/facturar/albaran/${id}/cambiar`, { ord: o });
+        FA.grupos.forEach(g => g.albaranes.forEach(a => { if (a.id === id) a.ord = o; })); faPinta(); } catch (e) { alertBox(e.message); } };
+    r.querySelector('.fa-og').onclick = () => guardar(r.querySelector('.fa-oi').value);
+    r.querySelector('.fa-ob').onclick = async () => { out.innerHTML = '<span class="muted">buscando…</span>';
+      try { const L = await api('/api/ords/de_cliente?partner_id=' + r.dataset.p);
+        out.innerHTML = L.length ? '<div style="width:100%">' + L.map(x => `<div style="margin:2px 0"><button class="btn" data-o="${escH(x.ord)}">usar ${escH(x.ord)}</button>
+            <small>${escH(x.fecha)} · ${escH(x.de)} · ${escH(x.asunto || '')}${x.ya_usada ? ` · <b style="color:#b00020">ya puesta en ${escH(x.ya_usada)}</b>` : ''}</small></div>`).join('') + '</div>'
+          : '<span class="muted">No ha llegado ninguna ORD de este cliente en los últimos 45 días</span>';
+        out.querySelectorAll('[data-o]').forEach(b => b.onclick = () => guardar(b.dataset.o)); }
+      catch (e) { out.innerHTML = `<span class="err">${escH(e.message)}</span>`; } };
+  });
   $('#fa-l').querySelectorAll('select[data-e]').forEach(s => s.onchange = () => { FA.grupos[s.dataset.e].empresa = +s.value; faRes(); });
   $('#fa-l').querySelectorAll('input[data-g]').forEach(c => c.onchange = () => {
     const g = FA.grupos[c.dataset.g];
@@ -724,7 +744,10 @@ function faRes() {
   $('#fa-res').textContent = Object.keys(por).length ? 'Marcado: ' + Object.entries(por).map(([k, v]) => `${k} ${eur(v)}`).join(' · ') + ' (sin IVA)' : 'Marca los albaranes que quieras facturar';
 }
 $('#fa-q').oninput = () => FA && faPinta();
+function faPide(g) { return !!(FA_GIM && FA_GIM.has(g.partner_id)); }
 async function faFacturar(modo) {
+  const sin = FA.grupos.filter(faPide).flatMap(g => g.albaranes.filter(a => a.marcado && !a.ord).map(a => `${g.cliente}: ${a.ref} (${a.pedido})`));
+  if (sin.length && !confirm(`⚠️ Estos albaranes de clientes que piden ORD no la llevan y el Grupo Gimeno rechazará la factura:\n${sin.join('\n')}\n\n¿Facturar igualmente?`)) return;
   const grupos = FA.grupos.map(g => ({ empresa: g.empresa, picking_ids: g.albaranes.filter(a => a.marcado).map(a => a.id) })).filter(g => g.picking_ids.length);
   if (!grupos.length) return alertBox('Marca algún albarán');
   const fch = $('#fa-fecha').value ? coDate($('#fa-fecha').value) : 'hoy';
