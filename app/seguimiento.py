@@ -1355,6 +1355,8 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard, es_admin):
                 if part.get_content_type() == "application/pdf" or fn.lower().endswith(".pdf"):
                     if b.get("nombre") and fn != b["nombre"]:
                         continue
+                    if not b.get("nombre") and re.search(r"packing|orden.?de.?carga|hoja.?de.?carga|picking", fn, re.I):
+                        continue   # el packing list no es la factura (Mucho Cartucho/Atramentum manda los dos)
                     datos = part.get_payload(decode=True) or b""
                     if datos.startswith(b"%PDF"):
                         alta(fn or "factura.pdf", datos, "factura", 1, u)
