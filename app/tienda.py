@@ -511,7 +511,21 @@ def setup(app, *, odoo, current_user, scope, guard, odoo_url, tienda_de, data_di
                 c.execute(f"ALTER TABLE repo_recibidas ADD COLUMN {col}")
             except Exception:
                 pass
+        c.execute("""CREATE TABLE IF NOT EXISTS repo_correccion (id INTEGER PRIMARY KEY AUTOINCREMENT, picking_id INTEGER, product_id INTEGER, articulo TEXT,
+                     delta REAL, usuario TEXT, cuando REAL, ajuste TEXT)""")
         return c
+
+    def correcciones(pids):
+        """Lo que el almacén ha corregido de una reposición ya validada (no tenía el artículo o la cantidad)."""
+        if not pids:
+            return {}
+        with con_rec() as c:
+            rs = c.execute(f"SELECT picking_id, product_id, articulo, SUM(delta) d FROM repo_correccion WHERE picking_id IN ({','.join('?' * len(pids))}) GROUP BY picking_id, product_id",
+                           list(pids)).fetchall()
+        out = {}
+        for r in rs:
+            out.setdefault(r["picking_id"], {})[r["product_id"]] = (r["d"] or 0, r["articulo"])
+        return out
 
     LOGI_PARTNER = 11149          # LOGIPAPER CASTELLON como cliente de Distriplus
     RECEPCION_DESDE_T3 = "2026-12-15 00:00:00"
@@ -530,7 +544,18 @@ def setup(app, *, odoo, current_user, scope, guard, odoo_url, tienda_de, data_di
         for m in mv:
             if (m.get("quantity") or 0) > 0:
                 por.setdefault(m["picking_id"][0], []).append({"move_id": m["id"], "product_id": m["product_id"][0], "articulo": m["product_id"][1], "enviado": m["quantity"]})
-        return [{"id": p["id"], "ref": p["name"], "fecha": (p.get("date_done") or "")[:16], "lineas": por.get(p["id"], [])} for p in pks if por.get(p["id"])]
+        cor = correcciones([p["id"] for p in pks])
+        for pid, cs in cor.items():
+            ls = por.setdefault(pid, [])
+            for prod, (d, art) in cs.items():
+                l = next((x for x in ls if x["product_id"] == prod), None)
+                if l:
+                    l["enviado"] = round(l["enviado"] + d, 4)
+                elif d > 0:
+                    ls.append({"move_id": -prod, "product_id": prod, "articulo": art, "enviado": d})
+            por[pid] = [x for x in ls if x["enviado"] > 0]
+        return [{"id": p["id"], "ref": p["name"], "fecha": (p.get("date_done") or "")[:16], "lineas": por.get(p["id"], []),
+                 "corregido": bool(cor.get(p["id"]))} for p in pks if por.get(p["id"])]
 
     def con_t3():
         c = con()
@@ -717,6 +742,87 @@ def setup(app, *, odoo, current_user, scope, guard, odoo_url, tienda_de, data_di
                 c.execute("INSERT OR REPLACE INTO repo_recibidas (picking_id, tienda, picking, usuario, cuando, diferencias, ajuste) VALUES (?,?,?,?,?,?,?)",
                           (p["id"], t, p["name"], u, time.time(), "", "traspaso directo de tienda"))
     app.state.tienda_marcar_recibida = marcar_recibida
+
+    @app.get("/api/tienda/preparados")
+    def preparados(request: Request):
+        """Para el almacén: lo validado para cada tienda que la tienda todavía no ha confirmado, para poder corregirlo."""
+        u = current_user(request)
+        if tienda_de(u):
+            raise HTTPException(403, "Lo ve el almacén")
+
+        def run():
+            out = []
+            for t in ("T1", "T2", "T3"):
+                try:
+                    for p in por_recibir(t):
+                        out.append({**p, "tienda": t, "nombre": TIENDAS[t]["nombre"], "editable": not TIENDAS[t].get("venta")})
+                except Exception as e:
+                    out.append({"tienda": t, "nombre": TIENDAS[t]["nombre"], "error": str(e)[:200], "lineas": []})
+            return out
+        return guard(run)
+
+    @app.post("/api/tienda/preparados/corregir")
+    async def preparados_corregir(request: Request):
+        """{t, picking_id, cantidades: {product_id: nueva}}: el almacén no ha podido mandar todo lo validado.
+        Lo que no se manda vuelve al stock del almacén (o sale más si se sube) y la tienda ve ya la cantidad buena para confirmar."""
+        u = current_user(request)
+        if tienda_de(u):
+            raise HTTPException(403, "Lo corrige el almacén")
+        b = await request.json()
+        t = b.get("t")
+        if t not in ("T1", "T2"):
+            raise HTTPException(400, "La Tienda Logipaper es otra empresa: su reposición se corrige en Odoo, en el albarán a Logipaper")
+        T = TIENDAS[t]
+        pid = int(b["picking_id"])
+
+        def run():
+            p = next((x for x in por_recibir(t) if x["id"] == pid), None)
+            if not p:
+                raise HTTPException(400, "Esa reposición ya la ha confirmado la tienda: corrígela desde las diferencias de recepción")
+            actual = {l["product_id"]: l for l in p["lineas"]}
+            cambios = []
+            for k, v in (b.get("cantidades") or {}).items():
+                prod = int(k)
+                l = actual.get(prod)
+                if not l:
+                    continue
+                q = float(v or 0)
+                if q < 0:
+                    raise HTTPException(400, "Las cantidades no pueden ser negativas")
+                d = round(q - l["enviado"], 4)
+                if d:
+                    cambios.append((l, d))
+            if not cambios:
+                return {"ok": True, "cambios": 0, "ajuste": []}
+            hechos = []
+            for signo, desde, hacia, txt in ((-1, T["destino"], AC_STOCK, "no se envía, vuelve al almacén"), (1, AC_STOCK, T["destino"], "se envía de más")):
+                lista = [(l, abs(d)) for l, d in cambios if (d < 0) == (signo < 0)]
+                if not lista:
+                    continue
+                vals = {"picking_type_id": TRASLADO_AC, "location_id": desde, "location_dest_id": hacia, "company_id": T["empresa"], "move_type": "direct",
+                        "origin": f"Panel: ajuste recepción {p['ref']} (corrección del almacén: {txt})",
+                        "move_ids": [[0, 0, {"product_id": l["product_id"], "product_uom_qty": q, "location_id": desde, "location_dest_id": hacia,
+                                             "company_id": T["empresa"]}] for l, q in lista]}
+                nid = odoo.call("stock.picking", "create", [T["empresa"]], vals_list=[vals])
+                nid = nid[0] if isinstance(nid, list) else nid
+                odoo.call("stock.picking", "action_confirm", [T["empresa"]], ids=[nid])
+                for m in odoo.search_read("stock.move", [("picking_id", "=", nid)], ["product_uom_qty"], company_ids=[T["empresa"]]):
+                    odoo.call("stock.move", "write", [T["empresa"]], ids=[m["id"]], vals={"quantity": m["product_uom_qty"], "picked": True})
+                odoo.call("stock.picking", "button_validate", [T["empresa"]], ids=[nid], context={"skip_backorder": True, "skip_sms": True})
+                hechos.append(odoo.search_read("stock.picking", [("id", "=", nid)], ["name"], company_ids=[T["empresa"]])[0]["name"])
+            aj = ", ".join(hechos)
+            with lock, con_rec() as c:
+                for l, d in cambios:
+                    c.execute("INSERT INTO repo_correccion (picking_id, product_id, articulo, delta, usuario, cuando, ajuste) VALUES (?,?,?,?,?,?,?)",
+                              (pid, l["product_id"], l["articulo"], d, u, time.time(), aj))
+            txt = "<br>".join(f"{l['articulo']}: {l['enviado']:g} → {l['enviado'] + d:g}" for l, d in cambios)
+            try:
+                odoo.call("stock.picking", "message_post", [T["empresa"]], ids=[pid], body=f"Corregido por el almacén desde el panel ({u}) antes de que llegue a la tienda:<br>{txt}<br>Ajuste: {aj}",
+                          message_type="comment", subtype_xmlid="mail.mt_note")
+            except Exception:
+                pass
+            return {"ok": True, "cambios": len(cambios), "ajuste": hechos}
+        return guard(run)
 
     @app.get("/api/tienda/recepciones/diferencias")
     def recepciones_dif(request: Request, dias: int = 30):

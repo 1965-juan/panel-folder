@@ -10,6 +10,7 @@ async function trOpen() {
   let DR = document.getElementById('tr-difrec');
   if (!DR) { DR = document.createElement('div'); DR.id = 'tr-difrec'; DR.hidden = true; DR.style.cssText = 'margin:0 0 12px;padding:10px 12px;border-radius:10px;background:#fff3df;border-left:4px solid #f39200'; const v = document.getElementById('v-tr'); v.insertBefore(DR, v.firstChild); }
   if (typeof difRecPinta === 'function') difRecPinta(DR, trOpen);
+  trPrepBox();
   const B = $('#tr-l');
   B.innerHTML = '<p class="muted">Cargando…</p>';
   let D; try { D = await api('/api/traspasos/almacen'); } catch (e) { B.innerHTML = `<p class="err">${escH(e.message)}</p>`; return; }
@@ -238,4 +239,39 @@ async function trIcBox() {
     if (!confirm('¿Crear la factura del mes en borrador?')) return; b.disabled = true;
     try { const r = await jpost('/api/traspasos/ic/facturar', { de_emp: de, a_emp: a, mes }); alertBox(`Factura ${r.factura || ''} creada en borrador (${eur(r.base)} + IVA, ${r.lineas} artículos)`); I.open = true; trIcBox(); }
     catch (e) { alertBox(e.message); b.disabled = false; } });
+}
+
+// ── 📦 Lo validado para cada tienda que aún no han confirmado: el almacén lo puede corregir si no tenía algo ──
+async function trPrepBox() {
+  const v = document.getElementById('v-tr'); if (!v) return;
+  let B = document.getElementById('tr-prep');
+  if (!B) { B = document.createElement('details'); B.id = 'tr-prep'; B.style.cssText = 'margin:0 0 12px;padding:10px 12px;border-radius:10px;background:#eef6ff;border-left:4px solid #1a73e8';
+    const dr = document.getElementById('tr-difrec'); v.insertBefore(B, dr ? dr.nextSibling : v.firstChild); }
+  let L; try { L = await api('/api/tienda/preparados'); } catch (e) { B.hidden = true; return; }
+  B.hidden = false;
+  const abierto = B.open;
+  const n = L.filter(p => p.id).length;
+  const tiendas = ['T1', 'T2', 'T3'];
+  B.innerHTML = `<summary style="cursor:pointer"><b>📦 Validado para las tiendas, pendiente de que lo confirmen</b> · ${n} reposiciones <span class="muted">(si no tenías algo o la cantidad, corrígelo aquí antes de que llegue)</span></summary>
+    ${tiendas.map(t => { const ps = L.filter(p => p.tienda === t && p.id); const err = L.find(p => p.tienda === t && p.error);
+      return `<h4 style="margin:10px 0 4px">${escH(TR_N[t])} <small class="muted">(${ps.length})</small></h4>${err ? `<p class="err">${escH(err.error)}</p>` : ''}
+      ${ps.length ? ps.map(p => `<div class="card" style="padding:8px 10px;margin:6px 0" data-p="${p.id}" data-t="${t}">
+        <div style="display:flex;justify-content:space-between;gap:6px;flex-wrap:wrap"><div><b>${escH(p.ref)}</b> · <small class="muted">validado ${p.fecha ? new Date(p.fecha.replace(' ', 'T') + ':00Z').toLocaleString('es-ES', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : ''}</small>${p.corregido ? ' <span class="bdg b-warn">corregido</span>' : ''}</div>
+          ${p.editable ? `<div><button class="ac-go" data-g="${p.id}">💾 Guardar cambios</button> <button class="lnk del" data-x="${p.id}">🗑 no se envía nada</button></div>` : '<small class="muted">Logipaper: se corrige en Odoo, en el albarán a Logipaper</small>'}</div>
+        <table class="co-t" style="margin-top:4px"><tbody>${p.lineas.map(l => `<tr><td>${escH(l.articulo)}</td><td style="width:150px;text-align:right">${p.editable
+          ? `<input type="number" min="0" step="any" value="${+l.enviado}" data-prod="${l.product_id}" data-orig="${+l.enviado}" style="width:70px"> <button class="lnk del" data-q0="${l.product_id}" title="Quitar">✕</button>`
+          : `<b>${trQ(l.enviado)}</b>`}</td></tr>`).join('')}</tbody></table></div>`).join('') : '<p class="muted" style="margin:0">Nada pendiente.</p>'}`; }).join('')}`;
+  B.open = abierto;
+  B.querySelectorAll('[data-q0]').forEach(x => x.onclick = () => { const i = x.parentElement.querySelector('input'); i.value = 0; i.style.background = '#ffe4e4'; });
+  B.querySelectorAll('input[data-prod]').forEach(i => i.oninput = () => i.style.background = (+i.value !== +i.dataset.orig) ? '#fff3c4' : '');
+  const guardar = async (card, todo0) => {
+    const cant = {}; card.querySelectorAll('input[data-prod]').forEach(i => { const q = todo0 ? 0 : +i.value; if (q !== +i.dataset.orig) cant[i.dataset.prod] = q; });
+    if (!Object.keys(cant).length) return alertBox('No has cambiado nada');
+    const txt = [...card.querySelectorAll('input[data-prod]')].filter(i => cant[i.dataset.prod] !== undefined).map(i => `• ${i.closest('tr').firstChild.textContent}: ${i.dataset.orig} → ${cant[i.dataset.prod]}`).join('\n');
+    if (!confirm(`¿Corregir lo que se manda a ${TR_N[card.dataset.t]}?\n${txt}\n\nLo que no se manda vuelve al stock del almacén y la tienda verá la cantidad corregida.`)) return;
+    try { const r = await jpost('/api/tienda/preparados/corregir', { t: card.dataset.t, picking_id: +card.dataset.p, cantidades: cant });
+      alertBox(`Corregido (${r.cambios} artículo/s)` + (r.ajuste.length ? ` · ajuste ${r.ajuste.join(', ')}` : '')); B.open = true; trPrepBox(); }
+    catch (e) { alertBox(e.message); } };
+  B.querySelectorAll('[data-g]').forEach(b => b.onclick = () => guardar(b.closest('[data-p]'), false));
+  B.querySelectorAll('[data-x]').forEach(b => b.onclick = () => guardar(b.closest('[data-p]'), true));
 }
