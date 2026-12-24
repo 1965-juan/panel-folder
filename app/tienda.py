@@ -636,7 +636,18 @@ def setup(app, *, odoo, current_user, scope, guard, odoo_url, tienda_de, data_di
         for m in mv:
             if (m.get("quantity") or 0) > 0:
                 por.setdefault(m["picking_id"][0], []).append({"move_id": m["id"], "product_id": m["product_id"][0], "articulo": m["product_id"][1], "enviado": m["quantity"]})
-        return [{"id": p["id"], "ref": p["name"], "fecha": (p.get("date_done") or "")[:16], "lineas": por.get(p["id"], [])} for p in pks if por.get(p["id"])]
+        cor = correcciones([p["id"] for p in pks])   # lo que el almacén ya ha corregido (no se envía / se envía de más)
+        for pid, cs in cor.items():
+            ls = por.setdefault(pid, [])
+            for prod, (d, art) in cs.items():
+                l = next((x for x in ls if x["product_id"] == prod), None)
+                if l:
+                    l["enviado"] = round(l["enviado"] + d, 4)
+                elif d > 0:
+                    ls.append({"move_id": -prod, "product_id": prod, "articulo": art, "enviado": d})
+            por[pid] = [x for x in ls if x["enviado"] > 0]
+        return [{"id": p["id"], "ref": p["name"], "fecha": (p.get("date_done") or "")[:16], "lineas": por.get(p["id"], []),
+                 "corregido": bool(cor.get(p["id"]))} for p in pks if por.get(p["id"])]
 
     @app.get("/api/tienda/recepciones")
     def recepciones(request: Request, t: str = ""):
