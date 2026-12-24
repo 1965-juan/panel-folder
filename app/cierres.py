@@ -62,7 +62,11 @@ def setup(app, *, odoo, current_user, guard, es_admin):
                 movs = []
                 try:
                     for m in odoo.search_read("account.bank.statement.line", [("pos_session_id", "=", s["id"])], ["amount", "payment_ref", "date"], [emp], limit=200):
-                        movs.append({"importe": round(m["amount"], 2), "motivo": m.get("payment_ref") or ""})
+                        ref = m.get("payment_ref") or ""
+                        for marca in ("-salida-", "-entrada-", "-out-", "-in-"):   # solo entradas/salidas de efectivo, no el apunte de ventas
+                            if marca in ref:
+                                movs.append({"importe": round(m["amount"], 2), "motivo": ref.split(marca, 1)[1] or ("Retirada" if m["amount"] < 0 else "Entrada")})
+                                break
                 except Exception:
                     pass
                 abierta = s["state"] != "closed"
