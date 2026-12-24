@@ -3403,6 +3403,8 @@ from . import comprobar as _comp  # noqa: E402
 _comp.setup(app, odoo=odoo, current_user=current_user, guard=guard, data_dir=DATA, es_admin=es_admin, tienda_de=tienda_de, nombre_usuario=nombre_usuario)
 from . import remesas as _rem  # noqa: E402
 _rem.setup(app, odoo=odoo, current_user=current_user, guard=guard, data_dir=DATA, es_admin=es_admin, modulos_de=modulos_de, nombre_usuario=nombre_usuario)
+from . import ords as _ords  # noqa: E402
+_ords.setup(app, odoo=odoo, current_user=current_user, guard=guard, es_admin=es_admin, data_dir=DATA)
 from . import comercial as _com  # noqa: E402
 _com.setup(app, odoo=odoo, current_user=current_user, guard=guard, es_admin=es_admin)
 from . import face as _face  # noqa: E402

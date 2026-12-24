@@ -13,7 +13,7 @@ async function sgBadge() {
 async function sgOpen(recalcular) {
   clearTimeout(SG_TM);
   try { SG = await api('/api/seg?dias=' + (SG_DIAS || 7) + (recalcular ? '&recalcular=1' : '')); } catch (e) { $('#sg-l').innerHTML = `<p class="err">${escH(e.message)}</p>`; return; }
-  sgEstado(); sgFiltros(); sgTabs(); sgLista(); sgBadge();
+  sgEstado(); sgFiltros(); sgTabs(); sgLista(); sgBadge(); if (typeof ADMIN !== 'undefined' && ADMIN) ordBox();
   if (!SG.cuentas.length && $('#sg-ctas').hidden) { $('#sg-ctas').hidden = false; sgCuentas(); }
   if ((SG.calculando || SG.lectura.leyendo) && !$('#v-sg').hidden) SG_TM = setTimeout(() => sgOpen(), 6000);
 }
@@ -273,3 +273,27 @@ $('#sg-cf').onsubmit = async e => {
     $('#sg-cp').value = ''; $('#sg-cm').value = ''; $('#sg-cs').value = ''; await sgCuentas(); sgOpen(); }
   catch (er) { r.textContent = '❌ ' + er.message; r.className = 'err-t'; $('#sg-cp').value = ''; }
 };
+
+// ── 📎 ORD que mandan los clientes: se busca su pedido y se pone sola; si hay dudas se elige aquí ──
+async function ordBox(revisar) {
+  const v = $('#v-sg'); if (!v) return;
+  let B = $('#ord-box');
+  if (!B) { B = document.createElement('details'); B.id = 'ord-box'; B.style.cssText = 'margin:0 0 10px;padding:10px 12px;border-radius:12px;background:#fff8e6;border-left:5px solid #f39200'; v.insertBefore(B, v.firstChild); }
+  let D; try { D = await api('/api/ords' + (revisar ? '?revisar_ya=1' : '')); } catch (e) { B.hidden = true; return; }
+  const L = D.ords.filter(o => o.estado !== 'descartada'), dud = L.filter(o => o.estado === 'dudas'), ok = L.filter(o => o.estado === 'puesta');
+  const abierto = B.open || !!dud.length;
+  B.hidden = false;
+  B.innerHTML = `<summary style="cursor:pointer"><b>📎 ORD recibidas por correo</b> · ${ok.length} puestas solas${dud.length ? ` · <b style="color:#b45309">${dud.length} por decidir</b>` : ''} <span class="muted">(últimos 30 días)</span>
+      <button class="lnk" id="ord-rev" style="margin-left:8px">🔄 revisar ahora</button></summary>
+    ${dud.length ? `<h4 style="margin:8px 0 4px">Por decidir</h4>${dud.map(o => `<div class="card" style="padding:8px 10px;margin:6px 0">
+      <b>${escH(o.ord)}</b> · <small>${escH(o.de || '')} · ${escH(o.asunto || '')}</small><br><small class="muted">${escH(o.nota || '')}</small>
+      <div style="margin-top:4px">${(o.cand || []).map(c => `<button class="btn" style="margin:2px" data-h="${escH(o.hist_id)}" data-o="${c.id}" title="${escH((c.por || []).join(', '))}">Poner en <b>${escH(c.pedido)}</b> · ${eur(c.importe)} · ${c.fecha.split('-').reverse().join('/')}${c.por && c.por.length ? ' ✓' : ''}</button>`).join('')}
+        <button class="lnk" data-x="${escH(o.hist_id)}">no es de ningún pedido</button></div></div>`).join('')}` : ''}
+    ${ok.length ? `<h4 style="margin:10px 0 4px">Puestas</h4><table class="co-t"><tbody>${ok.map(o => `<tr><td><b>${escH(o.ord)}</b></td><td>→ <b>${escH(o.pedido)}</b></td><td><small>${escH(o.de || '')}</small></td><td><small class="muted">${escH(o.nota || '')} · ${escH(o.usuario || '')}</small></td></tr>`).join('')}</tbody></table>` : ''}
+    ${!L.length ? '<p class="muted">Todavía no ha llegado ninguna ORD.</p>' : ''}`;
+  B.open = abierto;
+  $('#ord-rev').onclick = e => { e.preventDefault(); B.open = true; ordBox(true); };
+  B.querySelectorAll('[data-o]').forEach(b => b.onclick = async () => { b.disabled = true;
+    try { const r = await jpost('/api/ords/poner', { hist_id: b.dataset.h, order_id: +b.dataset.o }); alertBox(`ORD puesta en ${r.pedido}` + (r.facturas.length ? ` y en la factura ${r.facturas.join(', ')}` : '')); ordBox(); } catch (e) { alertBox(e.message); b.disabled = false; } });
+  B.querySelectorAll('[data-x]').forEach(b => b.onclick = async () => { try { await jpost('/api/ords/descartar', { hist_id: b.dataset.x }); ordBox(); } catch (e) { alertBox(e.message); } });
+}
