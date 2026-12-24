@@ -54,7 +54,7 @@ def setup(app, *, odoo, current_user, guard, es_admin):
         def run():
             loc = SITIOS[sitio][0]
             emp = 4 if sitio == "T3" else 1
-            qs = odoo.search_read("stock.quant", [("location_id", "=", loc), ("quantity", "<", 0)], ["quantity", "product_id"], EMPRESAS, limit=5000)
+            qs = odoo.search_read("stock.quant", [("location_id", "=", loc), ("quantity", "<", 0), ("product_id.is_storable", "=", True)], ["quantity", "product_id"], EMPRESAS, limit=5000)
             pids = list(dict.fromkeys(x["product_id"][0] for x in qs))
             if not pids:
                 return {"sitio": sitio, "nombre": SITIOS[sitio][1], "lineas": []}
@@ -103,6 +103,9 @@ def setup(app, *, odoo, current_user, guard, es_admin):
                 n = odoo.call("stock.quant", "create", [emp], vals_list=[{"product_id": pid, "location_id": loc, "inventory_quantity": real}])
                 ids = [n[0] if isinstance(n, list) else n]
             odoo.call("stock.quant", "action_apply_inventory", [emp], ids=ids)
+            ahora = sum(x["quantity"] for x in odoo.search_read("stock.quant", [("product_id", "=", pid), ("location_id", "=", loc)], ["quantity"], [emp]))
+            if abs(ahora - real) > 1e-6:
+                raise HTTPException(400, f"Odoo no ha cambiado el stock (sigue en {ahora:g}): revisa el artículo en Odoo")
             return {"ok": True, "antes": antes, "ahora": real}
         return guard(run)
 
@@ -114,7 +117,7 @@ def setup(app, *, odoo, current_user, guard, es_admin):
             stock = {}
             for k, (loc, nom) in SITIOS.items():
                 emp = 4 if k == "T3" else 1
-                qs = odoo.search_read("stock.quant", [("location_id", "=", loc), ("quantity", "!=", 0)], ["quantity", "product_id"], EMPRESAS, limit=50000)
+                qs = odoo.search_read("stock.quant", [("location_id", "=", loc), ("quantity", "!=", 0), ("product_id.is_storable", "=", True)], ["quantity", "product_id"], EMPRESAS, limit=50000)
                 coste = costes([x["product_id"][0] for x in qs], emp)
                 pos_ = [x for x in qs if x["quantity"] > 0]
                 neg = [x for x in qs if x["quantity"] < 0]

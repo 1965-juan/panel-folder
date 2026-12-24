@@ -295,7 +295,7 @@ def setup(app, *, odoo, current_user, guard, es_admin, data_dir):
             if cache_gim.get("t", 0) > time.time() - 1800:
                 return {"ids": cache_gim["ids"]}
             nombres = ("nealis", "fobesa", "facsa", "fomento urbano", "genera facility", "obremo", "inturex", "intelier", "aguas de benic", "gimeno",
-                       "aguas canalizadas", "aigua sa figuereta", "ad levante")
+                       "aguas canalizadas", "aigua sa figuereta")
             dom = ["|", ("category_id.name", "ilike", "e-Factura Gimeno"), ("email", "ilike", "nealis.com")]
             ps = odoo.search_read("res.partner", dom, ["commercial_partner_id"], T, limit=3000)
             for n in nombres:

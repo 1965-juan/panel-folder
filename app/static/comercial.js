@@ -40,23 +40,34 @@ async function cmNegativos(sitio) {
   const tienda = sitio !== 'AC';
   W.innerHTML = `<div class="card" style="padding:12px;margin-top:12px;border-left:4px solid #b00020">
     <div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;align-items:center"><h3 style="margin:0">⚠️ En negativo en ${escH(D.nombre)} (${D.lineas.length})</h3>
-      <div>${tienda ? '<button class="ac-go" id="cmn-rec">🔍 Pedir a las tiendas que recuenten los marcados</button> ' : ''}<button class="lnk" id="cmn-x">✕ cerrar</button></div></div>
-    <p class="muted" style="margin:4px 0 8px">Escribe el stock real y pulsa <b>Regularizar</b> (vacío = 0)${tienda ? ', o marca los artículos y pide a las 3 tiendas que los cuenten: lo veréis en el Panel AC → Revisión de stock y desde ahí se pone el stock real' : ''}.</p>
-    <div style="overflow:auto"><table class="co-t"><thead><tr>${tienda ? '<th><input type="checkbox" id="cmn-all"></th>' : ''}<th>Artículo</th>${sitios.map(x => `<th class="num">${CM_TN[x]}</th>`).join('')}<th class="num">Coste</th><th>Stock real</th><th></th></tr></thead>
-    <tbody>${D.lineas.map(l => `<tr data-p="${l.product_id}">${tienda ? `<td>${l.recontando ? '⏳' : `<input type="checkbox" class="cmn-c">`}</td>` : ''}
+      <div><button class="ac-go" id="cmn-regm">✔️ Regularizar los marcados</button> ${tienda ? '<button class="btn" id="cmn-rec">🔍 Pedir a las tiendas que recuenten los marcados</button> ' : ''}<button class="lnk" id="cmn-x">✕ cerrar</button></div></div>
+    <p class="muted" style="margin:4px 0 8px">Marca los artículos, escribe el stock real (vacío = 0) y pulsa <b>Regularizar los marcados</b>${tienda ? ', o marca los artículos y pide a las 3 tiendas que los cuenten: lo veréis en el Panel AC → Revisión de stock y desde ahí se pone el stock real' : ''}.</p>
+    <div style="overflow:auto"><table class="co-t"><thead><tr><th><input type="checkbox" id="cmn-all"></th><th>Artículo</th>${sitios.map(x => `<th class="num">${CM_TN[x]}</th>`).join('')}<th class="num">Coste</th><th>Stock real</th><th></th></tr></thead>
+    <tbody>${D.lineas.map(l => `<tr data-p="${l.product_id}"><td>${l.recontando ? '⏳' : `<input type="checkbox" class="cmn-c">`}</td>
       <td>${escH(l.nombre)}${l.recontando ? ' <small class="bdg b-warn">recontando</small>' : ''}</td>
       ${sitios.map(x => { const q = (l.stock || {})[x] || 0; return `<td class="num" style="${x === sitio ? 'font-weight:700;color:#b00020' : q < 0 ? 'color:#b00020' : ''}">${cmQ(q)}</td>`; }).join('')}
       <td class="num">${eur(l.coste)}</td><td><input type="number" min="0" step="any" placeholder="0" style="width:70px" class="cmn-q"></td>
       <td><button class="btn" data-reg="${l.product_id}">Regularizar</button></td></tr>`).join('') || `<tr><td colspan="9" class="muted">Ya no hay nada en negativo.</td></tr>`}</tbody></table></div></div>`;
   $('#cmn-x').onclick = () => W.innerHTML = '';
   W.querySelectorAll('[data-reg]').forEach(b => b.onclick = async () => {
-    const tr = b.closest('tr'), q = tr.querySelector('.cmn-q').value || 0, n = tr.children[tienda ? 1 : 0].textContent.trim();
+    const tr = b.closest('tr'), q = tr.querySelector('.cmn-q').value || 0, n = tr.children[1].textContent.trim();
     if (!confirm(`¿Poner ${q} unidades de «${n}» en ${D.nombre}? Se ajusta el stock en Odoo.`)) return;
     b.disabled = true;
     try { await jpost('/api/comercial/regularizar', { sitio, product_id: +b.dataset.reg, cantidad: q }); tr.style.opacity = .4; b.textContent = '✓ hecho'; }
     catch (e) { alertBox(e.message); b.disabled = false; } });
+  $('#cmn-all').onchange = e => W.querySelectorAll('.cmn-c').forEach(c => c.checked = e.target.checked);
+  W.querySelectorAll('.cmn-q').forEach(i => i.oninput = () => { const c = i.closest('tr').querySelector('.cmn-c'); if (c) c.checked = true; });
+  $('#cmn-regm').onclick = async () => {
+    const trs = [...W.querySelectorAll('.cmn-c:checked')].map(c => c.closest('tr')).filter(tr => tr.style.opacity !== '0.4');
+    if (!trs.length) return alertBox('Marca los artículos que quieres regularizar');
+    if (!confirm(`¿Regularizar ${trs.length} artículo(s) en ${D.nombre}? Los que estén vacíos se ponen a 0.`)) return;
+    let ok = 0, mal = [];
+    for (const tr of trs) { const b = tr.querySelector('[data-reg]');
+      try { await jpost('/api/comercial/regularizar', { sitio, product_id: +tr.dataset.p, cantidad: tr.querySelector('.cmn-q').value || 0 }); tr.style.opacity = .4; b.textContent = '✓ hecho'; b.disabled = true; ok++; }
+      catch (e) { mal.push(tr.children[1].textContent.trim() + ': ' + e.message); } }
+    alertBox(`✅ ${ok} regularizado(s)` + (mal.length ? `\n⚠️ ${mal.join('\n')}` : ''));
+  };
   if (tienda) {
-    $('#cmn-all').onchange = e => W.querySelectorAll('.cmn-c').forEach(c => c.checked = e.target.checked);
     $('#cmn-rec').onclick = async () => {
       const ls = [...W.querySelectorAll('.cmn-c:checked')].map(c => { const tr = c.closest('tr'); const l = D.lineas.find(x => x.product_id === +tr.dataset.p);
         return { product_id: l.product_id, nombre: l.nombre, codigo: l.codigo, origen: 'Negativos ' + D.nombre, stock: { 34: l.stock.T1 || 0, 40: l.stock.T2 || 0, 46: l.stock.T3 || 0 } }; });
