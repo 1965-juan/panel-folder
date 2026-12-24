@@ -909,7 +909,7 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard, es_admin):
                     for l in cs or []:
                         m_ = re.search(rb'"?([^"]*)"?\s*$', l or b"")
                         if m_ and b"\\Noselect" not in (l or b""):
-                            nombres.append(m_.group(1).decode(errors="replace"))
+                            nombres.append(m_.group(1).decode(errors="replace").strip())
                     for n in [carpeta] + [x for x in nombres if x != carpeta]:
                         try:
                             if M.select(f'"{n}"', readonly=True)[0] != "OK":
