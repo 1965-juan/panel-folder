@@ -196,7 +196,7 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard, es_admin):
         n = 0
         for i in range(0, len(uids), 40):
             trozo = uids[i:i + 40]
-            typ, data = M.uid("fetch", ",".join(map(str, trozo)), "(UID BODY.PEEK[HEADER] BODY.PEEK[TEXT]<0.12000>)")
+            typ, data = M.uid("fetch", ",".join(map(str, trozo)), "(UID BODYSTRUCTURE BODY.PEEK[HEADER] BODY.PEEK[TEXT]<0.12000>)")
             lista_m, cur = [], None
             for x in data or []:
                 pre = (x[0] if isinstance(x, tuple) else x) or b""
@@ -206,6 +206,7 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard, es_admin):
                     lista_m.append(cur)
                 if cur is None:
                     continue
+                cur["pre"] = cur.get("pre", "") + " " + pre   # aquí viene el BODYSTRUCTURE (nombres de todos los adjuntos)
                 mu = re.search(r"UID (\d+)", pre)
                 if mu:
                     cur["uid"] = int(mu.group(1))
@@ -219,6 +220,11 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard, es_admin):
                 try:
                     msg = email.message_from_bytes((p.get("h") or b"") + (p.get("t") or b""))
                     texto, adj = texto_de(msg)
+                    # el texto se lee recortado: los adjuntos que van detrás (p. ej. el PDF del pedido) se sacan del BODYSTRUCTURE
+                    nb = [dec(n) for n in re.findall(r'"(?:FILENAME|NAME)" "([^"]+)"', p.get("pre") or "", re.I)]
+                    nb = list(dict.fromkeys(nb))
+                    if len(nb) > len(adj):
+                        adj = nb
                     try:
                         ts = parsedate_to_datetime(msg.get("Date")).timestamp()
                     except Exception:
@@ -944,7 +950,13 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard, es_admin):
         for part in msg.walk():
             partes.append({"tipo": part.get_content_type(), "nombre": dec(part.get_filename()) or "", "disp": part.get_content_disposition() or "",
                            "multi": part.is_multipart(), "bytes": 0 if part.is_multipart() else len(part.get_payload(decode=True) or b"")})
-        return {"carpeta": DONDE.get(mid) or mid.rsplit("|", 3)[1], "partes": partes}
+        adj = [dec(pt.get_filename()) or "adjunto" for pt in msg.walk() if not pt.is_multipart() and (pt.get_filename() or pt.get_content_disposition() == "attachment")]
+        try:   # de paso se corrige la lista de adjuntos guardada (se leyó recortada)
+            with lock, con() as c:
+                c.execute("UPDATE hist SET adjuntos=? WHERE id=?", (json.dumps(adj, ensure_ascii=False), mid))
+        except Exception:
+            pass
+        return {"carpeta": DONDE.get(mid) or mid.rsplit("|", 3)[1], "partes": partes, "adjuntos": adj}
 
     @app.get("/api/seg/adjunto")
     def seg_adjunto(mid: str, i: int, request: Request):
