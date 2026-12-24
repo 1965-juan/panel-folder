@@ -35,10 +35,15 @@ def setup(app, *, odoo, current_user, guard, data_dir, es_admin, tienda_de, nomb
         return c
 
     def puede_pedir(u):
-        return bool(es_admin(u) or u in ("compras", "almacen"))
+        return bool(es_admin(u) or u in ("compras", "almacen", "comercial", "marta"))
 
     def puede_validar(u):
-        return bool(es_admin(u) or u == "almacen")
+        return bool(es_admin(u) or u in ("almacen", "comercial", "marta"))
+
+    def abiertas():
+        with con() as c:
+            return {r["product_id"] for r in c.execute("SELECT product_id FROM rev WHERE estado IN ('contando','por_validar')")}
+    app.state.comprobar_abiertas = abiertas
 
     def mi_tienda(u):
         t = tienda_de(u)

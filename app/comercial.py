@@ -30,6 +30,82 @@ def setup(app, *, odoo, current_user, guard, es_admin):
         n = (nombre or "").lower()
         return "AC" if "almac" in n else "T1" if "1" in n else "T2" if "2" in n else "T3"
 
+    def costes(pids, emp):
+        """Coste de cada artículo en esa empresa (el stock se valora a coste)."""
+        out, pids = {}, list(dict.fromkeys(pids))
+        for i in range(0, len(pids), 2000):
+            for p in odoo.search_read("product.product", [("id", "in", pids[i:i + 2000])], ["standard_price"], [emp], limit=2000):
+                out[p["id"]] = p.get("standard_price") or 0
+        return out
+
+    def solo_comercial(request):
+        u = current_user(request)
+        if not (es_admin(u) or u in ("comercial", "marta")):
+            raise HTTPException(403, "Esto lo llevan comercial y administración")
+        return u
+
+    @app.get("/api/comercial/negativos")
+    def negativos(request: Request, sitio: str):
+        """Artículos en negativo en un almacén/tienda, con el stock de los demás sitios y si ya se está recontando."""
+        solo_comercial(request)
+        if sitio not in SITIOS:
+            raise HTTPException(400, "Sitio no válido")
+
+        def run():
+            loc = SITIOS[sitio][0]
+            emp = 4 if sitio == "T3" else 1
+            qs = odoo.search_read("stock.quant", [("location_id", "=", loc), ("quantity", "<", 0)], ["quantity", "product_id"], EMPRESAS, limit=5000)
+            pids = list(dict.fromkeys(x["product_id"][0] for x in qs))
+            if not pids:
+                return {"sitio": sitio, "nombre": SITIOS[sitio][1], "lineas": []}
+            prods = {p["id"]: p for p in odoo.search_read("product.product", [("id", "in", pids)], ["display_name", "default_code", "barcode", "standard_price"], [emp], limit=5000)}
+            otros = {}
+            for x in odoo.search_read("stock.quant", [("product_id", "in", pids), ("location_id", "in", [v[0] for v in SITIOS.values()])], ["product_id", "location_id", "quantity"],
+                                      EMPRESAS, limit=20000):
+                k = next((k for k, v in SITIOS.items() if v[0] == x["location_id"][0]), None)
+                if k:
+                    d = otros.setdefault(x["product_id"][0], {})
+                    d[k] = round(d.get(k, 0) + x["quantity"], 2)
+            rev = getattr(app.state, "comprobar_abiertas", lambda: set())()
+            lin = []
+            for pid in pids:
+                p = prods.get(pid, {})
+                q = round(sum(x["quantity"] for x in qs if x["product_id"][0] == pid), 2)
+                lin.append({"product_id": pid, "nombre": p.get("display_name") or "", "codigo": p.get("default_code") or p.get("barcode") or "", "cantidad": q,
+                            "coste": p.get("standard_price") or 0, "stock": otros.get(pid, {}), "recontando": pid in rev})
+            lin.sort(key=lambda x: x["cantidad"])
+            return {"sitio": sitio, "nombre": SITIOS[sitio][1], "lineas": lin}
+        return guard(run)
+
+    @app.post("/api/comercial/regularizar")
+    async def regularizar(request: Request):
+        """{sitio, product_id, cantidad}: pone el stock real de un artículo en un almacén/tienda (ajuste de inventario en Odoo)."""
+        u = solo_comercial(request)
+        b = await request.json()
+        sitio = b.get("sitio")
+        if sitio not in SITIOS:
+            raise HTTPException(400, "Sitio no válido")
+        pid = int(b.get("product_id") or 0)
+        real = float(str(b.get("cantidad") if b.get("cantidad") not in (None, "") else 0).replace(",", "."))
+        if real < 0:
+            raise HTTPException(400, "El stock real no puede ser negativo")
+
+        def run():
+            loc = SITIOS[sitio][0]
+            emp = 4 if sitio == "T3" else 1
+            qs = odoo.search_read("stock.quant", [("product_id", "=", pid), ("location_id", "=", loc)], ["quantity"], [emp])
+            antes = sum(x["quantity"] for x in qs)
+            if qs:
+                for i, q in enumerate(qs):
+                    odoo.call("stock.quant", "write", [emp], ids=[q["id"]], vals={"inventory_quantity": real if i == 0 else 0})
+                ids = [q["id"] for q in qs]
+            else:
+                n = odoo.call("stock.quant", "create", [emp], vals_list=[{"product_id": pid, "location_id": loc, "inventory_quantity": real}])
+                ids = [n[0] if isinstance(n, list) else n]
+            odoo.call("stock.quant", "action_apply_inventory", [emp], ids=ids)
+            return {"ok": True, "antes": antes, "ahora": real}
+        return guard(run)
+
     @app.get("/api/comercial/resumen")
     def resumen(request: Request):
         permiso(request)
@@ -37,10 +113,15 @@ def setup(app, *, odoo, current_user, guard, es_admin):
         def run():
             stock = {}
             for k, (loc, nom) in SITIOS.items():
-                qs = odoo.search_read("stock.quant", [("location_id", "=", loc), ("quantity", "!=", 0)], ["quantity"], EMPRESAS, limit=50000)
-                pos_ = [x["quantity"] for x in qs if x["quantity"] > 0]
-                g = [{"quantity": sum(pos_)}]; n = len(pos_); neg = sum(1 for x in qs if x["quantity"] < 0)
-                stock[k] = {"nombre": nom, "unidades": round((g[0] if g else {}).get("quantity") or 0), "articulos": n, "negativos": neg}
+                emp = 4 if k == "T3" else 1
+                qs = odoo.search_read("stock.quant", [("location_id", "=", loc), ("quantity", "!=", 0)], ["quantity", "product_id"], EMPRESAS, limit=50000)
+                coste = costes([x["product_id"][0] for x in qs], emp)
+                pos_ = [x for x in qs if x["quantity"] > 0]
+                neg = [x for x in qs if x["quantity"] < 0]
+                stock[k] = {"nombre": nom, "unidades": round(sum(x["quantity"] for x in pos_)), "articulos": len(pos_), "negativos": len(neg),
+                            "valor": round(sum(x["quantity"] * coste.get(x["product_id"][0], 0) for x in pos_), 2),
+                            "valor_neg": round(sum(x["quantity"] * coste.get(x["product_id"][0], 0) for x in neg), 2),
+                            "sin_coste": sum(1 for x in pos_ if not coste.get(x["product_id"][0]))}
             cajas = []
             for c in configs():
                 ss = odoo.search_read("pos.session", [("config_id", "=", c["id"]), ("state", "in", ["opened", "closing_control", "closed"])], ["name", "state", "start_at", "stop_at", "cash_register_balance_start",
