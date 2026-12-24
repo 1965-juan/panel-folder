@@ -895,6 +895,34 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard, es_admin):
             M.select(f'"{carpeta}"' if " " in carpeta else carpeta, readonly=True)
             typ, d = M.uid("fetch", uid, "(BODY.PEEK[])")
             raw = next((x[1] for x in d or [] if isinstance(x, tuple)), None)
+            if not raw:
+                # lo han movido de carpeta (archivado, otra carpeta en el móvil…): se busca por su Message-ID en todas las carpetas
+                try:
+                    with con() as c:
+                        r = c.execute("SELECT msgid FROM hist WHERE id=?", (mid,)).fetchone()
+                    msgid = (r["msgid"] if r else "") or ""
+                except Exception:
+                    msgid = ""
+                if msgid:
+                    typ, cs = M.list()
+                    nombres = []
+                    for l in cs or []:
+                        m_ = re.search(rb'"?([^"]*)"?\s*$', l or b"")
+                        if m_ and b"\\Noselect" not in (l or b""):
+                            nombres.append(m_.group(1).decode(errors="replace"))
+                    for n in [carpeta] + [x for x in nombres if x != carpeta]:
+                        try:
+                            if M.select(f'"{n}"', readonly=True)[0] != "OK":
+                                continue
+                            typ, ids = M.uid("search", None, "HEADER", "Message-ID", msgid.strip("<>"))
+                            u2 = (ids[0].split() if ids and ids[0] else [])
+                            if u2:
+                                typ, d = M.uid("fetch", u2[-1], "(BODY.PEEK[])")
+                                raw = next((x[1] for x in d or [] if isinstance(x, tuple)), None)
+                                if raw:
+                                    break
+                        except Exception:
+                            continue
         finally:
             try:
                 M.logout()
