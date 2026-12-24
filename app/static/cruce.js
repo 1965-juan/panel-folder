@@ -85,11 +85,13 @@ function crPinta() {
       <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:8px">${CR_BLOQUES.map(([k, n, c]) => `
         <button class="cr-b" data-b="${k}" style="text-align:left;border:2px solid ${CR_SEL === k ? c : '#e4e1da'};border-radius:10px;padding:10px;background:#fff;cursor:pointer">
           <div style="color:${c};font-weight:700">${n}</div><div style="font-size:20px;font-weight:700">${eur(r.totales[k])}</div><small class="muted">${r.bloques[k].length} facturas</small></button>`).join('')}</div>`;
-    const xs = r.bloques[CR_SEL] || [], env = ['no_subida', 'rechazada'].includes(CR_SEL);
+    const env = ['no_subida', 'rechazada'].includes(CR_SEL);
+    const tras = x => env && x.ultimo_envio && r.fecha && x.ultimo_envio.fecha > r.fecha;   // reenviada después del último cruce: a la espera
+    const xs = [...(r.bloques[CR_SEL] || [])].sort((a, b) => tras(a) - tras(b));
     const ue = x => x.ultimo_envio ? `${fdate(x.ultimo_envio.fecha)} ${x.ultimo_envio.fecha.slice(11, 16)}<br><small class="muted">${x.ultimo_envio.desde === 'panel' ? 'panel · ' + escH(x.ultimo_envio.quien || '') : 'desde Odoo'}</small>` : '<small class="muted">no consta</small>';
     h += `<table class="tbl" style="width:100%;margin-top:10px"><thead><tr><th>Factura</th><th>Cliente</th><th>Fecha</th><th>Vence</th><th>ORD</th><th>Estado en el portal</th>${env ? '<th>Último envío</th><th></th>' : ''}<th style="text-align:right">Pendiente</th></tr></thead><tbody>
-      ${xs.map(x => `<tr><td><a target="_blank" rel="noopener" href="${ODOO}/odoo/account.move/${x.move_id}">${escH(x.numero)}</a>${x.abono ? ' <small>(abono)</small>' : ''}</td><td>${escH(x.cliente)}${x.entrega ? `<br><small style="color:#4c1d70;font-weight:600">📍 ${escH(x.entrega)}</small>` : ''}</td>
-        <td>${fdate(x.fecha)}</td><td>${fdate(x.vence)}</td><td>${escH(x.ord || '—')}</td><td>${escH(x.motivo || x.estado_portal || 'No está en el portal')}</td>
+      ${xs.map(x => `<tr${tras(x) ? ' style="opacity:.55;background:#eef4ff"' : ''}><td><a target="_blank" rel="noopener" href="${ODOO}/odoo/account.move/${x.move_id}">${escH(x.numero)}</a>${x.abono ? ' <small>(abono)</small>' : ''}</td><td>${escH(x.cliente)}${x.entrega ? `<br><small style="color:#4c1d70;font-weight:600">📍 ${escH(x.entrega)}</small>` : ''}</td>
+        <td>${fdate(x.fecha)}</td><td>${fdate(x.vence)}</td><td>${escH(x.ord || '—')}</td><td>${tras(x) ? '<b style="color:#1a73e8">📨 Ya reenviada: saldrá de aquí cuando el próximo cruce la vea subida</b><br><small class="muted">antes: </small>' : ''}${escH(x.motivo || x.estado_portal || 'No está en el portal')}</td>
         ${env ? `<td>${ue(x)}</td><td><button class="btn ghost cr-re" data-id="${x.move_id}" data-n="${escH(x.numero)}">📤 Reenviar</button></td>` : ''}
         <td style="text-align:right">${eur(x.pendiente)}</td></tr>`).join('') || `<tr><td colspan="${env ? 9 : 7}" class="muted">Ninguna</td></tr>`}</tbody></table>
       ${env ? '<small class="muted">Al reenviar, cuando un cruce la encuentre subida en el portal desaparecerá de aquí.</small>' : ''}`;
