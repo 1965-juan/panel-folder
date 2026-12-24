@@ -40,11 +40,11 @@ ADMIN = "administrador"
 PERFILES = {
     ADMIN: {"empresas": ["*"], "modulos": None},
     # Mayte: ventas y clientes solo para consultar (facturado, pendiente, ORD), facturación, vencimientos, dashboard y cajas (solo ver), y Tareas para Juan
-    "contabilidad": {"empresas": ["*"], "modulos": ["ventas", "compras", "facturacion", "vencimientos", "dashboard", "tareas"], "solo_lectura": True},
+    "contabilidad": {"empresas": ["*"], "modulos": ["ventas", "compras", "facturacion", "vencimientos", "dashboard", "tareas", "cierres"], "solo_lectura": True},
     "almacen": {"empresas": ["DISTRIPLUS"], "modulos": ["ventas", "pedidos", "articulos", "ac", "compras", "tablero", "tienda", "etiquetas", "inventario", "correoalm", "tareas"], "sin_facturas": True},
     "compras": {"empresas": ["DISTRIPLUS", "LOGIPAPER"], "modulos": ["ventas", "pedidos", "articulos", "ac", "tablero"], "sin_facturas": True},
     # Marta (comercial): ventas de papelería (Distriplus y Logipaper), traspasos entre tiendas, inventario, estadísticas y tareas de Juan
-    "comercial": {"empresas": ["DISTRIPLUS", "LOGIPAPER"], "modulos": ["comercial", "ventas", "presupuestos", "pedidos", "articulos", "ac", "inventario", "tareas", "etiquetas"],
+    "comercial": {"empresas": ["DISTRIPLUS", "LOGIPAPER"], "modulos": ["comercial", "ventas", "presupuestos", "pedidos", "articulos", "ac", "inventario", "tareas", "etiquetas", "cierres"],
                   "nombre": "MARTA (COMERCIAL)"},
     "tienda1": {"empresas": ["DISTRIPLUS"], "modulos": ["tienda", "etiquetas", "inventario"], "tienda": "T1", "nombre": "TIENDA 1"},
     "tienda2": {"empresas": ["DISTRIPLUS"], "modulos": ["tienda", "etiquetas", "inventario"], "tienda": "T2", "nombre": "TIENDA 2"},
@@ -70,7 +70,7 @@ def sin_facturas(u):
 
 
 TODOS_MODULOS = ["ventas", "seguimiento", "web", "whatsapp", "presupuestos", "ac", "compras", "facturacion", "correo", "vencimientos", "etiquetas", "tablero", "tienda",
-                 "pedidos", "articulos", "inventario", "dashboard", "correoalm", "cuadre", "tareas", "comercial"]
+                 "pedidos", "articulos", "inventario", "dashboard", "correoalm", "cuadre", "tareas", "comercial", "cierres"]
 
 # Usuarios «solo lectura» (contabilidad): solo pueden escribir en lo suyo; en el resto del panel solo consultan.
 ESCRIBE_SOLO_LECTURA = ("/api/compras", "/api/facturar", "/api/entre_empresas", "/api/bancos", "/api/vencimientos", "/api/remesas",

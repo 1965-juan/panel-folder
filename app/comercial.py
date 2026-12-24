@@ -10,6 +10,8 @@ SITIOS = {"AC": (8, "Almacén central"), "T1": (34, "Tienda 1"), "T2": (40, "Tie
 
 
 def setup(app, *, odoo, current_user, guard, es_admin):
+    from . import cierres   # cierres de caja del día (Mayte y Marta)
+    cierres.setup(app, odoo=odoo, current_user=current_user, guard=guard, es_admin=es_admin)
     cache = {}
 
     def permiso(request):
