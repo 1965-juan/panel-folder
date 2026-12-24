@@ -81,6 +81,7 @@ def setup(app, *, odoo, current_user, guard, data_dir, es_admin, tienda_de, nomb
         if not puede_pedir(u):
             raise HTTPException(403, "Solo compras, almacén o administración")
         b = await request.json()
+        tiendas = [t for t in (b.get("tiendas") or TIENDAS_REV) if t in TIENDAS_REV] or TIENDAS_REV   # a qué tiendas se pide
         nuevos, ya = [], 0
         with lock, con() as c:
             for l in (b.get("lineas") or [])[:200]:
@@ -93,15 +94,15 @@ def setup(app, *, odoo, current_user, guard, data_dir, es_admin, tienda_de, nomb
                 rid = c.execute("INSERT INTO rev (product_id, nombre, codigo, origen, pedido_por, cuando) VALUES (?,?,?,?,?,?)",
                                 (pid, l.get("nombre") or "", l.get("codigo") or "", l.get("origen") or "", u, time.time())).lastrowid
                 st = l.get("stock") or {}
-                for t in TIENDAS_REV:
+                for t in tiendas:
                     c.execute("INSERT INTO cont (rev_id, tienda, stock_sis) VALUES (?,?,?)", (rid, t, float(st.get(str(LOC[t][0])) or 0)))
                 nuevos.append(l.get("nombre") or str(pid))
         if nuevos:
             lista = "\n".join("• " + n for n in nuevos[:15]) + ("\n…" if len(nuevos) > 15 else "")
-            for t in TIENDAS_REV:
+            for t in tiendas:
                 avisar(t, f"🔍 Revisión de stock: contad cuántas tenéis de verdad de {len(nuevos)} artículo{'s' if len(nuevos) > 1 else ''} "
                           f"y ponedlo en el panel (Mi tienda → Revisión de stock):\n{lista}")
-        return {"ok": True, "pedidas": len(nuevos), "ya_estaban": ya}
+        return {"ok": True, "pedidas": len(nuevos), "ya_estaban": ya, "tiendas": tiendas}
 
     @app.get("/api/comprobar/lista")
     def lista(request: Request):
