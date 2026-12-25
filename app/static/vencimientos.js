@@ -4,6 +4,11 @@ document.querySelectorAll('.ve-tabs button[data-t]').forEach(b => b.onclick = ()
 $('#ve-hasta').onchange = () => veOpen(); $('#ve-pag').onchange = () => veOpen(); $('#ve-sue').onchange = () => vePinta();
 const veFecha = d => { const x = new Date(); x.setDate(x.getDate() + d); return x.toISOString().slice(0, 10); };
 async function veOpen() {
+  const pv = VE_T === 'prevision';
+  ['#ve-hasta', '#ve-csv', '#ve-imp', '#ve-add'].forEach(x => { const e = $(x); if (e) e.hidden = pv; });
+  [$('#ve-pag'), $('#ve-sue')].forEach(e => { if (e) e.closest('label').hidden = pv; });
+  ['#ve-emp', '#ve-faltan', '#ve-k', '#ve-form'].forEach(x => { const e = $(x); if (e) e.hidden = pv; });
+  if (pv) return prevOpen();
   $('#ve-l').innerHTML = '<p class="muted">Cargando vencimientos…</p>';
   try { VE = await api(`/api/vencimientos?company=${company}&tipo=${VE_T}&hasta=${veFecha(+$('#ve-hasta').value)}&incluir_pagados=${$('#ve-pag').checked ? 1 : 0}`); }
   catch (e) { $('#ve-l').innerHTML = `<p class="err">${escH(e.message)}</p>`; return; }
@@ -124,3 +129,81 @@ $('#ve-csv').onclick = () => {
   a.download = `vencimientos_${VE_T}_${VE.hoy}.csv`; a.click();
 };
 $('#ve-imp').onclick = () => window.print();
+
+
+/* ---------- 📊 Previsión: cobros y pagos como un extracto del banco (debe / haber / saldo) ---------- */
+let PV = null, PV_F = { desde: '', hasta: '', emp: 'all', saldo: 0, ver: { remesa: true, contado: true, transferencia: true, otros: true, pago: true } };
+async function prevOpen() {
+  const L = $('#ve-l');
+  const hoy = new Date(); const iso = d => new Date(d - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+  if (!PV_F.desde) { PV_F.desde = iso(hoy); const h = new Date(hoy); h.setDate(h.getDate() + 60); PV_F.hasta = iso(h); }
+  L.innerHTML = '<p class="muted">Calculando la previsión…</p>';
+  try { PV = await api(`/api/prevision?company=${PV_F.emp}&desde=${PV_F.desde}&hasta=${PV_F.hasta}&saldo=${PV_F.saldo || 0}`); }
+  catch (e) { L.innerHTML = `<p class="err">${escH(e.message)}</p>`; return; }
+  prevPinta();
+}
+function prevPinta() {
+  const L = $('#ve-l'), R = PV.resumen, f = d => d ? d.slice(8, 10) + '/' + d.slice(5, 7) + '/' + d.slice(2, 4) : '';
+  const TN = { remesa: '🏦 Remesa (giro)', contado: '💵 Contado', transferencia: '💳 Transferencia', otros: '📄 Otros cobros', tarjeta: '💳 Tarjeta', pago: '💸 Pago' };
+  const ver = m => PV_F.ver[m.clase === 'pago' ? 'pago' : (m.tipo === 'tarjeta' ? 'otros' : m.tipo)] !== false;
+  // saldo recalculado con lo que se ve
+  let s = +PV_F.saldo || 0; const ms = PV.movs.filter(ver).map(m => { s = Math.round((s + m.haber - m.debe) * 100) / 100; return Object.assign({}, m, { saldo: s }); });
+  const minimo = Math.min(...ms.map(m => m.saldo), +PV_F.saldo || 0);
+  const fila = (m, i) => {
+    const v = m.v || {}, venc = v.vence && v.vence < PV.hoy;
+    const tercero = m.remesa ? `Remesa ${m.remesa.empresa_n} · ${m.remesa.items.length} recibos` : escH(v.tercero || '');
+    const conc = m.remesa ? '<small class="muted">giro fin de mes (remesa prevista)</small>' : `<small class="muted">${escH(v.concepto || '')}</small>`;
+    return `<tr data-i="${i}" style="${m.saldo < 0 ? 'background:#fff1f0' : ''}">
+      <td>${f(m.fecha)}${v.prevista && v.prevista !== v.vence ? ' <small title="fecha prevista de cobro">📅</small>' : ''}</td>
+      <td><small>${v.vence ? `<span style="${venc ? 'color:#b00020;font-weight:700' : ''}">${f(v.vence)}</span>` : ''}</small></td>
+      <td><small>${escH(m.remesa ? m.remesa.empresa_n : v.empresa_n || '')}</small></td>
+      <td><small>${TN[m.tipo] || m.tipo}</small></td>
+      <td>${m.remesa ? `<a href="#" class="pv-rem">${tercero}</a>` : `<a href="#" class="pv-det">${tercero}</a>`}${v.no_reclamar ? ' <small style="color:#6a1b9a;font-weight:700">🚫 NO RECLAMAR</small>' : ''}${v.reclamada ? ` <small style="color:#1a73e8">✉️ reclamada ${v.reclamada.veces}×</small>` : ''}<br>${conc}</td>
+      <td style="text-align:right;color:#b00020">${m.debe ? eur(m.debe) : ''}</td><td style="text-align:right;color:#1e8e3e">${m.haber ? eur(m.haber) : ''}</td>
+      <td style="text-align:right;font-weight:700;${m.saldo < 0 ? 'color:#b00020' : ''}">${eur(m.saldo)}</td></tr><tr class="pv-x" data-x="${i}" hidden><td colspan="8"></td></tr>`;
+  };
+  L.innerHTML = `<div class="card" style="padding:10px 12px;margin-bottom:10px;display:flex;gap:10px;flex-wrap:wrap;align-items:center">
+      <label>Desde <input type="date" id="pv-d" value="${PV_F.desde}"></label><label>Hasta <input type="date" id="pv-h" value="${PV_F.hasta}"></label>
+      <label>Empresa <select id="pv-e"><option value="all">Todas</option>${PV.empresas.map(e => `<option value="${e.id}" ${String(e.id) === String(PV_F.emp) ? 'selected' : ''}>${escH(e.nombre)}</option>`).join('')}</select></label>
+      <label title="Lo que hay en el banco al empezar (de momento a mano)">Saldo inicial <input type="number" step="0.01" id="pv-s" value="${PV_F.saldo || 0}" style="width:110px"></label>
+      <button class="ac-go" id="pv-go">Calcular</button>
+      <span style="display:flex;gap:8px;flex-wrap:wrap">${Object.entries({ remesa: '🏦 Remesas', contado: '💵 Contado', transferencia: '💳 Transferencias', otros: '📄 Otros', pago: '💸 Pagos' }).map(([k, n]) =>
+        `<label><input type="checkbox" class="pv-v" value="${k}" ${PV_F.ver[k] !== false ? 'checked' : ''}> ${n}</label>`).join('')}</span></div>
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px;margin-bottom:10px">
+      <div class="card" style="padding:10px 12px"><small class="muted">Cobros previstos</small><div style="font-size:22px;font-weight:700;color:#1e8e3e">${eur(R.cobros)}</div><small class="muted">🏦 ${eur(R.remesa)} · 💵 ${eur(R.contado)} · 💳 ${eur(R.transferencia)}</small></div>
+      <div class="card" style="padding:10px 12px"><small class="muted">Pagos previstos</small><div style="font-size:22px;font-weight:700;color:#b00020">${eur(R.pagos)}</div></div>
+      <div class="card" style="padding:10px 12px"><small class="muted">Saldo al final</small><div style="font-size:22px;font-weight:700">${eur(ms.length ? ms[ms.length - 1].saldo : +PV_F.saldo || 0)}</div></div>
+      <div class="card" style="padding:10px 12px;${minimo < 0 ? 'border:2px solid #b00020' : ''}"><small class="muted">Saldo más bajo</small><div style="font-size:22px;font-weight:700;${minimo < 0 ? 'color:#b00020' : ''}">${eur(minimo)}</div>${minimo < 0 ? `<small style="color:#b00020">⚠️ el ${f((ms.find(m => m.saldo === minimo) || {}).fecha)} hay que hacer un ingreso</small>` : ''}</div></div>
+    <div style="overflow:auto"><table class="tbl" style="width:100%"><thead><tr><th>Fecha</th><th>Vence</th><th>Empresa</th><th>Tipo</th><th>Cliente / proveedor</th><th style="text-align:right">Debe</th><th style="text-align:right">Haber</th><th style="text-align:right">Saldo</th></tr></thead>
+    <tbody>${ms.map(fila).join('') || '<tr><td colspan="8" class="muted">Nada en esas fechas</td></tr>'}</tbody></table></div>`;
+  $('#pv-go').onclick = () => { PV_F.desde = $('#pv-d').value; PV_F.hasta = $('#pv-h').value; PV_F.emp = $('#pv-e').value; PV_F.saldo = +$('#pv-s').value || 0; prevOpen(); };
+  $('#pv-s').onchange = () => { PV_F.saldo = +$('#pv-s').value || 0; prevPinta(); };
+  L.querySelectorAll('.pv-v').forEach(c => c.onchange = () => { PV_F.ver[c.value] = c.checked; prevPinta(); });
+  L.querySelectorAll('.pv-rem').forEach(a => a.onclick = e => { e.preventDefault(); const i = +a.closest('tr').dataset.i, x = L.querySelector(`[data-x="${i}"]`);
+    if (!x.hidden) { x.hidden = true; return; } x.hidden = false;
+    x.firstElementChild.innerHTML = `<table class="tbl" style="width:100%;margin:4px 0">${ms[i].remesa.items.map(v => `<tr><td>${f(v.vence)}</td><td>${escH(v.tercero)}</td><td><small>${escH(v.concepto)}</small></td><td style="text-align:right">${eur(v.importe)}</td></tr>`).join('')}</table>`; });
+  L.querySelectorAll('.pv-det').forEach(a => a.onclick = e => { e.preventDefault(); const i = +a.closest('tr').dataset.i; prevDetalle(ms[i], L.querySelector(`[data-x="${i}"]`)); });
+}
+function prevDetalle(m, x) {
+  if (!x.hidden) { x.hidden = true; return; }
+  x.hidden = false;
+  const v = m.v, cobro = m.clase === 'cobro' && v.origen === 'odoo';
+  x.firstElementChild.innerHTML = `<div style="padding:8px;background:#fafafa;border:1px solid #e4e1da;border-radius:8px;display:flex;gap:14px;flex-wrap:wrap;align-items:flex-start">
+    <div><b>${escH(v.concepto)}</b> · ${eur(v.importe)}<br><small class="muted">${escH(v.forma || '')}</small>${v.move_id ? `<br><a class="lnk" target="_blank" rel="noopener" href="${ODOO}/odoo/account.move/${v.move_id}">abrir en Odoo ↗</a>` : ''}</div>
+    ${v.aml_id ? `<div><small>Fecha prevista de ${cobro ? 'cobro' : 'pago'}</small><br><input type="date" class="pv-fp" value="${v.prevista || v.fecha}"> <button class="btn pv-fpg">Guardar</button></div>` : ''}
+    ${cobro ? `<div><small>Vencimiento (en Odoo)</small><br><input type="date" class="pv-vt" value="${v.vence}"> <button class="btn pv-vtg">Cambiar</button></div>
+      <div><label style="color:#6a1b9a"><input type="checkbox" class="pv-nr" ${v.no_reclamar ? 'checked' : ''}> 🚫 NO RECLAMAR a este cliente</label><br>
+        <button class="ac-go pv-rec" ${v.no_reclamar ? 'disabled' : ''} style="margin-top:4px">✉️ Reclamar el pago al cliente</button>${v.reclamada ? `<br><small class="muted">ya reclamada ${v.reclamada.veces} vez/veces, la última el ${new Date(v.reclamada.ultima * 1000).toLocaleDateString('es-ES')}</small>` : ''}</div>` : ''}
+    <div class="pv-tar" style="min-width:280px;flex:1"></div></div>`;
+  const B = x.firstElementChild;
+  if (typeof tareaRapida === 'function') tareaRapida(B.querySelector('.pv-tar'), `${v.tercero} · ${v.concepto} · ${eur(v.importe)} (vence ${v.vence ? v.vence.split('-').reverse().join('/') : ''}):\n`, '', v.move_id ? 'fac:' + v.move_id : '');
+  const fpg = B.querySelector('.pv-fpg'); if (fpg) fpg.onclick = async () => { try { await jpost(`/api/vencimientos/odoo/${v.aml_id}`, { nota: v.nota || '', fecha_prevista: B.querySelector('.pv-fp').value }); prevOpen(); } catch (e) { alertBox(e.message); } };
+  const vtg = B.querySelector('.pv-vtg'); if (vtg) vtg.onclick = async () => { const nf = B.querySelector('.pv-vt').value; if (!confirm(`¿Cambiar el vencimiento en Odoo al ${nf.split('-').reverse().join('/')}?`)) return;
+    try { await jpost('/api/prevision/vencimiento', { aml_id: v.aml_id, fecha: nf }); prevOpen(); } catch (e) { alertBox(e.message); } };
+  const nr = B.querySelector('.pv-nr'); if (nr) nr.onchange = async () => { try { await jpost('/api/prevision/no_reclamar', { partner_id: v.partner_id, valor: nr.checked }); prevOpen(); } catch (e) { alertBox(e.message); } };
+  const rc = B.querySelector('.pv-rec'); if (rc) rc.onclick = async () => {
+    if (!confirm(`¿Mandar a ${v.tercero} el correo de «no hemos recibido el pago» de la ${v.concepto.split(' · ')[0]} con la factura adjunta y la cuenta para transferir?`)) return;
+    rc.disabled = true;
+    try { const r = await jpost('/api/prevision/reclamar', { move_id: v.move_id }); alertBox(`✅ Reclamación enviada a ${r.email}` + (r.adjunto ? ' con la factura adjunta' : ' (sin PDF: no se ha podido generar)')); prevOpen(); }
+    catch (e) { alertBox(e.message); rc.disabled = false; } };
+}

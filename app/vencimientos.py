@@ -29,6 +29,8 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard):
         c.execute("""CREATE TABLE IF NOT EXISTS manuales (id INTEGER PRIMARY KEY AUTOINCREMENT, empresa INTEGER, tipo TEXT, concepto TEXT, tercero TEXT,
                      fecha TEXT, importe REAL, pagado INTEGER DEFAULT 0, nota TEXT, grupo TEXT, usuario TEXT, creado REAL)""")
         c.execute("CREATE TABLE IF NOT EXISTS marcas (aml_id INTEGER PRIMARY KEY, nota TEXT, fecha_prevista TEXT, usuario TEXT)")
+        c.execute("CREATE TABLE IF NOT EXISTS no_reclamar (partner_id INTEGER PRIMARY KEY, usuario TEXT, cuando REAL)")
+        c.execute("CREATE TABLE IF NOT EXISTS reclamos (id INTEGER PRIMARY KEY AUTOINCREMENT, move_id INTEGER, email TEXT, usuario TEXT, cuando REAL)")
         # avisos de proveedor que llegan por correo (facturas, recibos emitidos, listados de vencimientos)
         c.execute("""CREATE TABLE IF NOT EXISTS avisos (id INTEGER PRIMARY KEY AUTOINCREMENT, correo_id TEXT UNIQUE, recibido REAL, proveedor TEXT, empresa INTEGER,
                      tipo TEXT, vencimiento TEXT, importe REAL, forma TEXT, docs TEXT, asunto TEXT)""")
@@ -231,6 +233,7 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard):
                 mk = marcas.get(l["id"], {})
                 out.append({"id": f"o{l['id']}", "aml_id": l["id"], "origen": "odoo", "empresa": l["company_id"][0], "empresa_n": "",
                             "fecha": mk.get("fecha_prevista") or f, "vence": f, "tercero": (l.get("partner_id") or [0, "—"])[1],
+                            "partner_id": (l.get("partner_id") or [None])[0], "prevista": mk.get("fecha_prevista") or "",
                             "concepto": (m.get("name") or l["move_id"][1]) + (f" · {m['ref']}" if m.get("ref") else ""), "importe": round(imp, 2),
                             "move_id": l["move_id"][0], "tipo_doc": m.get("move_type"), "forma": (m.get("invoice_payment_term_id") or [0, ""])[1],
                             "nota": mk.get("nota") or "", "pagado": False})
@@ -328,3 +331,179 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard):
         with lock, con() as c:
             c.execute("INSERT OR REPLACE INTO marcas VALUES (?,?,?,?)", (aml_id, b.get("nota") or "", b.get("fecha_prevista") or None, u))
         return {"ok": True}
+
+
+    # ---------- Previsión de tesorería: cobros y pagos como un extracto (debe / haber / saldo) ----------
+    def tipo_cobro(forma):
+        n = (forma or "").lower()
+        if "contado" in n or "inmediat" in n:
+            return "contado"
+        if any(w in n for w in ("transfer", "confirming")):
+            return "transferencia"
+        if any(w in n for w in ("recibo", "remesa", "domicil", "sepa", "giro", "banco", "fin del mes", "fin de mes", "pago dia", "pago día", "dias", "días")):
+            return "remesa"
+        if "tarjeta" in n:
+            return "tarjeta"
+        return "transferencia" if not n else "otros"
+
+    def dia_remesa(f):
+        """Las remesas de giro se suelen pasar el día 30 (o el último del mes) del mes en que vencen."""
+        import calendar
+        d = dt.date.fromisoformat(f)
+        return dt.date(d.year, d.month, min(30, calendar.monthrange(d.year, d.month)[1])).isoformat()
+
+    @app.get("/api/prevision")
+    def prevision(request: Request, company: str = "all", desde: str = "", hasta: str = "", saldo: float = 0):
+        u, cids = ctx(request, company)
+        hoy = dt.date.today().isoformat()
+        desde = desde or hoy
+        hasta = hasta or (dt.date.today() + dt.timedelta(days=60)).isoformat()
+        cob = lista(request, company, "cobros", hasta, 0)
+        pag = lista(request, company, "pagos", hasta, 0)
+        if not isinstance(cob, dict) or not isinstance(pag, dict):
+            raise HTTPException(502, "No se han podido leer los vencimientos")
+        with con() as c:
+            nor = {r["partner_id"] for r in c.execute("SELECT partner_id FROM no_reclamar")}
+            rec = {}
+            for r in c.execute("SELECT move_id, MAX(cuando) t, COUNT(*) n FROM reclamos GROUP BY move_id"):
+                rec[r["move_id"]] = {"ultima": r["t"], "veces": r["n"]}
+        dentro = lambda f: (f or "9999") <= hasta and ((f or "") >= desde or (f or "") < hoy)
+        movs, remesas = [], {}
+        for v in cob["vencimientos"]:
+            if v.get("pagado") or not dentro(v["fecha"]):
+                continue
+            t = tipo_cobro(v.get("forma")) if v["origen"] == "odoo" else "otros"
+            v.update(tipo=t, no_reclamar=v.get("partner_id") in nor, reclamada=rec.get(v.get("move_id")))
+            if t == "remesa":
+                d = dia_remesa(v["vence"] or v["fecha"])
+                k = (d, v["empresa"])
+                remesas.setdefault(k, {"fecha": d, "empresa": v["empresa"], "empresa_n": v["empresa_n"], "items": []})["items"].append(v)
+            else:
+                movs.append({"fecha": v["fecha"], "clase": "cobro", "tipo": t, "haber": v["importe"], "debe": 0, "v": v})
+        for (d, e), r in remesas.items():
+            movs.append({"fecha": d, "clase": "cobro", "tipo": "remesa", "haber": round(sum(x["importe"] for x in r["items"]), 2), "debe": 0,
+                         "remesa": r})
+        for v in pag["vencimientos"]:
+            if v.get("pagado") or not dentro(v["fecha"]):
+                continue
+            movs.append({"fecha": v["fecha"], "clase": "pago", "tipo": "pago", "debe": v["importe"], "haber": 0, "v": v})
+        movs.sort(key=lambda m: (m["fecha"] or "9999", m["clase"] != "cobro"))
+        s_ = float(saldo or 0)
+        for m in movs:
+            s_ = round(s_ + m["haber"] - m["debe"], 2)
+            m["saldo"] = s_
+        tot = lambda f: round(sum(f(m) for m in movs), 2)
+        return {"movs": movs, "hoy": hoy, "desde": desde, "hasta": hasta, "saldo_inicial": saldo, "empresas": cob["empresas"],
+                "resumen": {"cobros": tot(lambda m: m["haber"]), "pagos": tot(lambda m: m["debe"]), "final": s_,
+                            "remesa": tot(lambda m: m["haber"] if m["tipo"] == "remesa" else 0),
+                            "contado": tot(lambda m: m["haber"] if m["tipo"] == "contado" else 0),
+                            "transferencia": tot(lambda m: m["haber"] if m["tipo"] == "transferencia" else 0),
+                            "minimo": min([m["saldo"] for m in movs] or [s_])}}
+
+    def solo_admin(request):
+        u = current_user(request)
+        if not getattr(app.state, "es_admin", lambda x: x == "administrador")(u):
+            raise HTTPException(403, "Solo el administrador")
+        return u
+
+    @app.post("/api/prevision/vencimiento")
+    async def cambiar_vto(request: Request):
+        """{aml_id, fecha}: cambia el vencimiento del recibo en Odoo (fecha de vencimiento de la línea a cobrar)."""
+        u = solo_admin(request)
+        b = await request.json()
+        aid, f = int(b["aml_id"]), b.get("fecha") or ""
+        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", f):
+            raise HTTPException(400, "Fecha no válida")
+
+        def run():
+            l = odoo.search_read("account.move.line", [("id", "=", aid)], ["company_id", "move_id"], company_ids=T)
+            if not l:
+                raise HTTPException(404, "No encuentro ese vencimiento")
+            cid = l[0]["company_id"][0]
+            odoo.call("account.move.line", "write", [cid], ids=[aid], vals={"date_maturity": f})
+            try:
+                odoo.call("account.move", "message_post", [cid], ids=[l[0]["move_id"][0]], body=f"Vencimiento cambiado al {f[8:10]}/{f[5:7]}/{f[:4]} desde el panel ({u}).",
+                          message_type="comment", subtype_xmlid="mail.mt_note")
+            except Exception:
+                pass
+            return {"ok": True}
+        return guard(run)
+
+    @app.post("/api/prevision/no_reclamar")
+    async def no_reclamar(request: Request):
+        u = solo_admin(request)
+        b = await request.json()
+        pid = int(b["partner_id"])
+        with lock, con() as c:
+            if b.get("valor"):
+                c.execute("INSERT OR REPLACE INTO no_reclamar VALUES (?,?,?)", (pid, u, time.time()))
+            else:
+                c.execute("DELETE FROM no_reclamar WHERE partner_id=?", (pid,))
+        return {"ok": True}
+
+    @app.post("/api/prevision/reclamar")
+    async def reclamar(request: Request):
+        """{move_id}: manda al cliente la carta de «no hemos recibido el pago» con la factura adjunta y la cuenta de la empresa."""
+        u = solo_admin(request)
+        b = await request.json()
+        mid = int(b["move_id"])
+
+        def run():
+            m = odoo.search_read("account.move", [("id", "=", mid)], ["name", "company_id", "partner_id", "amount_residual", "amount_total", "invoice_date",
+                                                                    "invoice_date_due", "commercial_partner_id", "partner_bank_id", "state", "move_type"], company_ids=T)
+            if not m or m[0]["state"] != "posted" or m[0]["move_type"] != "out_invoice":
+                raise HTTPException(400, "No es una factura de cliente contabilizada")
+            m = m[0]
+            cid = m["company_id"][0]
+            with con() as c:
+                if c.execute("SELECT 1 FROM no_reclamar WHERE partner_id IN (?,?)", (m["partner_id"][0], m["commercial_partner_id"][0])).fetchone():
+                    raise HTTPException(400, "Este cliente está marcado como NO RECLAMAR")
+            ps = odoo.search_read("res.partner", [("id", "in", [m["partner_id"][0], m["commercial_partner_id"][0]])], ["email", "name"], company_ids=T)
+            email = next((p["email"] for p in ps if p["id"] == m["partner_id"][0] and p.get("email")), None) or next((p["email"] for p in ps if p.get("email")), None)
+            if not email:
+                raise HTTPException(400, "El cliente no tiene email en su ficha")
+            # cuenta de la empresa: la de la factura o la primera de la empresa
+            iban = ""
+            if m.get("partner_bank_id"):
+                iban = odoo.search_read("res.partner.bank", [("id", "=", m["partner_bank_id"][0])], ["acc_number"], company_ids=[cid])[0]["acc_number"]
+            if not iban:
+                co = odoo.search_read("res.company", [("id", "=", cid)], ["partner_id"], company_ids=[cid])[0]
+                bs = odoo.search_read("res.partner.bank", [("partner_id", "=", co["partner_id"][0])], ["acc_number"], company_ids=[cid], limit=1)
+                iban = bs[0]["acc_number"] if bs else ""
+            # el PDF de la factura (si no estaba generado, se genera sin mandar nada)
+            att = odoo.search_read("ir.attachment", [("res_model", "=", "account.move"), ("res_id", "=", mid), ("mimetype", "=", "application/pdf")], ["id", "name"],
+                                   company_ids=[cid], order="id desc", limit=1)
+            if not att:
+                w = odoo.call("account.move.send.wizard", "create", [cid], vals_list=[{"move_id": mid, "sending_methods": []}], context={"active_model": "account.move", "active_ids": [mid]})
+                w = w[0] if isinstance(w, list) else w
+                odoo.call("account.move.send.wizard", "action_send_and_print", [cid], ids=[w])
+                att = odoo.search_read("ir.attachment", [("res_model", "=", "account.move"), ("res_id", "=", mid), ("mimetype", "=", "application/pdf")], ["id", "name"],
+                                       company_ids=[cid], order="id desc", limit=1)
+            fx = lambda d: f"{d[8:10]}/{d[5:7]}/{d[:4]}" if d else ""
+            eur = lambda x: f"{x:,.2f} €".replace(",", "X").replace(".", ",").replace("X", ".")
+            empresa = m["company_id"][1]
+            cuerpo = (f"<p>Buenos días,</p><p>Revisando nuestras cuentas, no nos consta el pago de la factura <b>{m['name']}</b> del {fx(m['invoice_date'])}, "
+                      f"por importe de <b>{eur(m['amount_residual'])}</b>, con vencimiento el {fx(m['invoice_date_due'])}.</p>"
+                      f"<p>Muchas veces es porque la factura no les ha llegado por correo, así que se la volvemos a adjuntar.</p>"
+                      + (f"<p>Pueden realizar el pago por transferencia a la cuenta de {empresa}:<br><b>{iban}</b></p>" if iban else "")
+                      + "<p>Si lo necesitan, les enviamos el certificado de titularidad de la cuenta.</p>"
+                      f"<p>Si ya lo han pagado, por favor no tengan en cuenta este correo.</p><p>Muchas gracias y un saludo,<br>{empresa}<br>info@foldercastellon.es</p>")
+            vals = {"subject": f"{empresa} · Factura {m['name']} pendiente de pago", "email_to": email, "email_from": "info@foldercastellon.es",
+                    "mail_server_id": 1, "body_html": cuerpo, "auto_delete": False, "model": "account.move", "res_id": mid}
+            if att:
+                vals["attachment_ids"] = [[6, 0, [att[0]["id"]]]]
+            mm = odoo.call("mail.mail", "create", [cid], vals_list=[vals])
+            mm = mm[0] if isinstance(mm, list) else mm
+            odoo.call("mail.mail", "send", [cid], ids=[mm])
+            st = odoo.search_read("mail.mail", [("id", "=", mm)], ["state", "failure_reason"], company_ids=[cid])
+            if st and st[0]["state"] == "exception":
+                raise HTTPException(502, "No se ha podido enviar: " + (st[0].get("failure_reason") or "")[:200])
+            try:
+                odoo.call("account.move", "message_post", [cid], ids=[mid], body=f"Reclamado el pago al cliente por email ({email}) desde el panel ({u}).",
+                          message_type="comment", subtype_xmlid="mail.mt_note")
+            except Exception:
+                pass
+            with lock, con() as c:
+                c.execute("INSERT INTO reclamos (move_id, email, usuario, cuando) VALUES (?,?,?,?)", (mid, email, u, time.time()))
+            return {"ok": True, "email": email, "iban": iban, "adjunto": bool(att)}
+        return guard(run)
