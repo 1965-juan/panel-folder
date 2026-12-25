@@ -635,8 +635,8 @@ function faPinta() {
   const opt = sel => FA.empresas.map(e => `<option value="${e.id}" ${e.id === sel ? 'selected' : ''}>${escH(e.nombre.split(' ')[0])}</option>`).join('');
   const gs = FA.grupos.filter(g => !q || (g.cliente + ' ' + g.albaranes.map(a => a.ref + ' ' + a.pedido + ' ' + (a.entrega || '') + ' ' + (a.ord || '')).join(' ')).toLowerCase().includes(q));
   $('#fa-l').innerHTML = gs.length ? gs.map(g => { const i = FA.grupos.indexOf(g); return `<div class="fa-g">
-      <div class="fa-h"><label><input type="checkbox" data-g="${i}" ${g.albaranes.every(a => a.marcado) ? 'checked' : ''}> <b>${escH(g.cliente)}</b></label>
-        <span>${eur(g.total)}</span><select data-e="${i}">${opt(g.empresa)}</select><small class="muted">${g.ultima ? 'última: ' + escH(g.ultima) : 'sin facturas anteriores'}</small></div>
+      <div class="fa-h"><label><input type="checkbox" data-g="${i}" ${g.albaranes.every(a => a.marcado) ? 'checked' : ''}></label> <a href="#" class="fa-cli" data-g="${i}" title="Ver o cambiar la forma de pago" style="font-weight:700;color:inherit">${escH(g.cliente)}</a>
+        ${faFp(g)}<span>${eur(g.total)}</span><select data-e="${i}">${opt(g.empresa)}</select><small class="muted">${g.ultima ? 'última: ' + escH(g.ultima) : 'sin facturas anteriores'}</small></div>
       ${g.albaranes.map((a, k) => `<div class="fa-arow"><label class="fa-a"><input type="checkbox" data-g="${i}" data-k="${k}" ${a.marcado ? 'checked' : ''}> ${escH(a.ref)} · ${escH(a.pedido)} · ${coDate(a.fecha)} · ${eur(a.importe)}
         ${a.almacen.startsWith('AC') ? '' : `<span class="bdg b-warn">sale de ${escH(a.almacen)}</span>`}${(FA_SIN || {})[a.pedido] ? `<span class="bdg b-warn" title="Encargo de tienda: aún no consta entregado al cliente">⏳ ${escH(FA_SIN[a.pedido])}</span>` : ''}</label> <a href="#" class="lnk fa-ver" data-id="${a.id}">ver qué lleva</a>
         ${a.entrega || (a.ord && !faPide(g)) ? `<div style="margin:1px 0 0 26px;font-size:.86em;color:#355">${a.entrega ? '📍 ' + escH(a.entrega) : ''}${a.ord && !faPide(g) ? ` <b style="color:#7a4a00">· ORD ${escH(a.ord)}</b>` : ''}</div>` : ''}
@@ -648,6 +648,8 @@ function faPinta() {
         <div class="fa-det" id="fa-det-${a.id}" hidden></div></div>`).join('')}</div>`; }).join('')
     : '<p class="empty">No hay albaranes pendientes de facturar</p>';
   $('#fa-l').querySelectorAll('.fa-ver').forEach(x => x.onclick = e => { e.preventDefault(); faVer(+x.dataset.id, x); });
+  $('#fa-l').querySelectorAll('.fa-cli').forEach(x => x.onclick = e => { e.preventDefault(); faCliFp(FA.grupos[x.dataset.g], x); });
+  faFpCarga();
   $('#fa-l').querySelectorAll('.fa-ordrow').forEach(r => {
     const id = +r.dataset.id, out = r.querySelector('.fa-or');
     const guardar = async o => { o = (o || '').trim(); if (!o) return alertBox('Escribe la ORD');
@@ -662,7 +664,7 @@ function faPinta() {
         out.querySelectorAll('[data-o]').forEach(b => b.onclick = () => guardar(b.dataset.o)); }
       catch (e) { out.innerHTML = `<span class="err">${escH(e.message)}</span>`; } };
   });
-  $('#fa-l').querySelectorAll('select[data-e]').forEach(s => s.onchange = () => { FA.grupos[s.dataset.e].empresa = +s.value; faRes(); });
+  $('#fa-l').querySelectorAll('select[data-e]').forEach(s => s.onchange = () => { FA.grupos[s.dataset.e].empresa = +s.value; faPinta(); });
   $('#fa-l').querySelectorAll('input[data-g]').forEach(c => c.onchange = () => {
     const g = FA.grupos[c.dataset.g];
     if (c.dataset.k === undefined) g.albaranes.forEach(a => a.marcado = c.checked); else g.albaranes[c.dataset.k].marcado = c.checked;
@@ -744,6 +746,32 @@ function faRes() {
   $('#fa-res').textContent = Object.keys(por).length ? 'Marcado: ' + Object.entries(por).map(([k, v]) => `${k} ${eur(v)}`).join(' · ') + ' (sin IVA)' : 'Marca los albaranes que quieras facturar';
 }
 $('#fa-q').oninput = () => FA && faPinta();
+// Forma de pago del cliente (en la empresa que factura): Transferencia / Banco / Contado
+let FA_FP = {};
+function faFp(g) { const f = FA_FP[g.partner_id + ':' + g.empresa]; if (!f) return '<span class="fa-fp muted" style="font-size:.85em">…</span>';
+  const col = { Contado: '#b45309', Banco: '#1a73e8', Transferencia: '#1e8e3e' }[f.tipo] || '#b00020';
+  return `<span title="${escH(f.nombre || 'Sin forma de pago en la ficha')}" style="font-size:.85em;font-weight:700;color:${col};border:1px solid ${col};border-radius:6px;padding:0 6px">💳 ${escH(f.tipo)}</span>`; }
+async function faFpCarga() {
+  const falta = [...new Set(FA.grupos.map(g => g.partner_id + ':' + g.empresa).filter(k => !FA_FP[k]))];
+  if (!falta.length) return;
+  try { Object.assign(FA_FP, await api('/api/clientes/forma_pago?q=' + falta.join(','))); falta.forEach(k => FA_FP[k] = FA_FP[k] || { tipo: 'Sin forma de pago', nombre: '' }); faPinta(); } catch (e) { }
+}
+async function faCliFp(g, el) {
+  const k = g.partner_id + ':' + g.empresa, f = FA_FP[k] || {};
+  let T; try { T = await api('/api/clientes/terminos?empresa=' + g.empresa); } catch (e) { return alertBox(e.message); }
+  const box = document.createElement('div');
+  box.style.cssText = 'margin:6px 0 4px 26px;padding:8px;border:1px solid #ddd;border-radius:8px;background:#fafafa;display:flex;gap:6px;align-items:center;flex-wrap:wrap';
+  box.innerHTML = `<b>💳 Forma de pago de ${escH(g.cliente)}</b> <small class="muted">(en ${escH((FA.empresas.find(e => e.id === g.empresa) || {}).nombre || '')})</small>
+    <select>${T.map(t => `<option value="${t.id}" ${t.id === f.id ? 'selected' : ''}>${escH(t.nombre)} · ${escH(t.tipo)}</option>`).join('')}${f.id ? '' : '<option selected disabled>— sin forma de pago —</option>'}</select>
+    <button class="ac-go">Guardar</button> <button class="lnk">cerrar</button>
+    <a class="lnk" target="_blank" rel="noopener" href="${ODOO}/odoo/contacts/${g.partner_id}">ficha en Odoo ↗</a>`;
+  const prev = el.closest('.fa-g').querySelector('.fa-fpbox'); if (prev) { prev.remove(); return; }
+  box.className = 'fa-fpbox'; el.closest('.fa-h').after(box);
+  box.querySelector('.lnk').onclick = () => box.remove();
+  box.querySelector('.ac-go').onclick = async () => { const tid = +box.querySelector('select').value; if (!tid) return;
+    try { const r = await jpost('/api/clientes/forma_pago', { partner_id: g.partner_id, empresa: g.empresa, term_id: tid }); FA_FP[k] = r; faPinta(); }
+    catch (e) { alertBox(e.message); } };
+}
 function faPide(g) { return !!(FA_GIM && FA_GIM.has(g.partner_id)); }
 async function faFacturar(modo) {
   const sin = FA.grupos.filter(faPide).flatMap(g => g.albaranes.filter(a => a.marcado && !a.ord).map(a => `${g.cliente}: ${a.ref} (${a.pedido})`));

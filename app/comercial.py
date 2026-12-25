@@ -110,6 +110,59 @@ def setup(app, *, odoo, current_user, guard, es_admin):
             return {"ok": True, "antes": antes, "ahora": real}
         return guard(run)
 
+    def tipo_pago(n):
+        n = (n or "").lower()
+        if "contado" in n or "inmediat" in n:
+            return "Contado"
+        if any(w in n for w in ("recibo", "remesa", "domicil", "sepa", "giro", "banco")):
+            return "Banco"
+        if any(w in n for w in ("transfer", "confirming")):
+            return "Transferencia"
+        return n.capitalize() or "Sin forma de pago"
+
+    @app.get("/api/clientes/forma_pago")
+    def forma_pago(request: Request, q: str):
+        """q = 'partner:empresa,partner:empresa…' → forma de pago del cliente en esa empresa (es distinta por empresa en Odoo)."""
+        current_user(request)
+
+        def run():
+            pares = []
+            for x in (q or "").split(","):
+                if ":" in x:
+                    a, b = x.split(":", 1)
+                    if a.isdigit() and b.isdigit():
+                        pares.append((int(a), int(b)))
+            out = {}
+            for emp in {e for _, e in pares}:
+                ids = [p_ for p_, e in pares if e == emp]
+                for r in odoo.search_read("res.partner", [("id", "in", ids), ("active", "in", [True, False])], ["property_payment_term_id"], [emp], limit=2000):
+                    t = r.get("property_payment_term_id")
+                    out[f"{r['id']}:{emp}"] = {"id": t[0] if t else None, "nombre": t[1] if t else "", "tipo": tipo_pago(t[1] if t else "")}
+            return out
+        return guard(run)
+
+    @app.get("/api/clientes/terminos")
+    def terminos(request: Request, empresa: int):
+        current_user(request)
+        return guard(lambda: [{"id": t["id"], "nombre": t["name"], "tipo": tipo_pago(t["name"])}
+                              for t in odoo.search_read("account.payment.term", ["|", ("company_id", "=", False), ("company_id", "=", empresa)], ["name"], [empresa], order="sequence,name")])
+
+    @app.post("/api/clientes/forma_pago")
+    async def forma_pago_poner(request: Request):
+        """{partner_id, empresa, term_id}: cambia la forma de pago del cliente en esa empresa (solo administración)."""
+        u = current_user(request)
+        if not es_admin(u):
+            raise HTTPException(403, "Solo el administrador")
+        b = await request.json()
+        pid, emp, tid = int(b["partner_id"]), int(b["empresa"]), int(b["term_id"])
+
+        def run():
+            odoo.call("res.partner", "write", [emp], ids=[pid], vals={"property_payment_term_id": tid})
+            r = odoo.search_read("res.partner", [("id", "=", pid)], ["property_payment_term_id"], [emp])[0]
+            t = r.get("property_payment_term_id")
+            return {"ok": True, "id": t[0] if t else None, "nombre": t[1] if t else "", "tipo": tipo_pago(t[1] if t else "")}
+        return guard(run)
+
     @app.get("/api/comercial/resumen")
     def resumen(request: Request):
         permiso(request)
