@@ -58,7 +58,8 @@ def setup(app, *, odoo, current_user, guard, es_admin):
             pids = list(dict.fromkeys(x["product_id"][0] for x in qs))
             if not pids:
                 return {"sitio": sitio, "nombre": SITIOS[sitio][1], "lineas": []}
-            prods = {p["id"]: p for p in odoo.search_read("product.product", [("id", "in", pids)], ["display_name", "default_code", "barcode", "standard_price"], [emp], limit=5000)}
+            prods = {p["id"]: p for p in odoo.search_read("product.product", [("id", "in", pids), ("active", "in", [True, False])],
+                                                          ["display_name", "default_code", "barcode", "standard_price", "active"], [emp], limit=5000)}
             otros = {}
             for x in odoo.search_read("stock.quant", [("product_id", "in", pids), ("location_id", "in", [v[0] for v in SITIOS.values()])], ["product_id", "location_id", "quantity"],
                                       EMPRESAS, limit=20000):
@@ -71,7 +72,7 @@ def setup(app, *, odoo, current_user, guard, es_admin):
             for pid in pids:
                 p = prods.get(pid, {})
                 q = round(sum(x["quantity"] for x in qs if x["product_id"][0] == pid), 2)
-                lin.append({"product_id": pid, "nombre": p.get("display_name") or "", "codigo": p.get("default_code") or p.get("barcode") or "", "cantidad": q,
+                lin.append({"product_id": pid, "nombre": (p.get("display_name") or f"artículo {pid}") + ("" if p.get("active", True) else " (ARCHIVADO en Odoo)"), "codigo": p.get("default_code") or p.get("barcode") or "", "cantidad": q,
                             "coste": p.get("standard_price") or 0, "stock": otros.get(pid, {}), "recontando": pid in rev})
             lin.sort(key=lambda x: x["cantidad"])
             return {"sitio": sitio, "nombre": SITIOS[sitio][1], "lineas": lin}
