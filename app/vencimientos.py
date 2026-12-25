@@ -258,7 +258,7 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard):
                 except Exception as ex:
                     print("[vencimientos] borradores:", ex, flush=True)
             with con() as c:
-                q = "SELECT * FROM manuales WHERE tipo=? AND 0" if vencidas else "SELECT * FROM manuales WHERE tipo=? AND empresa IN (%s)" % ",".join("?" * len(cids))
+                q = "SELECT * FROM manuales WHERE tipo=? AND empresa IN (%s)" % ",".join("?" * len(cids)) + (" AND 0" if vencidas else "")
                 if not incluir_pagados:
                     q += " AND pagado=0"
                 for r in c.execute(q, [tipo] + list(cids)).fetchall():
