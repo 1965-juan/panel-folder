@@ -118,6 +118,10 @@ def setup(app, *, odoo, current_user, guard, es_admin):
             return "Banco"
         if any(w in n for w in ("transfer", "confirming")):
             return "Transferencia"
+        if "tarjeta" in n:
+            return "Tarjeta"
+        if any(w in n for w in ("fin del mes", "fin de mes", "pago dia", "pago día", "dias", "días")):
+            return "Banco"   # recibo domiciliado: va en la remesa
         return n.capitalize() or "Sin forma de pago"
 
     @app.get("/api/clientes/forma_pago")

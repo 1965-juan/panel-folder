@@ -749,7 +749,7 @@ $('#fa-q').oninput = () => FA && faPinta();
 // Forma de pago del cliente (en la empresa que factura): Transferencia / Banco / Contado
 let FA_FP = {};
 function faFp(g) { const f = FA_FP[g.partner_id + ':' + g.empresa]; if (!f) return '<span class="fa-fp muted" style="font-size:.85em">…</span>';
-  const col = { Contado: '#b45309', Banco: '#1a73e8', Transferencia: '#1e8e3e' }[f.tipo] || '#b00020';
+  const col = { Contado: '#b45309', Banco: '#1a73e8', Transferencia: '#1e8e3e', Tarjeta: '#6a1b9a' }[f.tipo] || '#b00020';
   return `<span title="${escH(f.nombre || 'Sin forma de pago en la ficha')}" style="font-size:.85em;font-weight:700;color:${col};border:1px solid ${col};border-radius:6px;padding:0 6px">💳 ${escH(f.tipo)}</span>`; }
 async function faFpCarga() {
   const falta = [...new Set(FA.grupos.map(g => g.partner_id + ':' + g.empresa).filter(k => !FA_FP[k]))];
