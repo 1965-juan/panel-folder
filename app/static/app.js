@@ -1195,9 +1195,14 @@ $('#company').onchange = e => { company = e.target.value; try { localStorage.set
     $('#company').value = company;
     if ($('#company').value !== company) { company = 'all'; $('#company').value = 'all'; }
     document.body.classList.add('yo-ok');
+    try { sessionStorage.removeItem('pf_reintento'); } catch (er) { }
   } catch (e) {
     // sin saber quién eres no se enseña ningún menú (antes, si fallaba, salían todos)
     document.querySelectorAll('.side nav a').forEach(a => a.hidden = true);
+    console.warn('[inicio]', e);
+    // justo después de un reinicio el panel tarda unos segundos en responder: se reintenta solo (hasta 3 veces)
+    let n = 0; try { n = +sessionStorage.getItem('pf_reintento') || 0; } catch (er) { }
+    if (n < 3) { try { sessionStorage.setItem('pf_reintento', n + 1); } catch (er) { } showErr('Conectando con el panel…'); setTimeout(() => location.reload(), 4000); return; }
     showErr('No se ha podido cargar tu usuario (el panel u Odoo no responden). Recarga la página dentro de un momento.');
     return;
   }
