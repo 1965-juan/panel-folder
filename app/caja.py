@@ -110,7 +110,7 @@ def setup(app, *, odoo, current_user, guard, data_dir, es_admin):
                             "inicio": round(s.get("cash_register_balance_start") or 0, 2) if abierta else None, "queda": round((efectivo or 0) + pend, 2),
                             "salidas": [{"fecha": x["date"], "ref": x["payment_ref"], "importe": x["amount"], "quien": (x.get("create_uid") or [0, ""])[1]} for x in lineas
                                         if "-out-" in (x.get("payment_ref") or "")]})
-            return {"cajas": out, "movs": movs}
+            return {"cajas": out, "movs": movs, "admin": bool(es_admin(u))}
         return guard(run)
 
     @app.post("/api/caja/mover")

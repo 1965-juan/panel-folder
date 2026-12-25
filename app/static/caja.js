@@ -9,15 +9,15 @@ async function cjOpen() {
         <span class="bdg ${c.abierta ? 'b-ok' : ''}">${c.abierta ? '🟢 caja abierta' : '🔒 cerrada ' + hora(c.desde)}</span></div>
       <div style="font-size:26px;font-weight:bold;margin:8px 0 2px">${eur(c.queda)}</div>
       <small class="muted">${c.abierta ? `Efectivo que debería haber ahora${c.inicio != null ? ` <br>(abrió hoy con ${eur(c.inicio)} = cierre de anoche; ${c.efectivo - c.inicio >= 0 ? '+' : '−'} ${eur(Math.abs(c.efectivo - c.inicio))} de cobros en efectivo y retiradas de hoy)` : ''}` : 'Efectivo que dejó al cerrar'}${c.pendiente ? ` · ${eur(c.efectivo)} ${c.pendiente < 0 ? '−' : '+'} ${eur(Math.abs(c.pendiente))} pendiente de apuntar` : ''}</small>
-      <div style="display:flex;gap:6px;margin-top:10px"><input class="cj-imp" data-t="${c.tienda}" inputmode="decimal" placeholder="Importe €" style="width:110px">
-        <button class="ac-go cj-out" data-t="${c.tienda}">💶 Me lo llevo</button><button class="lnk cj-in" data-t="${c.tienda}" title="Dejar cambio en la caja">+ ingreso</button></div>
+      ${CJ.admin ? `<div style="display:flex;gap:6px;margin-top:10px"><input class="cj-imp" data-t="${c.tienda}" inputmode="decimal" placeholder="Importe €" style="width:110px">
+        <button class="ac-go cj-out" data-t="${c.tienda}">💶 Me lo llevo</button><button class="lnk cj-in" data-t="${c.tienda}" title="Dejar cambio en la caja">+ ingreso</button></div>` : ''}
       ${c.salidas.length ? `<details style="margin-top:8px"><summary class="muted">Últimas retiradas</summary>${c.salidas.map(s => `<div><small>${fdate(s.fecha)} · <b>${eur(-s.importe)}</b> · ${escH(s.quien)}</small></div>`).join('')}</details>` : ''}</div>`;
   const est = m => m.estado === 'pendiente' ? `<span class="bdg b-warn" title="${escH(m.error || '')}">⏳ se apunta al abrir la caja${m.error ? ' ⚠️' : ''}</span>` : m.estado === 'apuntado' ? `<span class="bdg b-ok">✓ apuntado en ${escH(m.sesion)}</span>` : '<span class="bdg">quitado</span>';
   B.innerHTML = `<p class="muted">Apunta aquí el efectivo que te llevas de cada tienda. Si la caja está abierta se apunta al momento; si está cerrada, se apunta solo cuando la abran. <b>Las tiendas no tienen que hacer nada</b>: su cierre ya sale con lo que queda.</p>
     <div style="display:flex;gap:12px;flex-wrap:wrap">${CJ.cajas.filter(c => c.tienda !== 'AC' || c.efectivo).map(tarjeta).join('')}</div>
     ${CJ.movs.length ? `<h3 style="margin-top:18px">Movimientos desde el panel</h3><table class="co-t"><tbody>${CJ.movs.map(m => `<tr><td>${new Date(m.cuando * 1000).toLocaleString('es-ES', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}</td>
       <td>${escH((CJ.cajas.find(c => c.tienda === m.tienda) || {}).nombre || m.tienda)}</td><td class="num"><b>${m.tipo === 'out' ? '−' : '+'}${eur(m.importe)}</b></td><td>${escH(m.motivo)}</td><td>${est(m)}</td>
-      <td>${m.estado === 'pendiente' ? `<button class="lnk del" data-an="${m.id}">quitar</button>` : ''}</td></tr>`).join('')}</tbody></table>` : ''}`;
+      <td>${m.estado === 'pendiente' && CJ.admin ? `<button class="lnk del" data-an="${m.id}">quitar</button>` : ''}</td></tr>`).join('')}</tbody></table>` : ''}`;
   const mover = async (t, tipo) => {
     const inp = B.querySelector(`.cj-imp[data-t="${t}"]`), imp = parseFloat((inp.value || '').replace(',', '.'));
     if (!(imp > 0)) return alertBox('Pon el importe');
