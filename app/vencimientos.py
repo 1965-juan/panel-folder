@@ -30,6 +30,7 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard):
                      fecha TEXT, importe REAL, pagado INTEGER DEFAULT 0, nota TEXT, grupo TEXT, usuario TEXT, creado REAL)""")
         c.execute("CREATE TABLE IF NOT EXISTS marcas (aml_id INTEGER PRIMARY KEY, nota TEXT, fecha_prevista TEXT, usuario TEXT)")
         c.execute("CREATE TABLE IF NOT EXISTS no_reclamar (partner_id INTEGER PRIMARY KEY, usuario TEXT, cuando REAL)")
+        c.execute("CREATE TABLE IF NOT EXISTS ocultas (aml_id INTEGER PRIMARY KEY, usuario TEXT, cuando REAL)")   # cobros que no se van a cobrar: no salen en el panel
         c.execute("CREATE TABLE IF NOT EXISTS reclamos (id INTEGER PRIMARY KEY AUTOINCREMENT, move_id INTEGER, email TEXT, usuario TEXT, cuando REAL)")
         # avisos de proveedor que llegan por correo (facturas, recibos emitidos, listados de vencimientos)
         c.execute("""CREATE TABLE IF NOT EXISTS avisos (id INTEGER PRIMARY KEY AUTOINCREMENT, correo_id TEXT UNIQUE, recibido REAL, proveedor TEXT, empresa INTEGER,
@@ -208,7 +209,9 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard):
         return u, cids
 
     @app.get("/api/vencimientos")
-    def lista(request: Request, company: str = "all", tipo: str = "pagos", hasta: str = "", incluir_pagados: int = 0):
+    def lista(request: Request, company: str = "all", tipo: str = "pagos", hasta: str = "", incluir_pagados: int = 0, vencidas: int = 0, ocultas: int = 0):
+        """vencidas=1 (cobros): facturas de clientes que vencieron antes de empezar el panel (DESDE) y siguen sin cobrar.
+        ocultas=1: incluye las escondidas (las que se da por hecho que no se van a cobrar)."""
         u, cids = ctx(request, company)
         hasta = hasta or (dt.date.today() + dt.timedelta(days=120)).isoformat()
 
@@ -223,6 +226,7 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard):
                                                          company_ids=cids)} if mids else {}
             with con() as c:
                 marcas = {r["aml_id"]: dict(r) for r in c.execute("SELECT * FROM marcas").fetchall()}
+                escondidas = {r["aml_id"]: r["usuario"] for r in c.execute("SELECT aml_id, usuario FROM ocultas")}
             out = []
             for l in ls:
                 m = mv.get(l["move_id"][0], {})
@@ -236,7 +240,11 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard):
                             "partner_id": (l.get("partner_id") or [None])[0], "prevista": mk.get("fecha_prevista") or "",
                             "concepto": (m.get("name") or l["move_id"][1]) + (f" · {m['ref']}" if m.get("ref") else ""), "importe": round(imp, 2),
                             "move_id": l["move_id"][0], "tipo_doc": m.get("move_type"), "forma": (m.get("invoice_payment_term_id") or [0, ""])[1],
-                            "nota": mk.get("nota") or "", "pagado": False})
+                            "nota": mk.get("nota") or "", "pagado": False, "oculta": l["id"] in escondidas})
+            if not ocultas:
+                out = [e for e in out if not e.get("oculta")]
+            if vencidas:
+                out = [e for e in out if (e["vence"] or "9999") < DESDE]
             if False:   # (quitado) borradores: en Vencimientos solo lo validado en contabilidad (pendientes de contabilizar), con su vencimiento
                 try:
                     for m in odoo.search_read("account.move", [("move_type", "in", ["in_invoice", "in_refund"]), ("state", "=", "draft"), ("invoice_date_due", "!=", False),
@@ -250,7 +258,7 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard):
                 except Exception as ex:
                     print("[vencimientos] borradores:", ex, flush=True)
             with con() as c:
-                q = "SELECT * FROM manuales WHERE tipo=? AND empresa IN (%s)" % ",".join("?" * len(cids))
+                q = "SELECT * FROM manuales WHERE tipo=? AND 0" if vencidas else "SELECT * FROM manuales WHERE tipo=? AND empresa IN (%s)" % ",".join("?" * len(cids))
                 if not incluir_pagados:
                     q += " AND pagado=0"
                 for r in c.execute(q, [tipo] + list(cids)).fetchall():
@@ -263,7 +271,10 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard):
             for e in out:
                 e["empresa_n"] = e["empresa_n"] or emp.get(e["empresa"], "")
             # Juan empieza de cero el 20/12/2026: lo que venció antes no sale (lo que venza a partir de ahí sí, aunque se pase)
-            out = [e for e in out if (e["vence"] or e["fecha"] or "9999") >= DESDE and ((e["fecha"] or "9999") <= hasta or (e["fecha"] or "") < dt.date.today().isoformat())]
+            # las anteriores solo entran si se les ha puesto fecha prevista de cobro (se meten en la previsión desde «Vencidas»)
+            if not vencidas:
+                out = [e for e in out if ((e["vence"] or e["fecha"] or "9999") >= DESDE or e.get("prevista"))
+                       and ((e["fecha"] or "9999") <= hasta or (e["fecha"] or "") < dt.date.today().isoformat())]
             out.sort(key=lambda e: (e["fecha"] or "9999", -e["importe"]))
             if tipo == "cobros":   # marcas de NO RECLAMAR y reclamaciones ya enviadas, para verlas en la lista
                 with con() as c:
@@ -329,6 +340,19 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard):
                 campos["pagado"] = 1 if campos["pagado"] else 0
             if campos:
                 c.execute("UPDATE manuales SET " + ", ".join(f"{k}=?" for k in campos) + " WHERE id=?", list(campos.values()) + [vid])
+        return {"ok": True}
+
+    @app.post("/api/vencimientos/ocultar")
+    async def ocultar(request: Request):
+        """{aml_id, valor}: esconder (o volver a enseñar) un cobro que no se va a cobrar. Solo en el panel, no toca Odoo."""
+        u, _ = ctx(request)
+        b = await request.json()
+        aid = int(b["aml_id"])
+        with lock, con() as c:
+            if b.get("valor", True):
+                c.execute("INSERT OR REPLACE INTO ocultas VALUES (?,?,?)", (aid, u, time.time()))
+            else:
+                c.execute("DELETE FROM ocultas WHERE aml_id=?", (aid,))
         return {"ok": True}
 
     @app.post("/api/vencimientos/odoo/{aml_id}")
