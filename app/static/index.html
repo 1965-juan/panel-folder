@@ -143,7 +143,11 @@
     <div class="wa-tabs fa-tabs"><button data-t="alb" class="on">🧾 Facturar albaranes</button><button data-t="env">✉ Enviar facturas</button><button data-t="ent">↔ Entre empresas</button></div>
     <div id="co-alb" class="co-pane">
       <div class="recu-top"><b>Albaranes servidos sin facturar</b><span class="muted">Cada cliente lleva marcada la empresa de su última factura. Cámbiala si hace falta, marca y factura.</span>
-        <input id="fa-q" type="search" placeholder="Buscar cliente o albarán…"></div>
+        <input id="fa-q" type="search" placeholder="Buscar cliente o albarán…">
+        <span id="fa-filt" style="display:inline-flex;gap:10px;align-items:center;margin-left:8px;font-size:.9em;white-space:nowrap">
+          <label title="Solo los clientes que pagan por transferencia"><input type="checkbox" id="fa-ftr"> 💳 Transferencia</label>
+          <label title="Clientes que piden ORD y la llevan puesta"><input type="checkbox" id="fa-fco"> ✅ Con ORD</label>
+          <label title="Clientes que piden ORD y les falta en algún albarán"><input type="checkbox" id="fa-fsi"> ❌ Sin ORD</label></span></div>
       <div id="fa-l"></div>
       <div class="fa-bar fa-fix"><span id="fa-res"></span>
         <label>Empresa de los marcados <select id="fa-emp"><option value="">la de cada cliente</option></select></label>

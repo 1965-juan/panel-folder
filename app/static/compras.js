@@ -634,7 +634,10 @@ $('#fe-go').onclick = async () => {
 function faPinta() {
   const q = ($('#fa-q').value || '').toLowerCase();
   const opt = sel => FA.empresas.map(e => `<option value="${e.id}" ${e.id === sel ? 'selected' : ''}>${escH(e.nombre.split(' ')[0])}</option>`).join('');
-  const gs = FA.grupos.filter(g => !q || (g.cliente + ' ' + g.albaranes.map(a => a.ref + ' ' + a.pedido + ' ' + (a.entrega || '') + ' ' + (a.ord || '')).join(' ')).toLowerCase().includes(q));
+  const ftr = $('#fa-ftr') && $('#fa-ftr').checked, fco = $('#fa-fco') && $('#fa-fco').checked, fsi = $('#fa-fsi') && $('#fa-fsi').checked;
+  const gs = FA.grupos.filter(g => !q || (g.cliente + ' ' + g.albaranes.map(a => a.ref + ' ' + a.pedido + ' ' + (a.entrega || '') + ' ' + (a.ord || '')).join(' ')).toLowerCase().includes(q))
+    .filter(g => !ftr || (FA_FP[g.partner_id + ':' + g.empresa] || {}).tipo === 'Transferencia')
+    .filter(g => { if (!fco && !fsi) return true; if (!faPide(g)) return false; const falta = g.albaranes.some(a => !a.ord); return (fco && !falta) || (fsi && falta); });
   $('#fa-l').innerHTML = gs.length ? gs.map(g => { const i = FA.grupos.indexOf(g); return `<div class="fa-g">
       <div class="fa-h"><label><input type="checkbox" data-g="${i}" ${g.albaranes.every(a => a.marcado) ? 'checked' : ''}></label> <a href="#" class="fa-cli" data-g="${i}" title="Ver o cambiar la forma de pago" style="font-weight:700;color:inherit">${escH(g.cliente)}</a>
         ${faFp(g)}${faPend(g)}${typeof tareaMarca === 'function' ? tareaMarca(FA_TAR['cli:' + g.partner_id]) : ''}<span>${eur(g.total)}</span><select data-e="${i}">${opt(g.empresa)}</select><small class="muted">${g.ultima ? 'última: ' + escH(g.ultima) : 'sin facturas anteriores'}</small></div>
@@ -753,6 +756,7 @@ function faRes() {
   $('#fa-res').textContent = Object.keys(por).length ? 'Marcado: ' + Object.entries(por).map(([k, v]) => `${k} ${eur(v)}`).join(' · ') + ' (sin IVA)' : 'Marca los albaranes que quieras facturar';
 }
 $('#fa-q').oninput = () => FA && faPinta();
+['#fa-ftr', '#fa-fco', '#fa-fsi'].forEach(x => { const c = $(x); if (c) c.onchange = () => FA && faPinta(); });
 // Forma de pago del cliente (en la empresa que factura): Transferencia / Banco / Contado
 let FA_FP = {};
 function faFp(g) { const f = FA_FP[g.partner_id + ':' + g.empresa]; if (!f) return '<span class="fa-fp muted" style="font-size:.85em">…</span>';
