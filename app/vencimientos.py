@@ -265,6 +265,14 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard):
             # Juan empieza de cero el 20/12/2026: lo que venció antes no sale (lo que venza a partir de ahí sí, aunque se pase)
             out = [e for e in out if (e["vence"] or e["fecha"] or "9999") >= DESDE and ((e["fecha"] or "9999") <= hasta or (e["fecha"] or "") < dt.date.today().isoformat())]
             out.sort(key=lambda e: (e["fecha"] or "9999", -e["importe"]))
+            if tipo == "cobros":   # marcas de NO RECLAMAR y reclamaciones ya enviadas, para verlas en la lista
+                with con() as c:
+                    nor = {r["partner_id"] for r in c.execute("SELECT partner_id FROM no_reclamar")}
+                    rec = {r["move_id"]: {"ultima": r["t"], "veces": r["n"]} for r in c.execute("SELECT move_id, MAX(cuando) t, COUNT(*) n FROM reclamos GROUP BY move_id")}
+                for e in out:
+                    if e["origen"] == "odoo":
+                        e["no_reclamar"] = e.get("partner_id") in nor
+                        e["reclamada"] = rec.get(e.get("move_id"))
             return {"vencimientos": out, "empresas": [{"id": k, "nombre": v} for k, v in emp.items()], "hoy": dt.date.today().isoformat()}
         return guard(run)
 
