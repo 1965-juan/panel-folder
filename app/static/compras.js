@@ -822,8 +822,14 @@ async function faFacturar(modo) {
     const r = await jpost('/api/facturar/albaranes', { grupos, modo, fecha: $('#fa-fecha').value });
     $('#fa-out').innerHTML = `<div class="ac-docs"><b>✓ Hecho</b>${r.hechos.map(h => h.facturas.map(f => `<br>${escH(f.nombre)} · ${escH(f.cliente)} · ${eur(f.total)} ${f.estado === 'draft' ? '(borrador)' : ''}
       <a class="lnk" target="_blank" rel="noopener" href="${ODOO}/odoo/action-account.action_move_out_invoice_type/${f.id}">abrir</a>`).join('') + (h.errores || []).map(e => `<br>⚠️ ${escH(e)}`).join('')).join('')}
-      ${modo === 'directo' ? '<br>Ya puedes enviarlas por email en la pestaña "✉ Enviar facturas".' : ''}</div>`;
-    const out = $('#fa-out').innerHTML; await faCargar(); $('#fa-out').innerHTML = out;
+      ${modo === 'directo' ? '<br><button class="ac-go" id="fa-env-ya" style="margin-top:6px">✉️ Enviarlas ahora por email a los clientes</button> <span class="muted" id="fa-env-r">(o más tarde en «✉ Enviar facturas»)</span>' : ''}</div>`;
+    const ids = r.hechos.flatMap(h => h.facturas.filter(f => f.estado !== 'draft').map(f => f.id));
+    const pinta = () => { const b = $('#fa-env-ya'); if (!b) return; b.onclick = async () => {
+      if (!confirm(`¿Enviar por email ${ids.length} factura(s) a sus clientes?`)) return;
+      b.disabled = true; $('#fa-env-r').textContent = 'Enviando…';
+      try { const e = await jpost('/api/facturar/enviar', { ids }); $('#fa-env-r').textContent = `✅ ${e.enviadas.length} enviada(s)` + (e.errores.length ? ` · ⚠️ ${e.errores.join(' | ')}` : ''); }
+      catch (er) { $('#fa-env-r').textContent = '❌ ' + er.message; b.disabled = false; } }; };
+    const out = $('#fa-out').innerHTML; await faCargar(); $('#fa-out').innerHTML = out; pinta();
   } catch (e) { $('#fa-out').innerHTML = `<p class="err">${escH(e.message)}</p>`; }
 }
 $('#fa-bor').onclick = () => faFacturar('borrador'); $('#fa-dir').onclick = () => faFacturar('directo');
