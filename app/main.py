@@ -46,9 +46,9 @@ PERFILES = {
     # Marta (comercial): ventas de papelería (Distriplus y Logipaper), traspasos entre tiendas, inventario, estadísticas y tareas de Juan
     "comercial": {"empresas": ["DISTRIPLUS", "LOGIPAPER"], "modulos": ["comercial", "ventas", "presupuestos", "pedidos", "articulos", "ac", "inventario", "tareas", "etiquetas", "cierres"],
                   "nombre": "MARTA (COMERCIAL)"},
-    "tienda1": {"empresas": ["DISTRIPLUS"], "modulos": ["tienda", "etiquetas", "inventario"], "tienda": "T1", "nombre": "TIENDA 1"},
-    "tienda2": {"empresas": ["DISTRIPLUS"], "modulos": ["tienda", "etiquetas", "inventario"], "tienda": "T2", "nombre": "TIENDA 2"},
-    "tiendalogipaper": {"empresas": ["LOGIPAPER"], "modulos": ["tienda", "etiquetas", "inventario"], "tienda": "T3", "nombre": "TIENDA LOGIPAPER"},
+    "tienda1": {"empresas": ["DISTRIPLUS"], "modulos": ["tienda", "etiquetas", "inventario", "tareas"], "tienda": "T1", "nombre": "TIENDA 1"},
+    "tienda2": {"empresas": ["DISTRIPLUS"], "modulos": ["tienda", "etiquetas", "inventario", "tareas"], "tienda": "T2", "nombre": "TIENDA 2"},
+    "tiendalogipaper": {"empresas": ["LOGIPAPER"], "modulos": ["tienda", "etiquetas", "inventario", "tareas"], "tienda": "T3", "nombre": "TIENDA LOGIPAPER"},
 }
 
 

@@ -65,6 +65,19 @@ def setup(app, *, data_dir, current_user, es_admin, nombre_usuario):
         d["adj"] = json.loads(d.get("adj") or "[]")
         return d
 
+    DESTINOS = (("tienda1", "Tienda 1"), ("tienda2", "Tienda 2"), ("tiendalogipaper", "Tienda 3 (Logipaper)"), ("almacen", "Almacén"),
+                ("comercial", "Marta (comercial)"), ("contabilidad", "Mayte"))
+    TG_TIENDA = {"tienda1": "T1", "tienda2": "T2", "tiendalogipaper": "T3", "almacen": "AC"}
+
+    def aviso_destino(para, texto):
+        """Las tareas que manda Juan a una tienda o al almacén les llegan también por Telegram (su grupo de avisos)."""
+        f = getattr(app.state, "tr_avisar", None)
+        if f and para in TG_TIENDA:
+            try:
+                f(TG_TIENDA[para], texto)
+            except Exception:
+                pass
+
     def aviso(t):
         f = getattr(app.state, "tg_aviso", None)
         if f:
@@ -84,7 +97,7 @@ def setup(app, *, data_dir, current_user, es_admin, nombre_usuario):
         for t in rs:
             t["nuevo"] = (t["cambio"] or 0) > (t["visto_juan"] if adm else t["visto_autor"]) and (t["quien"] or t["autor"]) != u
         return {"tareas": rs, "hoy": dt.date.today().isoformat(), "admin": adm, "tipos": TIPOS, "yo": u,
-                "destinos": [{"u": x, "nombre": n} for x, n in (("almacen", "Almacén"), ("comercial", "Marta (comercial)"), ("contabilidad", "Mayte"))] if adm else []}
+                "destinos": [{"u": x, "nombre": n} for x, n in DESTINOS] if adm else []}
 
     @app.get("/api/tareas/contador")
     def contador(request: Request):
@@ -112,6 +125,8 @@ def setup(app, *, data_dir, current_user, es_admin, nombre_usuario):
             cur = c.execute("INSERT INTO tareas (creada, autor, tipo, texto, fecha, cambio, visto_autor, quien, adj, para, visto_juan) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
                             (ahora, u, tipo, texto[:4000], fecha, ahora, 0 if para else ahora, u, json.dumps(adj, ensure_ascii=False), para or None, ahora))
             tid = cur.lastrowid
+        if para:
+            aviso_destino(para, f"📝 Tarea de Juan:\n\n{texto[:1500]}\n\nContéstala en el panel (arriba, en «Tareas de Juan»).")
         if not es_admin(u):
             aviso(f"{TIPOS[tipo]} de {nombre_usuario(u).capitalize()}" + (f" · para el {fecha[8:10]}/{fecha[5:7]}" if fecha else "")
                   + f"\n\n{texto[:1500]}" + (f"\n\n📎 {len(adj)} adjunto(s): " + ", ".join(a["nombre"] for a in adj) if adj else "")

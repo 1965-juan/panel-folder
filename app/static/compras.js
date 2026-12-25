@@ -645,9 +645,13 @@ function faPinta() {
                   : `<span style="background:#fdecea;color:#b00020;border:1px solid #b00020;border-radius:6px;padding:1px 8px;font-weight:700">❌ SIN ORD</span>`}
           <input class="fa-oi" placeholder="ORD…" value="${escH(a.ord || '')}" style="width:130px"><button class="btn fa-og">Guardar</button>
           <button class="lnk fa-ob">🔍 buscar en correos</button><span class="fa-or"></span></div>` : ''}
-        <div class="fa-det" id="fa-det-${a.id}" hidden></div></div>`).join('')}</div>`; }).join('')
+        <div class="fa-det" id="fa-det-${a.id}" hidden></div></div>`).join('')}
+      <div class="fa-tarea" data-g="${i}" data-k="fa${i}" style="text-align:right;margin-top:4px"></div></div>`; }).join('')
     : '<p class="empty">No hay albaranes pendientes de facturar</p>';
   $('#fa-l').querySelectorAll('.fa-ver').forEach(x => x.onclick = e => { e.preventDefault(); faVer(+x.dataset.id, x); });
+  if (typeof tareaRapida === 'function') $('#fa-l').querySelectorAll('.fa-tarea').forEach(h => { const g = FA.grupos[h.dataset.g];
+    const tienda = { T1: 'tienda1', T2: 'tienda2', T3: 'tiendalogipaper', VP: 'tiendalogipaper' }[((g.albaranes.find(a => !a.almacen.startsWith('AC')) || {}).almacen || '').split('/')[0]];
+    tareaRapida(h, `${g.cliente} · ${g.albaranes.map(a => a.ref + ' (' + a.pedido + ', ' + eur(a.importe) + ')').join(', ')}:\n`, tienda); });
   $('#fa-l').querySelectorAll('.fa-cli').forEach(x => x.onclick = e => { e.preventDefault(); faCliFp(FA.grupos[x.dataset.g], x); });
   faFpCarga();
   $('#fa-l').querySelectorAll('.fa-ordrow').forEach(r => {

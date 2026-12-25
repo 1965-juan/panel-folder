@@ -9,6 +9,7 @@ async function tiOpen() {
   if (!TI.fija && !sel.options.length) { sel.innerHTML = TI.tiendas.map(t => `<option value="${t.codigo}">${escH(t.nombre)}</option>`).join(''); sel.value = TI.tienda; }
   $('#ti-tpv').href = TI.tpv; $('#ti-tpv').textContent = `🧾 Abrir el TPV de ${TI.nombre}`;
   $('#h1').textContent = TI.solo_cobro ? 'Punto de venta · ' + TI.nombre : TI.nombre;
+  if (typeof tiTareasBox === 'function') tiTareasBox();
   document.querySelectorAll('#v-ti .ti-repo, #v-ti .ti-cols').forEach(x => x.hidden = !!TI.solo_cobro);
   const tabla = ls => `<table class="co-t ti-t"><thead><tr><th>Artículo</th><th class="num">Pedido</th><th class="num">Servido</th><th class="num">Falta</th></tr></thead><tbody>
     ${ls.map(l => `<tr><td>${escH(l.articulo)}${l.estado ? ` <span class="bdg">${escH(l.estado)}</span>` : ''}</td><td class="num">${+l.pedido}</td><td class="num">${+l.servido}</td><td class="num"><b>${+l.pendiente}</b></td></tr>`).join('')}</tbody></table>`;

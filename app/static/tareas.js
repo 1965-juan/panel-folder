@@ -81,3 +81,45 @@ function tkPinta() {
     if (q('.tk-ro')) q('.tk-ro').onclick = e => manda({ reabrir: true }, e.target);
   });
 }
+
+// ── 📝 Tarea rápida desde cualquier pantalla (Juan): un check «Tarea» que despliega a quién y el texto ──
+const TAREA_DEST = [['tienda1', 'Tienda 1'], ['tienda2', 'Tienda 2'], ['tiendalogipaper', 'Tienda 3 (Logipaper)'], ['almacen', 'Almacén'], ['comercial', 'Marta (comercial)'], ['contabilidad', 'Mayte']];
+function tareaRapida(host, base, def) {
+  if (!host) return;
+  host.innerHTML = `<label style="cursor:pointer;font-size:.88em;color:#5a3e8a"><input type="checkbox" class="tr-chk"> 📝 Tarea</label><div class="tr-box" hidden
+      style="margin-top:4px;padding:8px;border:1px solid #d9cdf0;border-radius:8px;background:#faf7ff;text-align:left">
+    <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-bottom:4px"><b>Para:</b> ${TAREA_DEST.map(([u, n]) => `<label><input type="radio" name="trd-${host.dataset.k || Math.random()}" value="${u}" ${u === def ? 'checked' : ''}> ${n}</label>`).join(' ')}</div>
+    <textarea rows="3" style="width:100%;box-sizing:border-box" placeholder="Qué necesitas averiguar…">${escH(base || '')}</textarea>
+    <div style="margin-top:4px"><button class="ac-go tr-env">Enviar tarea</button> <span class="tr-msg muted"></span></div></div>`;
+  const box = host.querySelector('.tr-box');
+  host.querySelector('.tr-chk').onchange = e => { box.hidden = !e.target.checked; if (!box.hidden) box.querySelector('textarea').focus(); };
+  host.querySelector('.tr-env').onclick = async () => {
+    const para = (host.querySelector('input[type=radio]:checked') || {}).value, texto = box.querySelector('textarea').value.trim();
+    if (!para) return alertBox('Elige a quién se la mandas');
+    if (!texto) return alertBox('Escribe qué necesitas');
+    try { await jpost('/api/tareas', { tipo: 'consulta', texto, para });
+      box.innerHTML = `<span style="color:#1e8e3e">✅ Tarea enviada a ${escH(TAREA_DEST.find(d => d[0] === para)[1])}. La respuesta te llega a 📝 Tareas.</span>`;
+      if (typeof tkContador === 'function') tkContador(); }
+    catch (e) { host.querySelector('.tr-msg').textContent = '❌ ' + e.message; } };
+}
+
+// ── Las tareas que manda Juan, bien visibles arriba en la pantalla de la tienda ──
+async function tiTareasBox() {
+  const v = document.getElementById('v-ti'); if (!v) return;
+  let B = document.getElementById('ti-tareas');
+  let D; try { D = await api('/api/tareas'); } catch (e) { if (B) B.hidden = true; return; }
+  const L = D.tareas.filter(t => t.para === D.yo && t.estado === 'abierta');
+  if (!B) { B = document.createElement('div'); B.id = 'ti-tareas'; v.insertBefore(B, v.firstChild); }
+  B.hidden = !L.length;
+  if (!L.length) return;
+  B.style.cssText = 'margin:0 0 12px;padding:10px 12px;border-radius:12px;background:#fff3cd;border-left:6px solid #e0a800';
+  B.innerHTML = `<h3 style="margin:0 0 6px">📝 Tareas de Juan (${L.length})</h3>` + L.map(t => `<div class="card" style="padding:8px 10px;margin:6px 0" data-t="${t.id}">
+      <div style="white-space:pre-wrap"><b>${escH(t.texto)}</b></div><small class="muted">${new Date(t.creada * 1000).toLocaleString('es-ES', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}</small>
+      ${(t.msgs || []).map(m => `<div style="margin:3px 0 0 10px;font-size:.92em">${m.de === D.yo ? '↪️ Vosotros' : '💬 Juan'}: ${escH(m.texto)}</div>`).join('')}
+      <div style="display:flex;gap:6px;margin-top:6px;flex-wrap:wrap"><input class="tt-r" placeholder="Contestar…" style="flex:1;min-width:200px">
+        <button class="ac-go tt-ok">Contestar y cerrar</button><button class="btn tt-env">Solo contestar</button></div></div>`).join('');
+  B.querySelectorAll('[data-t]').forEach(c => { const id = c.dataset.t, inp = c.querySelector('.tt-r');
+    const env = async cerrar => { const texto = inp.value.trim(); if (!texto && !cerrar) return alertBox('Escribe la respuesta');
+      try { await jpost(`/api/tareas/${id}/responder`, { texto, cerrar }); tiTareasBox(); } catch (e) { alertBox(e.message); } };
+    c.querySelector('.tt-ok').onclick = () => env(true); c.querySelector('.tt-env').onclick = () => env(false); });
+}
