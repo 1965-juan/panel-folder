@@ -44,7 +44,7 @@ PERFILES = {
     "almacen": {"empresas": ["DISTRIPLUS"], "modulos": ["ventas", "pedidos", "articulos", "ac", "compras", "tablero", "tienda", "etiquetas", "inventario", "correoalm", "tareas"], "sin_facturas": True},
     "compras": {"empresas": ["DISTRIPLUS", "LOGIPAPER"], "modulos": ["ventas", "pedidos", "articulos", "ac", "tablero"], "sin_facturas": True},
     # Marta (comercial): ventas de papelería (Distriplus y Logipaper), traspasos entre tiendas, inventario, estadísticas y tareas de Juan
-    "comercial": {"empresas": ["DISTRIPLUS", "LOGIPAPER"], "modulos": ["comercial", "ventas", "presupuestos", "pedidos", "articulos", "ac", "inventario", "tareas", "etiquetas", "cierres"],
+    "comercial": {"empresas": ["DISTRIPLUS", "LOGIPAPER"], "modulos": ["comercial", "ventas", "pedidos", "articulos", "ac", "inventario", "tareas", "etiquetas", "cierres"],
                   "nombre": "MARTA (COMERCIAL)"},
     "tienda1": {"empresas": ["DISTRIPLUS"], "modulos": ["tienda", "etiquetas", "inventario", "tareas"], "tienda": "T1", "nombre": "TIENDA 1"},
     "tienda2": {"empresas": ["DISTRIPLUS"], "modulos": ["tienda", "etiquetas", "inventario", "tareas"], "tienda": "T2", "nombre": "TIENDA 2"},
