@@ -27,7 +27,7 @@ def setup(app, *, data_dir, current_user, es_admin, nombre_usuario):
         c.execute("""CREATE TABLE IF NOT EXISTS tareas (id INTEGER PRIMARY KEY AUTOINCREMENT, creada REAL, autor TEXT, tipo TEXT,
                      texto TEXT, fecha TEXT, estado TEXT DEFAULT 'abierta', hecha REAL, msgs TEXT DEFAULT '[]',
                      visto_juan REAL DEFAULT 0, visto_autor REAL DEFAULT 0, cambio REAL, quien TEXT)""")
-        for col in ("adj TEXT DEFAULT '[]'", "para TEXT"):
+        for col in ("adj TEXT DEFAULT '[]'", "para TEXT", "ref TEXT"):
             try:
                 c.execute(f"ALTER TABLE tareas ADD COLUMN {col}")
             except sqlite3.OperationalError:
@@ -122,8 +122,9 @@ def setup(app, *, data_dir, current_user, es_admin, nombre_usuario):
         para = (b.get("para") or "").strip() if es_admin(u) else None   # Juan manda tareas a almacén, comercial o contabilidad
         ahora = time.time()
         with lock, con() as c:
-            cur = c.execute("INSERT INTO tareas (creada, autor, tipo, texto, fecha, cambio, visto_autor, quien, adj, para, visto_juan) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
-                            (ahora, u, tipo, texto[:4000], fecha, ahora, 0 if para else ahora, u, json.dumps(adj, ensure_ascii=False), para or None, ahora))
+            cur = c.execute("INSERT INTO tareas (creada, autor, tipo, texto, fecha, cambio, visto_autor, quien, adj, para, visto_juan, ref) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                            (ahora, u, tipo, texto[:4000], fecha, ahora, 0 if para else ahora, u, json.dumps(adj, ensure_ascii=False), para or None, ahora,
+                             (b.get("ref") or "")[:80] or None))
             tid = cur.lastrowid
         if para:
             aviso_destino(para, f"📝 Tarea de Juan:\n\n{texto[:1500]}\n\nContéstala en el panel (arriba, en «Tareas de Juan»).")
@@ -132,6 +133,23 @@ def setup(app, *, data_dir, current_user, es_admin, nombre_usuario):
                   + f"\n\n{texto[:1500]}" + (f"\n\n📎 {len(adj)} adjunto(s): " + ", ".join(a["nombre"] for a in adj) if adj else "")
                   + "\n\nContéstala en el panel → Tareas")
         return {"ok": True, "id": tid}
+
+    @app.get("/api/tareas/refs")
+    def por_refs(request: Request, refs: str):
+        """Tareas ya pedidas sobre algo (p. ej. cli:123 = un cliente en Facturar albaranes), para marcarlo y no volver a pedirlo."""
+        u = puede(current_user(request))
+        rs_ = [x for x in (refs or "").split(",") if x][:500]
+        if not rs_:
+            return {}
+        nombres = dict(DESTINOS)
+        with con() as c:
+            q = f"SELECT * FROM tareas WHERE ref IN ({','.join('?' * len(rs_))}) AND (estado='abierta' OR hecha > ?)" + ("" if es_admin(u) else " AND (autor=? OR para=?)")
+            filas = [fila(r) for r in c.execute(q + " ORDER BY id DESC", rs_ + [time.time() - 30 * 86400] + ([] if es_admin(u) else [u, u]))]
+        out = {}
+        for t in filas:
+            out.setdefault(t["ref"], []).append({"id": t["id"], "para": nombres.get(t["para"], t["para"] or ""), "texto": t["texto"], "estado": t["estado"],
+                                                 "creada": t["creada"], "msgs": [{"de": nombres.get(m["de"], "Juan" if m["de"] == "administrador" else m["de"]), "texto": m["texto"]} for m in t["msgs"]]})
+        return out
 
     @app.post("/api/tareas/{tid}/responder")
     async def responder(tid: int, request: Request):

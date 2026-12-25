@@ -555,6 +555,7 @@ let FA = null, FA_SIN = {}, FA_GIM = null;   // FA_SIN: encargos de tienda aún 
 async function faCargar() {
   $('#fa-l').innerHTML = '<p class="muted">Cargando albaranes…</p>'; $('#fa-out').innerHTML = '';
   try { FA = await api('/api/facturar/albaranes'); } catch (e) { $('#fa-l').innerHTML = `<p class="err">${escH(e.message)}</p>`; return; }
+  FA_TAR = {};
   if (!FA_GIM) { try { FA_GIM = new Set((await api('/api/ords/pide_ord')).ids); } catch (e) { FA_GIM = new Set(); } }
   try { FA_SIN = {}; (await api('/api/tienda/llegados_todos')).forEach(x => FA_SIN[x.ref] = x.directo ? 'sin albarán firmado' : 'sin recoger en ' + x.tienda_nombre); } catch (e) { }
   FA.grupos.forEach(g => g.albaranes.forEach(a => a.marcado = false));
@@ -636,7 +637,7 @@ function faPinta() {
   const gs = FA.grupos.filter(g => !q || (g.cliente + ' ' + g.albaranes.map(a => a.ref + ' ' + a.pedido + ' ' + (a.entrega || '') + ' ' + (a.ord || '')).join(' ')).toLowerCase().includes(q));
   $('#fa-l').innerHTML = gs.length ? gs.map(g => { const i = FA.grupos.indexOf(g); return `<div class="fa-g">
       <div class="fa-h"><label><input type="checkbox" data-g="${i}" ${g.albaranes.every(a => a.marcado) ? 'checked' : ''}></label> <a href="#" class="fa-cli" data-g="${i}" title="Ver o cambiar la forma de pago" style="font-weight:700;color:inherit">${escH(g.cliente)}</a>
-        ${faFp(g)}${faPend(g)}<span>${eur(g.total)}</span><select data-e="${i}">${opt(g.empresa)}</select><small class="muted">${g.ultima ? 'última: ' + escH(g.ultima) : 'sin facturas anteriores'}</small></div>
+        ${faFp(g)}${faPend(g)}${typeof tareaMarca === 'function' ? tareaMarca(FA_TAR['cli:' + g.partner_id]) : ''}<span>${eur(g.total)}</span><select data-e="${i}">${opt(g.empresa)}</select><small class="muted">${g.ultima ? 'última: ' + escH(g.ultima) : 'sin facturas anteriores'}</small></div>
       ${g.albaranes.map((a, k) => `<div class="fa-arow"><label class="fa-a"><input type="checkbox" data-g="${i}" data-k="${k}" ${a.marcado ? 'checked' : ''}> ${escH(a.ref)} · ${escH(a.pedido)} · ${coDate(a.fecha)} · ${eur(a.importe)}
         ${a.almacen.startsWith('AC') ? '' : `<span class="bdg b-warn">sale de ${escH(a.almacen)}</span>`}${(FA_SIN || {})[a.pedido] ? `<span class="bdg b-warn" title="Encargo de tienda: aún no consta entregado al cliente">⏳ ${escH(FA_SIN[a.pedido])}</span>` : ''}</label> <a href="#" class="lnk fa-ver" data-id="${a.id}">ver qué lleva</a>
         ${a.entrega || (a.ord && !faPide(g)) ? `<div style="margin:1px 0 0 26px;font-size:.86em;color:#355">${a.entrega ? '📍 ' + escH(a.entrega) : ''}${a.ord && !faPide(g) ? ` <b style="color:#7a4a00">· ORD ${escH(a.ord)}</b>` : ''}</div>` : ''}
@@ -651,7 +652,9 @@ function faPinta() {
   $('#fa-l').querySelectorAll('.fa-ver').forEach(x => x.onclick = e => { e.preventDefault(); faVer(+x.dataset.id, x); });
   if (typeof tareaRapida === 'function') $('#fa-l').querySelectorAll('.fa-tarea').forEach(h => { const g = FA.grupos[h.dataset.g];
     const tienda = { T1: 'tienda1', T2: 'tienda2', T3: 'tiendalogipaper', VP: 'tiendalogipaper' }[((g.albaranes.find(a => !a.almacen.startsWith('AC')) || {}).almacen || '').split('/')[0]];
-    tareaRapida(h, `${g.cliente} · ${g.albaranes.map(a => a.ref + ' (' + a.pedido + ', ' + eur(a.importe) + ')').join(', ')}:\n`, tienda); });
+    tareaRapida(h, `${g.cliente} · ${g.albaranes.map(a => a.ref + ' (' + a.pedido + ', ' + eur(a.importe) + ')').join(', ')}:\n`, tienda, 'cli:' + g.partner_id,
+      () => { delete FA_TAR._ok; faTarCarga(); }); });
+  faTarCarga();
   $('#fa-l').querySelectorAll('.fa-cli').forEach(x => x.onclick = e => { e.preventDefault(); faCliFp(FA.grupos[x.dataset.g], x); });
   faFpCarga(); faPendCarga();
   $('#fa-l').querySelectorAll('.fa-ordrow').forEach(r => {
@@ -775,6 +778,18 @@ async function faCliFp(g, el) {
   box.querySelector('.ac-go').onclick = async () => { const tid = +box.querySelector('select').value; if (!tid) return;
     try { const r = await jpost('/api/clientes/forma_pago', { partner_id: g.partner_id, empresa: g.empresa, term_id: tid }); FA_FP[k] = r; faPinta(); }
     catch (e) { alertBox(e.message); } };
+}
+// Tareas ya pedidas sobre cada cliente
+let FA_TAR = {};
+async function faTarCarga() {
+  if (FA_TAR._ok) return;
+  try { const r = await api('/api/tareas/refs?refs=' + [...new Set(FA.grupos.map(g => 'cli:' + g.partner_id))].join(','));
+    // las pedidas antes de que se guardara el cliente: se reconocen por el texto («Cliente · albaranes…»)
+    try { const D = await api('/api/tareas'); const nom = Object.fromEntries((D.destinos || []).map(d => [d.u, d.nombre]));
+      D.tareas.filter(t => !t.ref && t.para).forEach(t => { const g = FA.grupos.find(g => t.texto.startsWith(g.cliente + ' · ')); if (!g) return;
+        (r['cli:' + g.partner_id] = r['cli:' + g.partner_id] || []).push({ id: t.id, para: nom[t.para] || t.para, texto: t.texto, estado: t.estado, creada: t.creada,
+          msgs: (t.msgs || []).map(m => ({ de: nom[m.de] || (m.de === 'administrador' ? 'Juan' : m.de), texto: m.texto })) }); }); } catch (e) { }
+    FA_TAR = Object.assign(r, { _ok: true }); faPinta(); } catch (e) { FA_TAR = { _ok: true }; }
 }
 // Más material del cliente sin servir (pedidos) o presupuestos vivos: por si conviene esperar y facturar todo junto
 let FA_PEND = {};

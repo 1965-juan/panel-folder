@@ -84,7 +84,7 @@ function tkPinta() {
 
 // ── 📝 Tarea rápida desde cualquier pantalla (Juan): un check «Tarea» que despliega a quién y el texto ──
 const TAREA_DEST = [['tienda1', 'Tienda 1'], ['tienda2', 'Tienda 2'], ['tiendalogipaper', 'Tienda 3 (Logipaper)'], ['almacen', 'Almacén'], ['comercial', 'Marta (comercial)'], ['contabilidad', 'Mayte']];
-function tareaRapida(host, base, def) {
+function tareaRapida(host, base, def, ref, despues) {
   if (!host) return;
   host.innerHTML = `<label style="cursor:pointer;font-size:.88em;color:#5a3e8a"><input type="checkbox" class="tr-chk"> 📝 Tarea</label><div class="tr-box" hidden
       style="margin-top:4px;padding:8px;border:1px solid #d9cdf0;border-radius:8px;background:#faf7ff;text-align:left">
@@ -97,9 +97,9 @@ function tareaRapida(host, base, def) {
     const para = (host.querySelector('input[type=radio]:checked') || {}).value, texto = box.querySelector('textarea').value.trim();
     if (!para) return alertBox('Elige a quién se la mandas');
     if (!texto) return alertBox('Escribe qué necesitas');
-    try { await jpost('/api/tareas', { tipo: 'consulta', texto, para });
+    try { await jpost('/api/tareas', { tipo: 'consulta', texto, para, ref: ref || '' });
       box.innerHTML = `<span style="color:#1e8e3e">✅ Tarea enviada a ${escH(TAREA_DEST.find(d => d[0] === para)[1])}. La respuesta te llega a 📝 Tareas.</span>`;
-      if (typeof tkContador === 'function') tkContador(); }
+      if (typeof tkContador === 'function') tkContador(); if (despues) setTimeout(despues, 1500); }
     catch (e) { host.querySelector('.tr-msg').textContent = '❌ ' + e.message; } };
 }
 
@@ -122,4 +122,14 @@ async function tiTareasBox() {
     const env = async cerrar => { const texto = inp.value.trim(); if (!texto && !cerrar) return alertBox('Escribe la respuesta');
       try { await jpost(`/api/tareas/${id}/responder`, { texto, cerrar }); tiTareasBox(); } catch (e) { alertBox(e.message); } };
     c.querySelector('.tt-ok').onclick = () => env(true); c.querySelector('.tt-env').onclick = () => env(false); });
+}
+
+// Marca «📝 TAREA» de lo ya pedido sobre algo; al pulsarla se ve qué se pidió, a quién y lo que han contestado
+function tareaMarca(ts) {
+  if (!ts || !ts.length) return '';
+  const ab = ts.some(t => t.estado === 'abierta'), resp = ts.some(t => t.msgs.length);
+  const col = ab ? (resp ? '#1a73e8' : '#b45309') : '#1e8e3e';
+  const det = ts.map(t => `📝 ${new Date(t.creada * 1000).toLocaleString('es-ES', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })} → ${t.para} (${t.estado === 'abierta' ? 'abierta' : 'cerrada'})\n${t.texto}`
+    + t.msgs.map(m => `\n   💬 ${m.de}: ${m.texto}`).join('')).join('\n\n');
+  return `<span onclick="event.preventDefault();alertBox(this.title)" title="${escH(det)}" style="cursor:pointer;font-size:.85em;font-weight:700;color:#fff;background:${col};border-radius:6px;padding:1px 7px">📝 TAREA${ab ? (resp ? ' · contestada' : ' · pendiente') : ' · cerrada'}</span>`;
 }
