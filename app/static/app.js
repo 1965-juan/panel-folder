@@ -116,8 +116,37 @@ function fill(col, list, sel = '.cards') {
   const box = document.querySelector(`.col[data-k="${col}"] ${sel}`);
   box.innerHTML = '';
   if (!list.length) box.innerHTML = '<p class="empty">Nada pendiente</p>';
-  list.forEach(c => box.appendChild(card(c)));
+  if (sel === '.cards' && (col === 'albaranes' || col === 'facturas')) fillAgrupado(box, col, list);
+  else list.forEach(c => box.appendChild(card(c)));
   if (sel === '.cards') document.querySelector(`.col[data-k="${col}"] .n`).textContent = list.length;
+}
+
+// Albaranes y facturas: varios del mismo cliente se apilan detrás del más nuevo; al pulsar se abren
+function fillAgrupado(box, col, list) {
+  const gs = new Map();
+  list.forEach(c => { const k = c.cliente || c.ref; if (!gs.has(k)) gs.set(k, []); gs.get(k).push(c); });
+  for (const [cli, ls] of gs) {
+    if (ls.length === 1) { box.appendChild(card(ls[0])); continue; }
+    ls.sort((a, b) => (b.fecha || '').localeCompare(a.fecha || ''));
+    const tot = ls.reduce((a, c) => a + (col === 'facturas' ? (c.pendiente || 0) : (c.total || 0)), 0);
+    const w = document.createElement('div');
+    w.className = 'pila';
+    w.style.cssText = 'position:relative;margin-bottom:14px';
+    const top = card(ls[0]);
+    top.style.cssText += ';position:relative;z-index:2;box-shadow:6px 6px 0 -1px #fff, 6px 6px 0 0 #cfc8dc, 0 1px 3px rgba(0,0,0,.08)';
+    top.insertAdjacentHTML('beforeend', `<div style="margin-top:6px;font-size:12px;font-weight:700;color:#4c1d70">📚 ${ls.length} ${col === 'facturas' ? 'facturas' : 'albaranes'} de este cliente · ${eur(tot)}
+      <span style="font-weight:600;color:#1a73e8">→ ${col === 'facturas' ? 'ver todas' : 'facturar en Facturación'}</span></div>`);
+    top.onclick = e => {
+      e.stopPropagation();
+      if (col === 'albaranes') { window.FA_ABRIR = { cliente: cli, refs: ls.flatMap(c => [c.ref, c.origen, c.pedido].filter(Boolean)) }; location.hash = '#facturacion'; return; }
+      const abierto = w.querySelector('.pila-todas');
+      if (abierto) { abierto.remove(); return; }
+      const t = document.createElement('div'); t.className = 'pila-todas'; t.style.cssText = 'margin:6px 0 0 10px;border-left:3px solid #cfc8dc;padding-left:6px';
+      ls.forEach(c => t.appendChild(card(c))); w.appendChild(t);
+    };
+    w.appendChild(top);
+    box.appendChild(w);
+  }
 }
 
 async function load() {

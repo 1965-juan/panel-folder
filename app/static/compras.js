@@ -561,6 +561,14 @@ async function faCargar() {
   FA.grupos.forEach(g => g.albaranes.forEach(a => a.marcado = false));
   $('#fa-emp').innerHTML = '<option value="">la de cada cliente</option>' + FA.empresas.map(e => `<option value="${e.id}">${escH(e.nombre.split(' ')[0])}</option>`).join('');
   if (!$('#fa-fecha').value) $('#fa-fecha').value = new Date().toISOString().slice(0, 10);
+  if (window.FA_ABRIR) {   // venimos del panel de Ventas: se deja solo ese cliente y se marcan sus albaranes
+    const ab = window.FA_ABRIR; window.FA_ABRIR = null; const refs = new Set(ab.refs || []);
+    let hay = false;
+    FA.grupos.forEach(g => g.albaranes.forEach(a => { if (refs.has(a.ref) || refs.has(a.pedido)) { a.marcado = true; hay = true; } }));
+    const g = FA.grupos.find(g => g.albaranes.some(a => a.marcado));
+    $('#fa-q').value = g ? g.cliente : ab.cliente;
+    if (!hay) $('#fa-q').value = ab.cliente;
+  }
   faPinta();
 }
 // vuelve a leer los albaranes sin perder lo marcado ni la empresa elegida; marca los indicados y reabre uno
@@ -580,7 +588,7 @@ function faTab(t) {
   ({ alb: faCargar, env: feCargar, ent: enCargar })[t]();
 }
 document.querySelectorAll('.fa-tabs button').forEach(b => b.onclick = () => faTab(b.dataset.t));
-function faOpen() { faTab(FA_TAB); }
+function faOpen() { faTab(window.FA_ABRIR ? 'alb' : FA_TAB); }
 $('#fa-emp').onchange = () => { const v = +$('#fa-emp').value; if (!v) return; FA.grupos.forEach(g => { if (g.albaranes.some(a => a.marcado)) g.empresa = v; }); $('#fa-emp').value = ''; faPinta(); };
 let FE = [];
 async function feCargar() {
