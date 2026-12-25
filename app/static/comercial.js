@@ -53,7 +53,7 @@ async function cmNegativos(sitio) {
     const tr = b.closest('tr'), q = tr.querySelector('.cmn-q').value || 0, n = tr.children[1].textContent.trim();
     if (!confirm(`¿Poner ${q} unidades de «${n}» en ${D.nombre}? Se ajusta el stock en Odoo.`)) return;
     b.disabled = true;
-    try { await jpost('/api/comercial/regularizar', { sitio, product_id: +b.dataset.reg, cantidad: q }); tr.style.opacity = .4; b.textContent = '✓ hecho'; }
+    try { await jpost('/api/comercial/regularizar', { sitio, product_id: +b.dataset.reg, cantidad: q }); tr.remove(); }
     catch (e) { alertBox(e.message); b.disabled = false; } });
   $('#cmn-all').onchange = e => W.querySelectorAll('.cmn-c').forEach(c => c.checked = e.target.checked);
   W.querySelectorAll('.cmn-q').forEach(i => i.oninput = () => { const c = i.closest('tr').querySelector('.cmn-c'); if (c) c.checked = true; });
@@ -66,6 +66,7 @@ async function cmNegativos(sitio) {
       try { await jpost('/api/comercial/regularizar', { sitio, product_id: +tr.dataset.p, cantidad: tr.querySelector('.cmn-q').value || 0 }); tr.style.opacity = .4; b.textContent = '✓ hecho'; b.disabled = true; ok++; }
       catch (e) { mal.push(tr.children[1].textContent.trim() + ': ' + e.message); } }
     alertBox(`✅ ${ok} regularizado(s)` + (mal.length ? `\n⚠️ ${mal.join('\n')}` : ''));
+    cmNegativos(sitio);   // se vuelve a cargar: lo regularizado desaparece de la lista
   };
   if (tienda) {
     $('#cmn-rec').onclick = async () => {
