@@ -5,9 +5,10 @@ $('#ve-hasta').onchange = () => veOpen(); $('#ve-pag').onchange = () => veOpen()
 const veFecha = d => { const x = new Date(); x.setDate(x.getDate() + d); return x.toISOString().slice(0, 10); };
 async function veOpen() {
   const pv = VE_T === 'prevision';
-  ['#ve-hasta', '#ve-csv', '#ve-imp', '#ve-add'].forEach(x => { const e = $(x); if (e) e.hidden = pv; });
-  [$('#ve-pag'), $('#ve-sue')].forEach(e => { if (e) e.closest('label').hidden = pv; });
-  ['#ve-emp', '#ve-faltan', '#ve-k', '#ve-form'].forEach(x => { const e = $(x); if (e) e.hidden = pv; });
+  const ver = (e, si) => { if (e) e.style.display = si ? '' : 'none'; };
+  ['#ve-hasta', '#ve-csv', '#ve-imp', '#ve-add', '#ve-emp', '#ve-faltan', '#ve-k', '#ve-form'].forEach(x => ver($(x), !pv));
+  [$('#ve-pag'), $('#ve-sue')].forEach(e => { if (e) ver(e.closest('label'), !pv); });
+  document.querySelectorAll('#v-ve .ve-nota-sueltos').forEach(e => ver(e, !pv));
   if (pv) return prevOpen();
   $('#ve-l').innerHTML = '<p class="muted">Cargando vencimientos…</p>';
   try { VE = await api(`/api/vencimientos?company=${company}&tipo=${VE_T}&hasta=${veFecha(+$('#ve-hasta').value)}&incluir_pagados=${$('#ve-pag').checked ? 1 : 0}`); }
@@ -158,7 +159,7 @@ function prevPinta() {
       <td><small>${v.vence ? `<span style="${venc ? 'color:#b00020;font-weight:700' : ''}">${f(v.vence)}</span>` : ''}</small></td>
       <td><small>${escH(m.remesa ? m.remesa.empresa_n : v.empresa_n || '')}</small></td>
       <td><small>${TN[m.tipo] || m.tipo}</small></td>
-      <td>${m.remesa ? `<a href="#" class="pv-rem">${tercero}</a>` : `<a href="#" class="pv-det">${tercero}</a>`}${v.no_reclamar ? ' <small style="color:#6a1b9a;font-weight:700">🚫 NO RECLAMAR</small>' : ''}${v.reclamada ? ` <small style="color:#1a73e8">✉️ reclamada ${v.reclamada.veces}×</small>` : ''}<br>${conc}</td>
+      <td style="text-align:left">${m.remesa ? `<a href="#" class="pv-rem">${tercero}</a>` : `<a href="#" class="pv-det">${tercero}</a>`}${v.no_reclamar ? ' <small style="color:#6a1b9a;font-weight:700">🚫 NO RECLAMAR</small>' : ''}${v.reclamada ? ` <small style="color:#1a73e8">✉️ reclamada ${v.reclamada.veces}×</small>` : ''}<br>${conc}</td>
       <td style="text-align:right;color:#b00020">${m.debe ? eur(m.debe) : ''}</td><td style="text-align:right;color:#1e8e3e">${m.haber ? eur(m.haber) : ''}</td>
       <td style="text-align:right;font-weight:700;${m.saldo < 0 ? 'color:#b00020' : ''}">${eur(m.saldo)}</td></tr><tr class="pv-x" data-x="${i}" hidden><td colspan="8"></td></tr>`;
   };
@@ -174,7 +175,7 @@ function prevPinta() {
       <div class="card" style="padding:10px 12px"><small class="muted">Pagos previstos</small><div style="font-size:22px;font-weight:700;color:#b00020">${eur(R.pagos)}</div></div>
       <div class="card" style="padding:10px 12px"><small class="muted">Saldo al final</small><div style="font-size:22px;font-weight:700">${eur(ms.length ? ms[ms.length - 1].saldo : +PV_F.saldo || 0)}</div></div>
       <div class="card" style="padding:10px 12px;${minimo < 0 ? 'border:2px solid #b00020' : ''}"><small class="muted">Saldo más bajo</small><div style="font-size:22px;font-weight:700;${minimo < 0 ? 'color:#b00020' : ''}">${eur(minimo)}</div>${minimo < 0 ? `<small style="color:#b00020">⚠️ el ${f((ms.find(m => m.saldo === minimo) || {}).fecha)} hay que hacer un ingreso</small>` : ''}</div></div>
-    <div style="overflow:auto"><table class="tbl" style="width:100%"><thead><tr><th>Fecha</th><th>Vence</th><th>Empresa</th><th>Tipo</th><th>Cliente / proveedor</th><th style="text-align:right">Debe</th><th style="text-align:right">Haber</th><th style="text-align:right">Saldo</th></tr></thead>
+    <div style="overflow:auto"><table class="tbl" style="width:100%"><thead><tr><th>Fecha</th><th>Vence</th><th>Empresa</th><th>Tipo</th><th style="text-align:left">Cliente / proveedor</th><th style="text-align:right">Debe</th><th style="text-align:right">Haber</th><th style="text-align:right">Saldo</th></tr></thead>
     <tbody>${ms.map(fila).join('') || '<tr><td colspan="8" class="muted">Nada en esas fechas</td></tr>'}</tbody></table></div>`;
   $('#pv-go').onclick = () => { PV_F.desde = $('#pv-d').value; PV_F.hasta = $('#pv-h').value; PV_F.emp = $('#pv-e').value; PV_F.saldo = +$('#pv-s').value || 0; prevOpen(); };
   $('#pv-s').onchange = () => { PV_F.saldo = +$('#pv-s').value || 0; prevPinta(); };
