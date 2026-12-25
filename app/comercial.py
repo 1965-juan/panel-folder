@@ -145,6 +145,34 @@ def setup(app, *, odoo, current_user, guard, es_admin):
             return out
         return guard(run)
 
+    @app.get("/api/clientes/pendientes")
+    def cli_pendientes(request: Request, ids: str):
+        """Para facturar: si el cliente tiene más pedidos sin servir o presupuestos vivos (por si conviene esperar y facturar todo junto)."""
+        current_user(request)
+
+        def run():
+            pids = [int(x) for x in (ids or "").split(",") if x.strip().isdigit()][:300]
+            if not pids:
+                return {}
+            com = {p["id"]: p["commercial_partner_id"][0] for p in odoo.search_read("res.partner", [("id", "in", pids), ("active", "in", [True, False])],
+                                                                                        ["commercial_partner_id"], EMPRESAS, limit=1000)}
+            coms = list(set(com.values()))
+            hoy = __import__("datetime").date.today().isoformat()
+            sos = odoo.search_read("sale.order", [("partner_id.commercial_partner_id", "in", coms),
+                                                  "|", "&", ("state", "=", "sale"), ("delivery_status", "in", ["pending", "partial"]),
+                                                  "&", ("state", "in", ["draft", "sent"]), "|", ("validity_date", "=", False), ("validity_date", ">=", hoy)],
+                                   ["name", "state", "amount_untaxed", "partner_id", "date_order", "delivery_status", "company_id"], EMPRESAS, limit=2000)
+            cp = {p["id"]: p["commercial_partner_id"][0] for p in odoo.search_read("res.partner", [("id", "in", list({s["partner_id"][0] for s in sos}))],
+                                                                                    ["commercial_partner_id"], EMPRESAS, limit=2000)} if sos else {}
+            por = {}
+            for s_ in sos:
+                d = por.setdefault(cp.get(s_["partner_id"][0]), {"pedidos": [], "presupuestos": []})
+                (d["pedidos"] if s_["state"] == "sale" else d["presupuestos"]).append(
+                    {"id": s_["id"], "nombre": s_["name"], "importe": s_["amount_untaxed"], "fecha": (s_["date_order"] or "")[:10],
+                     "parcial": s_.get("delivery_status") == "partial", "empresa": s_["company_id"][1].split()[0]})
+            return {str(p_): por.get(com.get(p_), {"pedidos": [], "presupuestos": []}) for p_ in pids}
+        return guard(run)
+
     @app.get("/api/clientes/terminos")
     def terminos(request: Request, empresa: int):
         current_user(request)

@@ -636,7 +636,7 @@ function faPinta() {
   const gs = FA.grupos.filter(g => !q || (g.cliente + ' ' + g.albaranes.map(a => a.ref + ' ' + a.pedido + ' ' + (a.entrega || '') + ' ' + (a.ord || '')).join(' ')).toLowerCase().includes(q));
   $('#fa-l').innerHTML = gs.length ? gs.map(g => { const i = FA.grupos.indexOf(g); return `<div class="fa-g">
       <div class="fa-h"><label><input type="checkbox" data-g="${i}" ${g.albaranes.every(a => a.marcado) ? 'checked' : ''}></label> <a href="#" class="fa-cli" data-g="${i}" title="Ver o cambiar la forma de pago" style="font-weight:700;color:inherit">${escH(g.cliente)}</a>
-        ${faFp(g)}<span>${eur(g.total)}</span><select data-e="${i}">${opt(g.empresa)}</select><small class="muted">${g.ultima ? 'última: ' + escH(g.ultima) : 'sin facturas anteriores'}</small></div>
+        ${faFp(g)}${faPend(g)}<span>${eur(g.total)}</span><select data-e="${i}">${opt(g.empresa)}</select><small class="muted">${g.ultima ? 'última: ' + escH(g.ultima) : 'sin facturas anteriores'}</small></div>
       ${g.albaranes.map((a, k) => `<div class="fa-arow"><label class="fa-a"><input type="checkbox" data-g="${i}" data-k="${k}" ${a.marcado ? 'checked' : ''}> ${escH(a.ref)} · ${escH(a.pedido)} · ${coDate(a.fecha)} · ${eur(a.importe)}
         ${a.almacen.startsWith('AC') ? '' : `<span class="bdg b-warn">sale de ${escH(a.almacen)}</span>`}${(FA_SIN || {})[a.pedido] ? `<span class="bdg b-warn" title="Encargo de tienda: aún no consta entregado al cliente">⏳ ${escH(FA_SIN[a.pedido])}</span>` : ''}</label> <a href="#" class="lnk fa-ver" data-id="${a.id}">ver qué lleva</a>
         ${a.entrega || (a.ord && !faPide(g)) ? `<div style="margin:1px 0 0 26px;font-size:.86em;color:#355">${a.entrega ? '📍 ' + escH(a.entrega) : ''}${a.ord && !faPide(g) ? ` <b style="color:#7a4a00">· ORD ${escH(a.ord)}</b>` : ''}</div>` : ''}
@@ -653,7 +653,7 @@ function faPinta() {
     const tienda = { T1: 'tienda1', T2: 'tienda2', T3: 'tiendalogipaper', VP: 'tiendalogipaper' }[((g.albaranes.find(a => !a.almacen.startsWith('AC')) || {}).almacen || '').split('/')[0]];
     tareaRapida(h, `${g.cliente} · ${g.albaranes.map(a => a.ref + ' (' + a.pedido + ', ' + eur(a.importe) + ')').join(', ')}:\n`, tienda); });
   $('#fa-l').querySelectorAll('.fa-cli').forEach(x => x.onclick = e => { e.preventDefault(); faCliFp(FA.grupos[x.dataset.g], x); });
-  faFpCarga();
+  faFpCarga(); faPendCarga();
   $('#fa-l').querySelectorAll('.fa-ordrow').forEach(r => {
     const id = +r.dataset.id, out = r.querySelector('.fa-or');
     const guardar = async o => { o = (o || '').trim(); if (!o) return alertBox('Escribe la ORD');
@@ -775,6 +775,20 @@ async function faCliFp(g, el) {
   box.querySelector('.ac-go').onclick = async () => { const tid = +box.querySelector('select').value; if (!tid) return;
     try { const r = await jpost('/api/clientes/forma_pago', { partner_id: g.partner_id, empresa: g.empresa, term_id: tid }); FA_FP[k] = r; faPinta(); }
     catch (e) { alertBox(e.message); } };
+}
+// Más material del cliente sin servir (pedidos) o presupuestos vivos: por si conviene esperar y facturar todo junto
+let FA_PEND = {};
+function faPend(g) { const d = FA_PEND[g.partner_id]; if (!d) return '';
+  const mios = new Set(g.albaranes.map(a => a.pedido));
+  const ped = d.pedidos.filter(p => !mios.has(p.nombre) || p.parcial), pre = d.presupuestos;
+  const t = (l) => l.map(p => `${p.nombre} · ${p.fecha.split('-').reverse().join('/')} · ${eur(p.importe)}${p.parcial ? ' (servido en parte)' : ''}`).join('\n');
+  return (ped.length ? `<a class="fa-pd" href="#" onclick="event.preventDefault();alertBox(this.title)" title="${escH('Pedidos sin servir del todo:\n' + t(ped))}" style="font-size:.85em;font-weight:700;color:#7a4a00;border:1px solid #e0a800;background:#fff8e1;border-radius:6px;padding:0 6px;text-decoration:none">📦 ${ped.length} pedido${ped.length > 1 ? 's' : ''} sin servir · ${eur(ped.reduce((a, p) => a + p.importe, 0))}</a>` : '')
+    + (pre.length ? ` <span onclick="alertBox(this.title)" title="${escH('Presupuestos vivos:\n' + t(pre))}" style="cursor:pointer;font-size:.85em;font-weight:700;color:#5a3e8a;border:1px solid #b39ddb;background:#f3eefc;border-radius:6px;padding:0 6px">📝 ${pre.length} presupuesto${pre.length > 1 ? 's' : ''} · ${eur(pre.reduce((a, p) => a + p.importe, 0))}</span>` : '');
+}
+async function faPendCarga() {
+  const falta = [...new Set(FA.grupos.map(g => g.partner_id).filter(p => !FA_PEND[p]))];
+  if (!falta.length) return;
+  try { Object.assign(FA_PEND, await api('/api/clientes/pendientes?ids=' + falta.join(','))); falta.forEach(p => FA_PEND[p] = FA_PEND[p] || { pedidos: [], presupuestos: [] }); faPinta(); } catch (e) { falta.forEach(p => FA_PEND[p] = { pedidos: [], presupuestos: [] }); }
 }
 function faPide(g) { return !!(FA_GIM && FA_GIM.has(g.partner_id)); }
 async function faFacturar(modo) {
