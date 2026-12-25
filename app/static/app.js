@@ -1161,6 +1161,7 @@ $('#company').onchange = e => { company = e.target.value; try { localStorage.set
     $('#upd').hidden = !yo.puede_actualizar; $('#clave-cl').hidden = !yo.puede_actualizar;
     ADMIN = !!yo.admin; MODS = yo.modulos || [];
     document.querySelectorAll('.side nav a[data-m]').forEach(a => a.hidden = a.dataset.m === 'clientes' ? !['ventas', 'ac'].some(m => MODS.includes(m)) : a.dataset.m === 'admin' ? !yo.admin : !MODS.includes(a.dataset.m));
+    { const cj = document.querySelector('.side nav a[data-v="cajas"]'); if (cj && MODS.includes('comercial')) cj.hidden = true; }   // las cajas van dentro de Comercial
     if (!ADMIN) MODS = MODS.filter(m => m !== 'seguimiento'); ['seguimiento'].forEach(k => { const a = document.querySelector(`.side nav a[data-v="${k}"]`); if (a && !ADMIN) a.hidden = true; });
     if (MODS.includes('tienda') && MODS.includes('ac')) { const a = document.querySelector('.side nav a[data-v="tienda"]'); if (a) a.textContent = 'Punto de venta'; }
     if (MODS.includes('compras') && !MODS.includes('facturacion')) { const a = document.querySelector('.side nav a[data-v="compras"]'); if (a) a.firstChild.textContent = 'Recepción albaranes '; }

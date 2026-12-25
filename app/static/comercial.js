@@ -5,10 +5,16 @@ const cmQ = n => (+n || 0).toLocaleString('es-ES', { maximumFractionDigits: 2 })
 
 function cmOpen() {
   const B = $('#cm');
-  B.innerHTML = `<div class="wa-tabs sg-tabs">${[['resumen', '📊 Resumen'], ['vendidos', '🧾 Vendidos por tienda'], ['articulo', '🔎 Estadística de un artículo']]
+  { const cj = document.getElementById('cj'); if (cj && cj.closest('#cm')) document.getElementById('v-cj').appendChild(cj); }   // se devuelve a su sitio antes de repintar
+  B.innerHTML = `<div class="wa-tabs sg-tabs">${[['resumen', '📊 Resumen'], ['cajas', '💶 Cajas de tiendas'], ['vendidos', '🧾 Vendidos por tienda'], ['articulo', '🔎 Estadística de un artículo']]
     .map(([k, n]) => `<button data-t="${k}" class="${CM_T === k ? 'on' : ''}">${n}</button>`).join('')}</div><div id="cm-b"></div>`;
   B.querySelectorAll('[data-t]').forEach(b => b.onclick = () => { CM_T = b.dataset.t; cmOpen(); });
-  ({ resumen: cmResumen, vendidos: cmVendidos, articulo: cmArticulo })[CM_T]();
+  ({ resumen: cmResumen, cajas: cmCajas, vendidos: cmVendidos, articulo: cmArticulo })[CM_T]();
+}
+
+function cmCajas() {   // la pantalla de Cajas de tiendas, dentro de Comercial
+  const cj = document.getElementById('cj'); if (!cj) return;
+  $('#cm-b').appendChild(cj); cjOpen();
 }
 
 async function cmResumen() {
