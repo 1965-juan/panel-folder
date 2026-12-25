@@ -368,9 +368,10 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard):
             for r in c.execute("SELECT move_id, MAX(cuando) t, COUNT(*) n FROM reclamos GROUP BY move_id"):
                 rec[r["move_id"]] = {"ultima": r["t"], "veces": r["n"]}
         dentro = lambda f: (f or "9999") <= hasta and ((f or "") >= desde or (f or "") < hoy)
+        suelto = lambda v: v["origen"] == "odoo" and not re.search(r"invoice|refund", v.get("tipo_doc") or "")   # asiento de apertura, cobros sin conciliar…
         movs, remesas = [], {}
         for v in cob["vencimientos"]:
-            if v.get("pagado") or not dentro(v["fecha"]):
+            if v.get("pagado") or not dentro(v["fecha"]) or suelto(v):
                 continue
             t = tipo_cobro(v.get("forma")) if v["origen"] == "odoo" else "otros"
             v.update(tipo=t, no_reclamar=v.get("partner_id") in nor, reclamada=rec.get(v.get("move_id")))
@@ -384,7 +385,7 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard):
             movs.append({"fecha": d, "clase": "cobro", "tipo": "remesa", "haber": round(sum(x["importe"] for x in r["items"]), 2), "debe": 0,
                          "remesa": r})
         for v in pag["vencimientos"]:
-            if v.get("pagado") or not dentro(v["fecha"]):
+            if v.get("pagado") or not dentro(v["fecha"]) or suelto(v):
                 continue
             movs.append({"fecha": v["fecha"], "clase": "pago", "tipo": "pago", "debe": v["importe"], "haber": 0, "v": v})
         movs.sort(key=lambda m: (m["fecha"] or "9999", m["clase"] != "cobro"))
