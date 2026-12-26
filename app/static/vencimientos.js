@@ -85,7 +85,7 @@ function veMarcas(v) {
   return (v.no_reclamar ? ' <small style="color:#6a1b9a;font-weight:700">🚫 NO RECLAMAR</small>' : '') + veRecl(v.reclamada);
 }
 function veBotones(v) {
-  if (!v || VE_T === 'pagos' || v.origen !== 'odoo' || !v.aml_id || !v.move_id) return '';
+  if (!v || VE_T === 'pagos' || v.origen !== 'odoo' || !v.aml_id || !v.move_id || /refund/.test(v.tipo_doc || '')) return '';
   return `<br><button class="lnk" data-g="vto">📅 cambiar vencimiento</button><button class="lnk" data-g="nr" style="color:#6a1b9a">${v.no_reclamar ? '✅ quitar NO RECLAMAR' : '🚫 no reclamar'}</button>${v.no_reclamar ? '' : '<button class="lnk" data-g="rec" style="color:#1a73e8;font-weight:700">✉️ reclamar pago</button>'}<button class="lnk" data-g="oc" title="No se va a cobrar: que no salga en el panel (no toca Odoo)">🙈 esconder</button>`;
 }
 async function veGestion(a, v, x, recargar) {
@@ -264,6 +264,7 @@ async function vdOpen() {
 }
 // forma de pago de la factura (o de la ficha del cliente) y de dónde salió el pedido
 function vdForma(v) {
+  if (/refund/.test(v.tipo_doc || '')) return ' <span style="display:inline-block;border-radius:10px;padding:1px 7px;font-size:11px;font-weight:700;background:#e6f4ea;color:#188038;border:1px solid #81c995">🔄 ABONO a favor del cliente · no se reclama</span>';
   const fo = v.forma || v.forma_ficha || '', giro = !/contado|inmediat|transfer|confirming|tarjeta/i.test(fo) && /recibo|remesa|giro|fin del? mes|domicil|sepa|banco|pago d[ií]a|d[ií]as/i.test(fo);
   const b = (t, c, tt) => ` <span title="${escH(tt || '')}" style="display:inline-block;border-radius:10px;padding:1px 7px;font-size:11px;font-weight:700;white-space:nowrap;${c}">${t}</span>`;
   let h = !fo ? b('⚠️ SIN FORMA DE PAGO', 'background:#fff3cd;color:#8a5300;border:1px solid #e0b100', 'Ni la factura ni la ficha del cliente tienen forma de pago: no ha entrado en ninguna remesa')

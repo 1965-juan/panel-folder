@@ -545,6 +545,8 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard):
             ms = [m for m in ms if m["state"] == "posted" and m["move_type"] in ("out_invoice", "out_refund") and m["amount_residual"]]
             if not ms:
                 raise HTTPException(400, "No hay facturas de cliente contabilizadas pendientes")
+            if not any(m["move_type"] == "out_invoice" for m in ms):
+                raise HTTPException(400, "Eso es un abono a favor del cliente: no se reclama")
             if len({m["commercial_partner_id"][0] for m in ms}) > 1:
                 raise HTTPException(400, "Las facturas marcadas son de clientes distintos: reclama cada cliente por separado")
             m0 = ms[0]
