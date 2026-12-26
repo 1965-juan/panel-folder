@@ -343,6 +343,13 @@ def setup(app, *, odoo, current_user, guard, es_admin, data_dir):
             ms = odoo.search_read("account.move", ["|", ("id", "in", list(mids)), ("name", "in", noms)], ["name", "state", "is_move_sent", "move_type", "ref"], T) if (mids or noms) else []
             por_id = {m["id"]: m for m in ms}
             por_nom = {m["name"]: m for m in ms}
+            no_subidas, cruce_ok = set(), False
+            try:   # lo que el último cruce con el portal e-Factura de Gimeno dice que no ha llegado
+                cr = json.load(open(data_dir / "cruce_gimeno_ultimo.json"))
+                no_subidas = {x["numero"] for x in (cr.get("bloques") or {}).get("no_subida", [])}
+                cruce_ok = True
+            except Exception:
+                pass
             for r in puestas:
                 so = sos.get(r["pedido"])
                 if so:
@@ -358,8 +365,11 @@ def setup(app, *, odoo, current_user, guard, es_admin, data_dir):
                     r.update(sigue="borrador", sigue_txt="🧾 factura en borrador: falta validarla y enviarla")
                 elif not all(m.get("is_move_sent") for m in fs):
                     r.update(sigue="sin_enviar", sigue_txt="✉️ factura " + ", ".join(m["name"] for m in fs if not m.get("is_move_sent")) + " validada SIN ENVIAR")
+                elif any(m["name"] in no_subidas for m in fs):
+                    r.update(sigue="no_subida", sigue_txt="📤 factura " + ", ".join(m["name"] for m in fs if m["name"] in no_subidas)
+                             + " enviada, pero el portal de Gimeno todavía no la tiene (mira Cruce de facturas)")
                 else:
-                    r.update(sigue="enviada", sigue_txt="✅ factura " + ", ".join(m["name"] for m in fs) + " enviada")
+                    r.update(sigue="enviada", sigue_txt="✅ factura " + ", ".join(m["name"] for m in fs) + " enviada" + (" y en el portal" if cruce_ok else ""))
         except Exception as ex:
             print("[ords] seguimiento:", ex, flush=True)
 

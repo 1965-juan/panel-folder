@@ -283,7 +283,7 @@ async function ordBox(revisar) {
   const L = D.ords.filter(o => o.estado !== 'descartada'), dud = L.filter(o => o.estado === 'dudas'), puestas = L.filter(o => o.estado === 'puesta');
   // las que ya tienen la factura enviada (o el pedido cancelado) ya no hay que hacer nada: van a «hechas»
   const ok = puestas.filter(o => !['enviada', 'cancelado'].includes(o.sigue)), hechas = puestas.filter(o => ['enviada', 'cancelado'].includes(o.sigue));
-  const SC = { pedido: '#1a4c8a', borrador: '#b45309', sin_enviar: '#b00020', enviada: '#188038', cancelado: '#777' };
+  const SC = { pedido: '#1a4c8a', borrador: '#b45309', sin_enviar: '#b00020', no_subida: '#b45309', enviada: '#188038', cancelado: '#777' };
   const abierto = B.open || !!dud.length;
   B.hidden = false;
   const fila = o => `<tr data-h="${escH(o.hist_id)}" style="cursor:pointer"><td><b>${escH(o.ord)}</b></td><td>${o.pedido ? '→ <b>' + escH(o.pedido) + '</b>' : '<span style="color:#b45309">sin pedido</span>'}</td>
@@ -292,9 +292,9 @@ async function ordBox(revisar) {
       <button class="lnk" id="ord-rev" style="margin-left:8px">🔄 revisar ahora</button></summary>
     <div id="ord-det"></div>
     ${dud.length ? `<h4 style="margin:8px 0 4px">Por decidir <small class="muted">(pulsa para ver el correo y los pedidos del cliente)</small></h4><table class="co-t"><tbody>${dud.map(fila).join('')}</tbody></table>` : ''}
-    <p class="muted" style="margin:6px 0;font-size:.9em">ℹ️ Poner la ORD solo la <b>escribe en el pedido y en su factura</b> (si ya existe). <b>No factura ni envía nada.</b> Cada una se queda en «Puestas» diciendo lo que falta, y pasa sola a «Hechas» cuando la factura con esa ORD está enviada.</p>
+    <p class="muted" style="margin:6px 0;font-size:.9em">ℹ️ Poner la ORD solo la <b>escribe en el pedido y en su factura</b> (si ya existe). <b>No factura ni envía nada.</b> Cada una se queda en «Puestas» diciendo lo que falta, y pasa sola a «Hechas» cuando la factura con esa ORD está enviada y el portal de Gimeno ya la tiene.</p>
     ${ok.length ? `<h4 style="margin:10px 0 4px">Puestas · falta facturar o enviar</h4><table class="co-t"><tbody>${ok.map(fila).join('')}</tbody></table>` : ''}
-    ${hechas.length ? `<details style="margin-top:8px"><summary class="muted" style="cursor:pointer">✅ Hechas: ORD puesta y factura enviada (${hechas.length})</summary><table class="co-t"><tbody>${hechas.map(fila).join('')}</tbody></table></details>` : ''}
+    ${hechas.length ? `<details style="margin-top:8px"><summary class="muted" style="cursor:pointer">✅ Hechas: ORD puesta, factura enviada y en el portal (${hechas.length})</summary><table class="co-t"><tbody>${hechas.map(fila).join('')}</tbody></table></details>` : ''}
     ${!L.length ? '<p class="muted">Todavía no ha llegado ninguna ORD.</p>' : ''}`;
   B.open = abierto;
   $('#ord-rev').onclick = e => { e.preventDefault(); B.open = true; ordBox(true); };
