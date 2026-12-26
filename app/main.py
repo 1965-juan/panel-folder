@@ -1720,11 +1720,24 @@ async def api_email_presu(request: Request, oid: int, company: str = "all"):
         tpl = odoo.search_read("mail.template", [("model", "=", "sale.order"), ("name", "=", plantillas[tipo])], ["id"], [c], limit=1)
         if not tpl:
             raise HTTPException(400, f"No encuentro la plantilla «{plantillas[tipo]}» en Odoo")
-        ev = {"email_from": "Folder Castellón <info@foldercastellon.es>", "reply_to": "info@foldercastellon.es"}
+        ev = {"email_from": remitente(c), "reply_to": "info@foldercastellon.es"}
         if b.get("para"):
             ev.update({"email_to": ",".join(para), "recipient_ids": [], "email_cc": ""})
         nota = (b.get("nota") or "").strip()
-        if not nota:
+        if c == INGRAF:
+            # INGRAF: se prepara el correo de la plantilla, se le pone el logo y los datos de INGRAF (y la nota, si hay) y se envía
+            import html as _h
+            mid = odoo.call("mail.template", "send_mail", [c], ids=[tpl[0]["id"]], res_id=oid, force_send=False, email_values=ev)
+            mid = mid[0] if isinstance(mid, list) else mid
+            mm = odoo.search_read("mail.mail", [("id", "=", mid)], ["body_html", "subject"], [c])
+            extra = ('<div style="margin:0 0 16px;padding:12px 14px;border-left:4px solid #f39200;background:#fff8ee;font-size:14px;line-height:1.5">'
+                     + _h.escape(nota).replace("\n", "<br>") + "</div>") if nota else ""
+            vals = {"body_html": marca_ingraf(extra + ((mm[0].get("body_html") or "") if mm else ""), c)}
+            if mm and mm[0].get("subject"):
+                vals["subject"] = mm[0]["subject"].replace("Folder Castellón", "INGRAF Castellón")
+            odoo.call("mail.mail", "write", [c], ids=[mid], vals=vals)
+            odoo.call("mail.mail", "send", [c], ids=[mid])
+        elif not nota:
             odoo.call("mail.template", "send_mail", [c], ids=[tpl[0]["id"]], res_id=oid, force_send=True, email_values=ev)
         else:
             # comentario o pregunta del panel encima del texto de siempre: se prepara el correo, se le añade y se envía
@@ -1750,6 +1763,11 @@ async def api_email_presu(request: Request, oid: int, company: str = "all"):
         return {"ok": True, "pedido": so["name"], "email": ", ".join(para)}
 
     return guard(run)
+
+
+# Correos de INGRAF (imprenta): logo de Factoría Creativa y datos de INGRAF, para que el cliente sepa a quién hacer la ORD.
+# El contacto (info@, teléfonos, web) y los colores son los de siempre. Los albaranes impresos no cambian.
+from .marca import INGRAF, remitente, marca_ingraf   # noqa: E402
 
 
 PLANTILLA_MSG = {"albaran": ("Panel - Mensaje al cliente con albarán", "stock.picking", "folder_albaran_membrete.report_delivery_membrete"),
@@ -1806,7 +1824,9 @@ async def api_mensaje_cliente(request: Request, oid: int, company: str = "all"):
 <div style="border:1px solid #e4e1da;border-top:0;padding:18px 20px;border-radius:0 0 8px 8px">{cuerpo}
 <p>Un saludo,<br><b>Folder Castellón</b><br><span style="color:#6b6778;font-size:13px">info@foldercastellon.es · Tel. 964 27 04 31 · WhatsApp 673 10 96 93 · www.foldercastellon.com</span></p>
 </div></div>"""
-        ev = {"email_to": para, "subject": asunto, "body_html": html, "email_from": "Folder Castellón <info@foldercastellon.es>",
+        if c == INGRAF:
+            asunto = asunto.replace("Folder Castellón", "INGRAF Castellón")
+        ev = {"email_to": para, "subject": asunto, "body_html": marca_ingraf(html, c), "email_from": remitente(c),
               "reply_to": "info@foldercastellon.es", "recipient_ids": [(6, 0, [])]}
         if adj == "albaran":
             pid = int(b.get("albaran_id") or 0)
@@ -1939,8 +1959,9 @@ async def api_factura_email(request: Request, fid: int, company: str = "all"):
 <p>Un saludo,<br><b>Folder Castellón</b><br><span style="color:#6b6778;font-size:13px">info@foldercastellon.es · Tel. 964 27 04 31 · WhatsApp 673 10 96 93 · www.foldercastellon.com</span></p>
 </div></div>"""
         ev = {"email_to": ",".join(para), "recipient_ids": [(6, 0, [])], "email_cc": "", "body_html": html,
-              "subject": (f"Recordatorio de pago · Factura {mv['name']}" if reclamar else f"Factura {mv['name']}") + " · Folder Castellón",
-              "email_from": "Folder Castellón <info@foldercastellon.es>", "reply_to": "info@foldercastellon.es"}
+              "subject": (f"Recordatorio de pago · Factura {mv['name']}" if reclamar else f"Factura {mv['name']}") + (" · INGRAF Castellón" if c == INGRAF else " · Folder Castellón"),
+              "email_from": remitente(c), "reply_to": "info@foldercastellon.es"}
+        ev["body_html"] = marca_ingraf(html, c)
         odoo.call("mail.template", "send_mail", [c], ids=[std[0]["res_id"]], res_id=fid, force_send=True, email_values=ev)
         try:
             odoo.call("account.move", "write", [c], ids=[fid], vals={"is_move_sent": True})

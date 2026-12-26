@@ -333,10 +333,20 @@ Ejemplo:
                         aviso = "el cliente no tiene email: no se ha enviado la confirmación"
                     else:
                         try:
-                            ev = {"email_from": "Folder Castellón <info@foldercastellon.es>", "reply_to": "info@foldercastellon.es"}
+                            from .marca import remitente, marca_ingraf, asunto, INGRAF
+                            ev = {"email_from": remitente(emp), "reply_to": "info@foldercastellon.es"}
                             if otro:
                                 ev.update({"email_to": otro, "recipient_ids": [], "email_cc": ""})
-                            odoo.call("mail.template", "send_mail", [emp], ids=[tpl[0]["id"]], res_id=so_id, force_send=True, email_values=ev)
+                            if emp == INGRAF:   # INGRAF: logo de Factoría Creativa y datos de INGRAF
+                                mid = odoo.call("mail.template", "send_mail", [emp], ids=[tpl[0]["id"]], res_id=so_id, force_send=False, email_values=ev)
+                                mid = mid[0] if isinstance(mid, list) else mid
+                                mm = odoo.search_read("mail.mail", [("id", "=", mid)], ["body_html", "subject"], [emp])
+                                if mm:
+                                    odoo.call("mail.mail", "write", [emp], ids=[mid], vals={"body_html": marca_ingraf(mm[0].get("body_html") or "", emp),
+                                                                                            "subject": asunto(mm[0].get("subject") or "", emp)})
+                                odoo.call("mail.mail", "send", [emp], ids=[mid])
+                            else:
+                                odoo.call("mail.template", "send_mail", [emp], ids=[tpl[0]["id"]], res_id=so_id, force_send=True, email_values=ev)
                         except Exception as e:
                             aviso = f"no se pudo enviar la confirmación: {str(e)[:150]}"
             so = odoo.search_read("sale.order", [("id", "=", so_id)], ["name", "amount_untaxed", "amount_total", "state"], [emp])[0]
