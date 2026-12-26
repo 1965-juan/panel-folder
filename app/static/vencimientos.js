@@ -77,8 +77,12 @@ function vePinta() {
     veGestion(b.dataset.g, v, $('#ve-l').querySelector(`[data-x="${CSS.escape(v.id)}"]`), veOpen); });
 }
 // Cobros de Odoo: cambiar vencimiento, NO RECLAMAR y reclamar el pago, a la vista en cada línea
+function veRecl(r) {   // señal en rojo con la fecha de la última reclamación
+  if (!r) return '';
+  return ` <span title="Reclamada ${r.veces} vez/veces" style="display:inline-block;background:#d93025;color:#fff;font-size:11px;font-weight:700;border-radius:10px;padding:1px 7px;white-space:nowrap">✉️ RECLAMADA ${new Date(r.ultima * 1000).toLocaleDateString('es-ES')}${r.veces > 1 ? ` · ${r.veces}×` : ''}</span>`;
+}
 function veMarcas(v) {
-  return (v.no_reclamar ? ' <small style="color:#6a1b9a;font-weight:700">🚫 NO RECLAMAR</small>' : '') + (v.reclamada ? ` <small style="color:#1a73e8">✉️ reclamada ${v.reclamada.veces}×</small>` : '');
+  return (v.no_reclamar ? ' <small style="color:#6a1b9a;font-weight:700">🚫 NO RECLAMAR</small>' : '') + veRecl(v.reclamada);
 }
 function veBotones(v) {
   if (!v || VE_T === 'pagos' || v.origen !== 'odoo' || !v.aml_id || !v.move_id) return '';
@@ -197,7 +201,7 @@ function prevPinta() {
       <td><small>${v.vence ? `<span style="${venc ? 'color:#b00020;font-weight:700' : ''}">${f(v.vence)}</span>` : ''}</small></td>
       <td><small>${escH(m.remesa ? m.remesa.empresa_n : v.empresa_n || '')}</small></td>
       <td><small>${TN[m.tipo] || m.tipo}</small></td>
-      <td style="text-align:left">${m.remesa ? `<a href="#" class="pv-rem">${tercero}</a>` : `<a href="#" class="pv-det">${tercero}</a>`}${v.no_reclamar ? ' <small style="color:#6a1b9a;font-weight:700">🚫 NO RECLAMAR</small>' : ''}${v.reclamada ? ` <small style="color:#1a73e8">✉️ reclamada ${v.reclamada.veces}×</small>` : ''}<br>${conc}</td>
+      <td style="text-align:left">${m.remesa ? `<a href="#" class="pv-rem">${tercero}</a>` : `<a href="#" class="pv-det">${tercero}</a>`}${v.no_reclamar ? ' <small style="color:#6a1b9a;font-weight:700">🚫 NO RECLAMAR</small>' : ''}${veRecl(v.reclamada)}<br>${conc}</td>
       <td style="text-align:right;color:#b00020">${m.debe ? eur(m.debe) : ''}</td><td style="text-align:right;color:#1e8e3e">${m.haber ? eur(m.haber) : ''}</td>
       <td style="text-align:right;font-weight:700;${m.saldo < 0 ? 'color:#b00020' : ''}">${eur(m.saldo)}</td>
       <td style="text-align:left;white-space:nowrap">${!m.remesa && m.clase === 'cobro' && v.origen === 'odoo' ? `<button class="lnk" data-g="vto">📅 vencimiento</button><br><button class="lnk" data-g="nr" style="color:#6a1b9a">${v.no_reclamar ? '✅ quitar NO RECLAMAR' : '🚫 no reclamar'}</button>${v.no_reclamar ? '' : '<br><button class="lnk" data-g="rec" style="color:#1a73e8;font-weight:700">✉️ reclamar</button>'}<br><a href="#" class="lnk pv-det">📝 tarea / más</a>` : ''}</td></tr><tr class="pv-x" data-x="${i}" hidden><td colspan="9"></td></tr>`;
@@ -270,7 +274,7 @@ function vdPinta() {
   const fila = v => `<tr data-id="${v.id}" style="${v.oculta ? 'opacity:.5' : ''}">
       <td>${v.oculta ? '' : `<input type="checkbox" class="vd-ck" ${VD_MARC.has(v.id) ? 'checked' : ''}>`}</td>
       <td>${f(v.vence)}</td><td style="color:#b00020;font-weight:700">${dias(v.vence)}</td><td><small>${escH(v.empresa_n)}</small></td>
-      <td style="text-align:left">${VD_CLI ? '' : `<b>${escH(v.tercero)}</b>${veMarcas(v)}<br>`}${v.oculta ? '<small style="font-weight:700">🙈 ESCONDIDA</small> ' : ''}<small class="${VD_CLI ? '' : 'muted'}">${escH(v.concepto)}</small>${VD_CLI && v.reclamada ? ` <small style="color:#1a73e8">✉️ ${v.reclamada.veces}×</small>` : ''} <a class="lnk" target="_blank" rel="noopener" href="${ODOO}/odoo/account.move/${v.move_id}">abrir ↗</a></td>
+      <td style="text-align:left">${VD_CLI ? '' : `<b>${escH(v.tercero)}</b>${veMarcas(v)}<br>`}${v.oculta ? '<small style="font-weight:700">🙈 ESCONDIDA</small> ' : ''}<small class="${VD_CLI ? '' : 'muted'}">${escH(v.concepto)}</small>${VD_CLI ? veRecl(v.reclamada) : ''} <a class="lnk" target="_blank" rel="noopener" href="${ODOO}/odoo/account.move/${v.move_id}">abrir ↗</a></td>
       <td style="text-align:right;font-weight:700">${eur(v.importe)}</td>
       <td style="text-align:left;white-space:nowrap">${v.oculta ? '' : `<input type="date" class="vd-f" value="${v.prevista || ''}" style="width:135px"> <button class="btn vd-p">${v.prevista ? 'Cambiar' : '📊 Meter'}</button>${v.prevista ? '<br><button class="lnk vd-q">quitar de la previsión</button>' : ''}`}</td>
       <td style="text-align:left;white-space:nowrap">${v.oculta ? '<button class="lnk" data-g="oc">👁 volver a enseñar</button>'
@@ -283,7 +287,7 @@ function vdPinta() {
     cuerpo = grupos.map(({ k, x, t }, gi) => { const v0 = x[0], vv = x.filter(v => !v.oculta), mas = x.reduce((a, v) => v.vence < a ? v.vence : a, '9999');
       return `<div class="card vd-cli" data-k="${escH(String(k))}" style="padding:10px 12px;margin-bottom:10px;${v0.no_reclamar ? 'border-left:4px solid #6a1b9a' : 'border-left:4px solid #b00020'}">
         <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">
-          <label style="font-weight:700;font-size:1.05em"><input type="checkbox" class="vd-all"> ${escH(v0.tercero)}</label>${veMarcas(v0)}
+          <label style="font-weight:700;font-size:1.05em"><input type="checkbox" class="vd-all"> ${escH(v0.tercero)}</label>${v0.no_reclamar ? ' <small style="color:#6a1b9a;font-weight:700">🚫 NO RECLAMAR</small>' : ''}${(() => { const rs = x.map(v => v.reclamada).filter(Boolean); return rs.length ? veRecl({ ultima: Math.max(...rs.map(r => r.ultima)), veces: Math.max(...rs.map(r => r.veces)) }) : ''; })()}
           <span class="muted">${vv.length} factura${vv.length === 1 ? '' : 's'} · la más antigua de hace <b style="color:#b00020">${dias(mas)} días</b></span>
           <b style="margin-left:auto;font-size:1.1em;color:#b00020">${eur(t)}</b></div>
         <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:flex-start;margin:6px 0">
@@ -367,7 +371,7 @@ function vdRelacion(sel) {
     ${grupos.map(({ x, t }) => { const v0 = x[0]; return `<div class="cli"><div class="ch"><span>${escH(v0.tercero)}${v0.no_reclamar ? ' · NO RECLAMAR' : ''}</span><span>${eur(t)}</span></div>
       <table><tr><th></th><th>Factura</th><th>Empresa</th><th>Vence</th><th class="r">Días</th><th class="r">Importe</th><th>Reclamada</th><th style="width:30%">Seguimiento</th></tr>
       ${x.map(v => `<tr><td><span class="box"></span></td><td>${escH(String(v.concepto).split(' · ')[0])}</td><td>${escH(v.empresa_n)}</td><td>${f(v.vence)}</td><td class="r">${dias(v.vence)}</td>
-        <td class="r"><b>${eur(v.importe)}</b></td><td>${v.reclamada ? v.reclamada.veces + '× (' + new Date(v.reclamada.ultima * 1000).toLocaleDateString('es-ES') + ')' : ''}${v.prevista ? '<br>prev. ' + f(v.prevista) : ''}</td><td><div class="seg"></div></td></tr>`).join('')}</table>
+        <td class="r"><b>${eur(v.importe)}</b></td><td>${v.reclamada ? '<b style="color:#d93025">RECLAMADA ' + new Date(v.reclamada.ultima * 1000).toLocaleDateString('es-ES') + (v.reclamada.veces > 1 ? ' · ' + v.reclamada.veces + '×' : '') + '</b>' : ''}${v.prevista ? '<br>prev. ' + f(v.prevista) : ''}</td><td><div class="seg"></div></td></tr>`).join('')}</table>
       <div style="margin-top:4px">Notas: <span style="display:inline-block;width:85%;border-bottom:1px dotted #888">&nbsp;</span></div></div>`; }).join('')}
     <div class="tot">Total: ${eur(total)}</div><script>setTimeout(() => print(), 300)<\/script></body></html>`;
   const w = window.open('', '_blank'); if (!w) return alertBox('El navegador ha bloqueado la ventana: permite las ventanas emergentes del panel');
