@@ -298,7 +298,11 @@ function vdPinta() {
       <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
         ${emps.length > 1 ? [{ id: 'all', nombre: 'Todas' }, ...emps].map(e => `<button class="btn vd-e" data-e="${e.id}" style="${String(e.id) === String(VD_EMP) ? 'outline:3px solid #f39c12' : 'opacity:.75'}">${escH(e.nombre)} <small>${eur(tot(todas.filter(v => !v.oculta && (e.id === 'all' || v.empresa === e.id))))}</small></button>`).join('') : ''}
         <label style="margin-left:auto"><input type="checkbox" id="vd-cli" ${VD_CLI ? 'checked' : ''}> 👥 agrupar por cliente</label>
-        <label><input type="checkbox" id="vd-oc" ${VD_OC ? 'checked' : ''}> 🙈 ver también las escondidas</label></div></div>
+        <label><input type="checkbox" id="vd-oc" ${VD_OC ? 'checked' : ''}> 🙈 ver también las escondidas</label></div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:8px;padding-top:8px;border-top:1px solid #eee">
+        <b>Marcadas: <span id="vd-tn">0</span></b> <span class="muted" id="vd-tt"></span>
+        <button class="btn" id="vd-mt">☑ marcar todas las de la lista</button><button class="btn" id="vd-dm">☐ desmarcar todas</button>
+        <button class="ac-go" id="vd-pdf">🖨️ Relación en PDF de las marcadas</button></div></div>
     <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px;margin-bottom:10px">
       <div class="card" style="padding:10px 12px"><small class="muted">Vencido sin cobrar</small><div style="font-size:22px;font-weight:700;color:#b00020">${eur(tot(vivas))}</div><small class="muted">${vivas.length} facturas</small></div>
       <div class="card" style="padding:10px 12px"><small class="muted">Metido en la previsión</small><div style="font-size:22px;font-weight:700;color:#1e8e3e">${eur(tot(enPrev))}</div><small class="muted">${enPrev.length} facturas</small></div>
@@ -317,6 +321,12 @@ function vdPinta() {
   // marcar facturas
   const cuenta = blk => { const n = [...blk.querySelectorAll('.vd-ck')].filter(c => c.checked).length; const s = blk.querySelector('.vd-n'); if (s) s.textContent = n;
     const a = blk.querySelector('.vd-all'); if (a) { const cs = blk.querySelectorAll('.vd-ck'); a.checked = cs.length && n === cs.length; } };
+  const totM = () => { const sel = ls.filter(v => VD_MARC.has(v.id)); $('#vd-tn').textContent = sel.length; $('#vd-tt').textContent = sel.length ? '· ' + eur(tot(sel)) + ' · ' + new Set(sel.map(v => v.partner_id || v.tercero)).size + ' clientes' : ''; };
+  totM();
+  L.addEventListener('change', e => { if (e.target.matches('.vd-ck, .vd-all')) totM(); });
+  $('#vd-mt').onclick = () => { ls.filter(v => !v.oculta).forEach(v => VD_MARC.add(v.id)); vdPinta(); };
+  $('#vd-dm').onclick = () => { VD_MARC.clear(); vdPinta(); };
+  $('#vd-pdf').onclick = () => vdRelacion(ls.filter(v => VD_MARC.has(v.id)));
   L.querySelectorAll('.vd-ck').forEach(c => c.onchange = () => { const id = c.closest('tr').dataset.id; c.checked ? VD_MARC.add(id) : VD_MARC.delete(id); const b = c.closest('.vd-cli'); if (b) cuenta(b); });
   L.querySelectorAll('.vd-cli').forEach(blk => {
     const xs = ls.filter(v => String(v.partner_id || v.tercero) === blk.dataset.k), v0 = xs[0];
@@ -337,4 +347,29 @@ function vdPinta() {
     if (typeof tareaRapida === 'function') { const vv = xs.filter(v => !v.oculta);
       tareaRapida(blk.querySelector('.vd-tar'), `${v0.tercero} debe ${eur(tot(vv))} en facturas vencidas (${vv.map(v => String(v.concepto).split(' · ')[0]).join(', ')}):\n`, '', v0.partner_id ? 'cli:' + v0.partner_id : ''); }
   });
+}
+
+// Relación en papel de las facturas vencidas marcadas, por cliente, para hacer el seguimiento a mano (se imprime o se guarda en PDF)
+function vdRelacion(sel) {
+  if (!sel.length) return alertBox('Marca primero las facturas que quieres en la relación (el check de delante, o el del nombre del cliente para todas las suyas)');
+  const f = d => d ? d.split('-').reverse().join('/') : '', hoy = VD.hoy, dias = d => d ? Math.round((new Date(hoy) - new Date(d)) / 864e5) : '';
+  const g = new Map(); sel.forEach(v => { const k = v.partner_id || v.tercero; if (!g.has(k)) g.set(k, []); g.get(k).push(v); });
+  const grupos = [...g.values()].map(x => ({ x: x.sort((a, b) => (a.vence || '').localeCompare(b.vence || '')), t: x.reduce((a, v) => a + v.importe, 0) })).sort((a, b) => b.t - a.t);
+  const total = sel.reduce((a, v) => a + v.importe, 0);
+  const html = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>Relación facturas vencidas ${f(hoy)}</title><style>
+    body{font:11px Arial,sans-serif;margin:14mm;color:#111}h1{font-size:16px;margin:0}.sub{color:#555;margin:2px 0 10px}
+    .cli{break-inside:avoid;margin:0 0 10px;border:1px solid #999;border-radius:4px;padding:6px 8px}
+    .ch{display:flex;justify-content:space-between;font-weight:bold;font-size:12px;border-bottom:1px solid #ccc;padding-bottom:3px;margin-bottom:3px}
+    table{width:100%;border-collapse:collapse}td,th{padding:2px 4px;text-align:left;vertical-align:top}th{font-size:10px;color:#555;border-bottom:1px solid #ddd}
+    .r{text-align:right}.seg{border-bottom:1px dotted #888;height:16px}.box{display:inline-block;width:10px;height:10px;border:1px solid #333;margin-right:3px}
+    .tot{font-size:13px;font-weight:bold;text-align:right;margin-top:8px}@page{size:A4;margin:0}</style></head><body>
+    <h1>Relación de facturas vencidas sin cobrar</h1><div class="sub">Sacada el ${f(hoy)} · ${sel.length} facturas · ${grupos.length} clientes · total ${eur(total)}</div>
+    ${grupos.map(({ x, t }) => { const v0 = x[0]; return `<div class="cli"><div class="ch"><span>${escH(v0.tercero)}${v0.no_reclamar ? ' · NO RECLAMAR' : ''}</span><span>${eur(t)}</span></div>
+      <table><tr><th></th><th>Factura</th><th>Empresa</th><th>Vence</th><th class="r">Días</th><th class="r">Importe</th><th>Reclamada</th><th style="width:30%">Seguimiento</th></tr>
+      ${x.map(v => `<tr><td><span class="box"></span></td><td>${escH(String(v.concepto).split(' · ')[0])}</td><td>${escH(v.empresa_n)}</td><td>${f(v.vence)}</td><td class="r">${dias(v.vence)}</td>
+        <td class="r"><b>${eur(v.importe)}</b></td><td>${v.reclamada ? v.reclamada.veces + '× (' + new Date(v.reclamada.ultima * 1000).toLocaleDateString('es-ES') + ')' : ''}${v.prevista ? '<br>prev. ' + f(v.prevista) : ''}</td><td><div class="seg"></div></td></tr>`).join('')}</table>
+      <div style="margin-top:4px">Notas: <span style="display:inline-block;width:85%;border-bottom:1px dotted #888">&nbsp;</span></div></div>`; }).join('')}
+    <div class="tot">Total: ${eur(total)}</div><script>setTimeout(() => print(), 300)<\/script></body></html>`;
+  const w = window.open('', '_blank'); if (!w) return alertBox('El navegador ha bloqueado la ventana: permite las ventanas emergentes del panel');
+  w.document.write(html); w.document.close();
 }
