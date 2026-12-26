@@ -331,6 +331,38 @@ def setup(app, *, odoo, current_user, guard, es_admin, data_dir):
             return out[:30]
         return guard(run)
 
+    def seguimiento(puestas):
+        """Qué ha pasado después de poner la ORD: el panel solo la escribe en el pedido y en su factura; no factura ni envía.
+        sigue = 'pedido' (sin facturar), 'borrador', 'sin_enviar' (validada y sin mandar), 'enviada' (ya está), 'cancelado'."""
+        if not puestas:
+            return
+        try:
+            noms = list({r["pedido"] for r in puestas})
+            sos = {x["name"]: x for x in odoo.search_read("sale.order", [("name", "in", noms)], ["name", "state", "invoice_ids"], T)}
+            mids = {i for x in sos.values() for i in x["invoice_ids"]}
+            ms = odoo.search_read("account.move", ["|", ("id", "in", list(mids)), ("name", "in", noms)], ["name", "state", "is_move_sent", "move_type", "ref"], T) if (mids or noms) else []
+            por_id = {m["id"]: m for m in ms}
+            por_nom = {m["name"]: m for m in ms}
+            for r in puestas:
+                so = sos.get(r["pedido"])
+                if so:
+                    if so["state"] == "cancel":
+                        r.update(sigue="cancelado", sigue_txt="pedido cancelado")
+                        continue
+                    fs = [por_id[i] for i in so["invoice_ids"] if i in por_id and por_id[i]["move_type"] == "out_invoice" and por_id[i]["state"] != "cancel"]
+                else:
+                    fs = [m for m in [por_nom.get(r["pedido"])] if m and m["state"] != "cancel"]
+                if not fs:
+                    r.update(sigue="pedido", sigue_txt="📦 pedido sin facturar: la ORD saldrá en la factura cuando lo factures")
+                elif any(m["state"] == "draft" for m in fs):
+                    r.update(sigue="borrador", sigue_txt="🧾 factura en borrador: falta validarla y enviarla")
+                elif not all(m.get("is_move_sent") for m in fs):
+                    r.update(sigue="sin_enviar", sigue_txt="✉️ factura " + ", ".join(m["name"] for m in fs if not m.get("is_move_sent")) + " validada SIN ENVIAR")
+                else:
+                    r.update(sigue="enviada", sigue_txt="✅ factura " + ", ".join(m["name"] for m in fs) + " enviada")
+        except Exception as ex:
+            print("[ords] seguimiento:", ex, flush=True)
+
     @app.get("/api/ords")
     def lista(request: Request, revisar_ya: int = 0):
         solo_admin(request)
@@ -343,6 +375,7 @@ def setup(app, *, odoo, current_user, guard, es_admin, data_dir):
             for r in rs:
                 r["cand"] = json.loads(r["cand"] or "[]")
             rs = [r for r in rs if r["estado"] != "repetida"]
+            seguimiento([r for r in rs if r["estado"] == "puesta" and r.get("pedido")])
             return {"ords": rs}
         return guard(run)
 

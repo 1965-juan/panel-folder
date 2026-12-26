@@ -280,16 +280,21 @@ async function ordBox(revisar) {
   let B = $('#ord-box');
   if (!B) { B = document.createElement('details'); B.id = 'ord-box'; B.style.cssText = 'margin:0 0 10px;padding:10px 12px;border-radius:12px;background:#fff8e6;border-left:5px solid #f39200'; v.insertBefore(B, v.firstChild); }
   let D; try { D = await api('/api/ords' + (revisar ? '?revisar_ya=1' : '')); } catch (e) { B.hidden = true; return; }
-  const L = D.ords.filter(o => o.estado !== 'descartada'), dud = L.filter(o => o.estado === 'dudas'), ok = L.filter(o => o.estado === 'puesta');
+  const L = D.ords.filter(o => o.estado !== 'descartada'), dud = L.filter(o => o.estado === 'dudas'), puestas = L.filter(o => o.estado === 'puesta');
+  // las que ya tienen la factura enviada (o el pedido cancelado) ya no hay que hacer nada: van a «hechas»
+  const ok = puestas.filter(o => !['enviada', 'cancelado'].includes(o.sigue)), hechas = puestas.filter(o => ['enviada', 'cancelado'].includes(o.sigue));
+  const SC = { pedido: '#1a4c8a', borrador: '#b45309', sin_enviar: '#b00020', enviada: '#188038', cancelado: '#777' };
   const abierto = B.open || !!dud.length;
   B.hidden = false;
   const fila = o => `<tr data-h="${escH(o.hist_id)}" style="cursor:pointer"><td><b>${escH(o.ord)}</b></td><td>${o.pedido ? '→ <b>' + escH(o.pedido) + '</b>' : '<span style="color:#b45309">sin pedido</span>'}</td>
-      <td><small>${escH(o.de || '')}</small><br><small class="muted">${escH(o.asunto || '')}</small></td><td><small class="muted">${escH(o.nota || '')}</small></td><td><button class="btn">📖 Abrir</button></td></tr>`;
-  B.innerHTML = `<summary style="cursor:pointer"><b>📎 ORD recibidas por correo</b> · ${ok.length} puestas solas${dud.length ? ` · <b style="color:#b45309">${dud.length} por decidir</b>` : ''} <span class="muted">(últimos 30 días)</span>
+      <td><small>${escH(o.de || '')}</small><br><small class="muted">${escH(o.asunto || '')}</small></td><td><small class="muted">${escH(o.nota || '')}</small>${o.sigue_txt ? `<br><b style="color:${SC[o.sigue] || '#333'};font-size:.9em">${escH(o.sigue_txt)}</b>` : ''}</td><td><button class="btn">📖 Abrir</button></td></tr>`;
+  B.innerHTML = `<summary style="cursor:pointer"><b>📎 ORD recibidas por correo</b> · ${ok.length} puestas pendientes de facturar o enviar${dud.length ? ` · <b style="color:#b45309">${dud.length} por decidir</b>` : ''} <span class="muted">(últimos 30 días)</span>
       <button class="lnk" id="ord-rev" style="margin-left:8px">🔄 revisar ahora</button></summary>
     <div id="ord-det"></div>
     ${dud.length ? `<h4 style="margin:8px 0 4px">Por decidir <small class="muted">(pulsa para ver el correo y los pedidos del cliente)</small></h4><table class="co-t"><tbody>${dud.map(fila).join('')}</tbody></table>` : ''}
-    ${ok.length ? `<h4 style="margin:10px 0 4px">Puestas</h4><table class="co-t"><tbody>${ok.map(fila).join('')}</tbody></table>` : ''}
+    <p class="muted" style="margin:6px 0;font-size:.9em">ℹ️ Poner la ORD solo la <b>escribe en el pedido y en su factura</b> (si ya existe). <b>No factura ni envía nada.</b> Cada una se queda en «Puestas» diciendo lo que falta, y pasa sola a «Hechas» cuando la factura con esa ORD está enviada.</p>
+    ${ok.length ? `<h4 style="margin:10px 0 4px">Puestas · falta facturar o enviar</h4><table class="co-t"><tbody>${ok.map(fila).join('')}</tbody></table>` : ''}
+    ${hechas.length ? `<details style="margin-top:8px"><summary class="muted" style="cursor:pointer">✅ Hechas: ORD puesta y factura enviada (${hechas.length})</summary><table class="co-t"><tbody>${hechas.map(fila).join('')}</tbody></table></details>` : ''}
     ${!L.length ? '<p class="muted">Todavía no ha llegado ninguna ORD.</p>' : ''}`;
   B.open = abierto;
   $('#ord-rev').onclick = e => { e.preventDefault(); B.open = true; ordBox(true); };
