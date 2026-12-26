@@ -49,7 +49,8 @@ function snoPinta() {
     if (SNO_EM[c.id] !== undefined) return;
     SNO_EM[c.id] = '';
     let r = []; try { r = await api(`/api/ventas/${c.id}/correos?company=${company}`); } catch (e) { }
-    const q = r.find(x => x.quien_pide) || r[0];
+    const buzon = x => /nealis|pdf-facturas|facturas?@|factura\./i.test(x.email || '');   // el buzón de facturas no contesta ORD
+    const q = r.find(x => x.quien_pide && !buzon(x)) || r.find(x => !buzon(x));
     SNO_EM[c.id] = q ? q.email : '';
     const i = B.querySelector(`tr[data-id="${c.id}"] .sno-em`);
     if (i && !i.value) { i.value = SNO_EM[c.id]; if (!SNO_EM[c.id]) i.placeholder = 'sin email: escríbelo'; }
