@@ -107,7 +107,21 @@ function crPinta() {
   abiertas.filter(x => x.gestion === 'contestada').forEach(x => jpost(`/api/cruce/visto/${encodeURIComponent(x.numero)}`, {}).then(() => typeof crAvisos === 'function' && crAvisos()).catch(() => {}));
   const ir = new URLSearchParams(location.hash.split('?')[1] || '').get('n');
   if (ir) { const t = [...el.querySelectorAll('.cr-r')].find(c => c.dataset.n === ir); if (t) { t.scrollIntoView({ behavior: 'smooth', block: 'center' }); t.style.boxShadow = '0 0 0 4px #F27C24'; setTimeout(() => t.style.boxShadow = '', 4000); } }
-  const act = $('#cr-act'); if (act) act.onclick = async () => { act.disabled = true; try { await jpost('/api/cruce/actualizar', {}); crOpen(); } catch (e) { alertBox(e.message); act.disabled = false; } };
+  const act = $('#cr-act'); if (act) act.onclick = async () => {
+    // se lee el portal (tarda unos segundos) y al acabar se dice qué ha cambiado, para que se vea que ha hecho algo
+    const foto = () => { const r = CR.resultado || { bloques: {} }; const o = {}; CR_BLOQUES.forEach(([k]) => o[k] = new Set((r.bloques[k] || []).map(x => x.numero))); return o; };
+    const antes = foto(); act.disabled = true; act.textContent = '⏳ Leyendo el portal…';
+    try {
+      await jpost('/api/cruce/actualizar', {});
+      for (let i = 0; i < 60; i++) { await new Promise(r => setTimeout(r, 2500)); CR = await api('/api/cruce'); if (!CR.estado.corriendo) break;
+        act.textContent = `⏳ ${CR.estado.fase}…`; }
+      crPinta();
+      if (CR.estado.error) return alertBox('⚠️ No se ha podido leer el portal: ' + CR.estado.error);
+      const desp = foto(), nom = Object.fromEntries(CR_BLOQUES.map(([k, n]) => [k, n])), cambios = [];
+      CR_BLOQUES.forEach(([k]) => { const nuevas = [...desp[k]].filter(n => !antes[k].has(n)), fuera = [...antes[k]].filter(n => !desp[k].has(n));
+        if (nuevas.length) cambios.push(`➕ ${nom[k]}: ${nuevas.join(', ')}`); if (fuera.length) cambios.push(`➖ Salen de ${nom[k]}: ${fuera.join(', ')}`); });
+      alertBox(`✅ Portal leído a las ${CR.resultado.fecha.slice(11, 16)} · ${CR.resultado.n_portal} facturas.\n\n` + (cambios.length ? cambios.join('\n') : 'No ha cambiado nada desde el último cruce: el portal sigue diciendo lo mismo (a veces Gimeno tarda en procesar lo que se reenvía).'));
+    } catch (e) { alertBox(e.message); crOpen(); } };
   el.querySelectorAll('.cr-b').forEach(b => b.onclick = () => { CR_SEL = b.dataset.b; crPinta(); });
   el.querySelectorAll('.cr-re').forEach(b => b.onclick = async () => {
     if (!confirm(`¿Volver a enviar la factura ${b.dataset.n} al correo de facturas del cliente?`)) return;
