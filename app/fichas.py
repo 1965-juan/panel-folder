@@ -298,6 +298,20 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard):
         except Exception as e:
             raise HTTPException(502, f"No se pudo bajar la foto: {e}"[:300])
 
+    @app.post("/api/fichas/foto_subir")
+    async def foto_subir(request: Request):
+        """Sube una foto en base64 ({b64, tipo}) y devuelve su foto_id para /aplicar."""
+        current_user(request)
+        b = await request.json()
+        raw = base64.b64decode(b.get("b64") or "")
+        ct = str(b.get("tipo") or "image/jpeg")
+        if not ct.startswith("image/") or not (1000 < len(raw) < 8_000_000):
+            raise HTTPException(400, "Foto no válida")
+        fid = secrets.token_hex(8)
+        (fotos_dir / fid).write_bytes(raw)
+        (fotos_dir / (fid + ".t")).write_text(ct)
+        return {"foto_id": fid}
+
     @app.get("/api/fichas/foto_odoo/{pid}")
     def foto_odoo(pid: int, request: Request):
         u = current_user(request)
