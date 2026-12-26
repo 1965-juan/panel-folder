@@ -25,7 +25,7 @@ function snoPinta() {
       <span style="margin-left:auto;display:flex;gap:6px;flex-wrap:wrap">
         <button class="btn" id="sno-ms">☑ marcar las sin pedir</button><button class="btn" id="sno-dm">☐ desmarcar</button>
         <button class="ac-go" id="sno-env">✉️ Pedir la ORD a las marcadas (<span id="sno-c">0</span>)</button></span></div>
-    <p class="muted" style="margin:4px 0 8px;font-size:.9em">Se manda desde info@ a quien hizo el pedido (lo puedes cambiar en cada línea) el mismo correo de siempre, con el pedido en PDF: «Para poder facturarlo a través de su plataforma necesitamos el número de pedido (ORD)». Las respuestas entran solas en «ORD recibidas por correo».</p>
+    <p class="muted" style="margin:4px 0 8px;font-size:.9em">Se manda desde info@ a quien hizo el pedido (lo puedes cambiar en cada línea) con el pedido en PDF. La primera vez, el correo de siempre («Para poder facturarlo a través de su plataforma necesitamos el número de pedido (ORD)»); si ya se había pedido, sale un recordatorio: «Aún tenemos pendiente de facturar este pedido porque todavía no hemos recibido la ORD». Las respuestas entran solas en «ORD recibidas por correo».</p>
     ${!L.length ? '<p class="empty">Todo lleva su ORD 👍</p>' : `<div style="overflow:auto"><table class="tbl" style="width:100%"><thead><tr><th></th><th>Doc.</th><th style="text-align:left">Cliente</th><th>Fecha</th><th style="text-align:right">Importe</th><th style="text-align:left">ORD</th><th style="text-align:left">Enviar a</th><th></th></tr></thead><tbody>
     ${L.map(c => `<tr data-id="${c.id}">
       <td><input type="checkbox" class="sno-ck1" ${SNO_MARC.has(String(c.id)) ? 'checked' : ''}></td>
@@ -61,14 +61,20 @@ async function snoEnviar(L) {
   if (!sel.length) return alertBox('Marca primero los pedidos o albaranes a los que pedir la ORD');
   const falta = sel.filter(c => !(SNO_EM[c.id] || '').includes('@'));
   if (falta.length) return alertBox('Falta el email en: ' + falta.map(c => c.ref).join(', '));
-  if (!confirm(`¿Pedir la ORD de ${sel.length} documento(s) desde info@foldercastellon.es, con el pedido en PDF?\n\n${sel.map(c => `· ${c.ref} · ${c.cliente} → ${SNO_EM[c.id]}`).join('\n')}`)) return;
+  if (!confirm(`¿Pedir la ORD de ${sel.length} documento(s) desde info@foldercastellon.es, con el pedido en PDF?\n(las que ya se pidieron van como recordatorio: «aún tenemos pendiente de facturar…»)\n\n${sel.map(c => `· ${c.ref} · ${c.cliente} → ${SNO_EM[c.id]}${c.ord_reclamada ? '  [recordatorio]' : ''}`).join('\n')}`)) return;
   const b = $('#sno-env'); b.disabled = true;
   const ok = [], mal = [];
   for (const c of sel) {
     b.textContent = `Enviando ${ok.length + mal.length + 1}/${sel.length}…`;
     try {
-      await jpost(`/api/ventas/${c.id}/mensaje?company=${company}`, { para: SNO_EM[c.id], asunto: `Nº de pedido (ORD) para su pedido ${c.ref} · Folder Castellón`,
-        texto: `Buenos días:\n\nLe adjuntamos el pedido ${c.ref}. Para poder facturarlo a través de su plataforma necesitamos el número de pedido (ORD).\n¿Nos lo puede facilitar respondiendo a este correo?\n\nMuchas gracias.`, adjunto: 'pedido', albaran_id: 0 });
+      // la primera vez, el correo de siempre; si ya se pidió, un recordatorio
+      const otra = !!c.ord_reclamada;
+      await jpost(`/api/ventas/${c.id}/mensaje?company=${company}`, { para: SNO_EM[c.id],
+        asunto: otra ? `Recordatorio: Nº de pedido (ORD) pendiente para su pedido ${c.ref} · Folder Castellón` : `Nº de pedido (ORD) para su pedido ${c.ref} · Folder Castellón`,
+        texto: otra
+          ? `Buenos días:\n\nAún tenemos pendiente de facturar el pedido ${c.ref}${c.entrega_a ? ' (' + c.entrega_a + ')' : ''}, porque todavía no hemos recibido el número de pedido (ORD) que necesitamos para subir la factura a su plataforma.\nSe lo volvemos a adjuntar. ¿Nos lo puede facilitar respondiendo a este correo?\n\nMuchas gracias.`
+          : `Buenos días:\n\nLe adjuntamos el pedido ${c.ref}. Para poder facturarlo a través de su plataforma necesitamos el número de pedido (ORD).\n¿Nos lo puede facilitar respondiendo a este correo?\n\nMuchas gracias.`,
+        adjunto: 'pedido', albaran_id: 0 });
       ok.push(c.ref); SNO_MARC.delete(String(c.id));
     } catch (e) { mal.push(`${c.ref}: ${e.message}`); }
   }
