@@ -262,6 +262,17 @@ async function vdOpen() {
   catch (e) { L.innerHTML = `<p class="err">${escH(e.message)}</p>`; return; }
   vdPinta();
 }
+// forma de pago de la factura (o de la ficha del cliente) y de dónde salió el pedido
+function vdForma(v) {
+  const fo = v.forma || v.forma_ficha || '', giro = /recibo|remesa|giro|fin de mes|domicil|d[ií]a \d|^\d+ d[ií]as/i.test(fo);
+  const b = (t, c, tt) => ` <span title="${escH(tt || '')}" style="display:inline-block;border-radius:10px;padding:1px 7px;font-size:11px;font-weight:700;white-space:nowrap;${c}">${t}</span>`;
+  let h = !fo ? b('⚠️ SIN FORMA DE PAGO', 'background:#fff3cd;color:#8a5300;border:1px solid #e0b100', 'Ni la factura ni la ficha del cliente tienen forma de pago: no ha entrado en ninguna remesa')
+    : giro ? b('🏦 ' + escH(fo) + (v.forma ? '' : ' (ficha)') + ' · ¿sin remesar?', 'background:#fdecea;color:#b00020;border:1px solid #d93025', 'Lleva giro/recibo y sigue pendiente: revisa si se metió en la remesa')
+    : b('💳 ' + escH(fo) + (v.forma ? '' : ' (ficha)'), 'background:#eef3fb;color:#1a4c8a;border:1px solid #b9cbe8', v.forma ? 'Forma de pago de la factura' : 'La factura no lleva forma de pago; esta es la de la ficha del cliente');
+  if (v.origen_ped) h += b('🏪 ' + escH(v.origen_ped) + (v.pedidos ? ' · ' + escH(v.pedidos) : ''), 'background:#f1ecfa;color:#4a2a85;border:1px solid #cdbbef', 'De dónde salió el pedido');
+  else if (v.pedidos) h += ` <small class="muted">${escH(v.pedidos)}</small>`;
+  return h;
+}
 function vdPinta() {
   const L = $('#ve-l'), hoy = VD.hoy, f = d => d ? d.split('-').reverse().join('/') : '';
   const todas = VD.vencimientos.filter(v => /invoice|refund/.test(v.tipo_doc || ''));
@@ -274,7 +285,7 @@ function vdPinta() {
   const fila = v => `<tr data-id="${v.id}" style="${v.oculta ? 'opacity:.5' : ''}">
       <td>${v.oculta ? '' : `<input type="checkbox" class="vd-ck" ${VD_MARC.has(v.id) ? 'checked' : ''}>`}</td>
       <td>${f(v.vence)}</td><td style="color:#b00020;font-weight:700">${dias(v.vence)}</td><td><small>${escH(v.empresa_n)}</small></td>
-      <td style="text-align:left">${VD_CLI ? '' : `<b>${escH(v.tercero)}</b>${veMarcas(v)}<br>`}${v.oculta ? '<small style="font-weight:700">🙈 ESCONDIDA</small> ' : ''}<small class="${VD_CLI ? '' : 'muted'}">${escH(v.concepto)}</small>${VD_CLI ? veRecl(v.reclamada) : ''} <a class="lnk" target="_blank" rel="noopener" href="${ODOO}/odoo/account.move/${v.move_id}">abrir ↗</a></td>
+      <td style="text-align:left">${VD_CLI ? '' : `<b>${escH(v.tercero)}</b>${veMarcas(v)}<br>`}${v.oculta ? '<small style="font-weight:700">🙈 ESCONDIDA</small> ' : ''}<small class="${VD_CLI ? '' : 'muted'}">${escH(v.concepto)}</small>${vdForma(v)}${VD_CLI ? veRecl(v.reclamada) : ''} <a class="lnk" target="_blank" rel="noopener" href="${ODOO}/odoo/account.move/${v.move_id}">abrir ↗</a></td>
       <td style="text-align:right;font-weight:700">${eur(v.importe)}</td>
       <td style="text-align:left;white-space:nowrap">${v.oculta ? '' : `<input type="date" class="vd-f" value="${v.prevista || ''}" style="width:135px"> <button class="btn vd-p">${v.prevista ? 'Cambiar' : '📊 Meter'}</button>${v.prevista ? '<br><button class="lnk vd-q">quitar de la previsión</button>' : ''}`}</td>
       <td style="text-align:left;white-space:nowrap">${v.oculta ? '<button class="lnk" data-g="oc">👁 volver a enseñar</button>'

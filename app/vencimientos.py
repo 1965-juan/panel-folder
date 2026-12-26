@@ -208,6 +208,43 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard):
         cids, _ = scope(u, company)
         return u, cids
 
+    def _forma_y_origen(out, cids):
+        """Para «Vencidas»: forma de pago de la ficha del cliente (si la factura no la lleva) y de dónde salió el pedido (tienda, web…)."""
+        try:
+            pids = list({e["partner_id"] for e in out if e.get("partner_id")})
+            fichas = {p["id"]: p for p in odoo.search_read("res.partner", [("id", "in", pids)], ["property_payment_term_id", "commercial_partner_id"], company_ids=cids)} if pids else {}
+            coms = list({p["commercial_partner_id"][0] for p in fichas.values() if p.get("commercial_partner_id")} - set(fichas))
+            if coms:
+                fichas.update({p["id"]: p for p in odoo.search_read("res.partner", [("id", "in", coms)], ["property_payment_term_id", "commercial_partner_id"], company_ids=cids)})
+            def term(pid):
+                p = fichas.get(pid) or {}
+                t = p.get("property_payment_term_id")
+                if not t and p.get("commercial_partner_id"):
+                    t = (fichas.get(p["commercial_partner_id"][0]) or {}).get("property_payment_term_id")
+                return t[1] if t else ""
+            mids = list({e["move_id"] for e in out if e.get("move_id")})
+            ls = odoo.search_read("account.move.line", [("move_id", "in", mids), ("sale_line_ids", "!=", False)], ["move_id", "sale_line_ids"], company_ids=cids) if mids else []
+            sol = list({x for l in ls for x in l["sale_line_ids"]})
+            so_de = {r["id"]: r["order_id"][0] for r in odoo.search_read("sale.order.line", [("id", "in", sol)], ["order_id"], company_ids=cids)} if sol else {}
+            sos = {r["id"]: r for r in odoo.search_read("sale.order", [("id", "in", list(set(so_de.values())))], ["name", "user_id", "create_uid", "website_id"], company_ids=cids)} if so_de else {}
+            ped = {}
+            for l in ls:
+                for x in l["sale_line_ids"]:
+                    o = sos.get(so_de.get(x))
+                    if o:
+                        ped.setdefault(l["move_id"][0], {})[o["id"]] = o
+            for e in out:
+                e["forma_ficha"] = term(e.get("partner_id"))
+                ps = list((ped.get(e.get("move_id")) or {}).values())
+                if ps:
+                    quien = " ".join(((o.get("create_uid") or [0, ""])[1] or "") for o in ps).upper()
+                    m = re.search(r"\bT\s?([123])\b|TIENDA\s?([123])", quien)
+                    e["origen_ped"] = ("web" if any(o.get("website_id") for o in ps) else
+                                       f"Tienda {m.group(1) or m.group(2)}" if m else "Almacén" if re.search(r"FOLDER A\b|ALMAC", quien) else "")
+                    e["pedidos"] = ", ".join(o["name"] for o in ps)
+        except Exception as ex:
+            print("[vencimientos] forma/origen:", ex, flush=True)
+
     @app.get("/api/vencimientos")
     def lista(request: Request, company: str = "all", tipo: str = "pagos", hasta: str = "", incluir_pagados: int = 0, vencidas: int = 0, ocultas: int = 0):
         """vencidas=1 (cobros): facturas de clientes que vencieron antes de empezar el panel (DESDE) y siguen sin cobrar.
@@ -245,6 +282,7 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard):
                 out = [e for e in out if not e.get("oculta")]
             if vencidas:
                 out = [e for e in out if (e["vence"] or "9999") < DESDE]
+                _forma_y_origen(out, cids)
             if False:   # (quitado) borradores: en Vencimientos solo lo validado en contabilidad (pendientes de contabilizar), con su vencimiento
                 try:
                     for m in odoo.search_read("account.move", [("move_type", "in", ["in_invoice", "in_refund"]), ("state", "=", "draft"), ("invoice_date_due", "!=", False),
