@@ -264,7 +264,7 @@ async function vdOpen() {
 }
 // forma de pago de la factura (o de la ficha del cliente) y de dónde salió el pedido
 function vdForma(v) {
-  const fo = v.forma || v.forma_ficha || '', giro = /recibo|remesa|giro|fin de mes|domicil|d[ií]a \d|^\d+ d[ií]as/i.test(fo);
+  const fo = v.forma || v.forma_ficha || '', giro = !/contado|inmediat|transfer|confirming|tarjeta/i.test(fo) && /recibo|remesa|giro|fin del? mes|domicil|sepa|banco|pago d[ií]a|d[ií]as/i.test(fo);
   const b = (t, c, tt) => ` <span title="${escH(tt || '')}" style="display:inline-block;border-radius:10px;padding:1px 7px;font-size:11px;font-weight:700;white-space:nowrap;${c}">${t}</span>`;
   let h = !fo ? b('⚠️ SIN FORMA DE PAGO', 'background:#fff3cd;color:#8a5300;border:1px solid #e0b100', 'Ni la factura ni la ficha del cliente tienen forma de pago: no ha entrado en ninguna remesa')
     : giro ? b('🏦 ' + escH(fo) + (v.forma ? '' : ' (ficha)') + ' · ¿sin remesar?', 'background:#fdecea;color:#b00020;border:1px solid #d93025', 'Lleva giro/recibo y sigue pendiente: revisa si se metió en la remesa')
