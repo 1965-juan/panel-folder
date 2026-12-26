@@ -286,6 +286,18 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard):
             raise HTTPException(404)
         return Response((fotos_dir / fid).read_bytes(), media_type=(fotos_dir / (fid + ".t")).read_text())
 
+    @app.post("/api/fichas/foto_url")
+    async def foto_url(request: Request):
+        """Descarga desde el NAS la foto de una URL directa (catálogos de proveedor) y devuelve su foto_id para /aplicar."""
+        current_user(request)
+        url = str((await request.json()).get("url") or "")
+        if not re.match(r"https?://", url):
+            raise HTTPException(400, "URL no válida")
+        try:
+            return {"foto_id": bajar_foto(url)}
+        except Exception as e:
+            raise HTTPException(502, f"No se pudo bajar la foto: {e}"[:300])
+
     @app.get("/api/fichas/foto_odoo/{pid}")
     def foto_odoo(pid: int, request: Request):
         u = current_user(request)
