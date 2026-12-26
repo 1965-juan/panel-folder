@@ -476,67 +476,105 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard):
 
     @app.post("/api/prevision/reclamar")
     async def reclamar(request: Request):
-        """{move_id}: manda al cliente la carta de «no hemos recibido el pago» con la factura adjunta y la cuenta de la empresa."""
+        """{move_id} o {move_ids: [...]}: manda al cliente UNA carta de «no hemos recibido el pago» con todas las facturas adjuntas
+        y la cuenta de la empresa. Si las facturas son de empresas distintas, sale un correo por empresa (cada una con su cuenta)."""
         u = solo_admin(request)
         b = await request.json()
-        mid = int(b["move_id"])
+        mids = [int(x) for x in (b.get("move_ids") or [b.get("move_id")]) if x]
+        if not mids:
+            raise HTTPException(400, "No hay facturas marcadas")
+
+        fx = lambda d: f"{d[8:10]}/{d[5:7]}/{d[:4]}" if d else ""
+        eur = lambda x: f"{x:,.2f} €".replace(",", "X").replace(".", ",").replace("X", ".")
+
+        def pdf(mid, cid):
+            q = lambda: odoo.search_read("ir.attachment", [("res_model", "=", "account.move"), ("res_id", "=", mid), ("mimetype", "=", "application/pdf")], ["id", "name"],
+                                         company_ids=[cid], order="id desc", limit=1)
+            att = q()
+            if not att:   # si no estaba generado, se genera sin mandar nada
+                try:
+                    w = odoo.call("account.move.send.wizard", "create", [cid], vals_list=[{"move_id": mid, "sending_methods": []}], context={"active_model": "account.move", "active_ids": [mid]})
+                    w = w[0] if isinstance(w, list) else w
+                    odoo.call("account.move.send.wizard", "action_send_and_print", [cid], ids=[w])
+                except Exception as ex:
+                    print("[reclamar] pdf", mid, ex, flush=True)
+                att = q()
+            return att[0]["id"] if att else None
 
         def run():
-            m = odoo.search_read("account.move", [("id", "=", mid)], ["name", "company_id", "partner_id", "amount_residual", "amount_total", "invoice_date",
-                                                                    "invoice_date_due", "commercial_partner_id", "partner_bank_id", "state", "move_type"], company_ids=T)
-            if not m or m[0]["state"] != "posted" or m[0]["move_type"] != "out_invoice":
-                raise HTTPException(400, "No es una factura de cliente contabilizada")
-            m = m[0]
-            cid = m["company_id"][0]
+            ms = odoo.search_read("account.move", [("id", "in", mids)], ["name", "company_id", "partner_id", "amount_residual", "amount_total", "invoice_date",
+                                                                         "invoice_date_due", "commercial_partner_id", "partner_bank_id", "state", "move_type"], company_ids=T)
+            ms = [m for m in ms if m["state"] == "posted" and m["move_type"] in ("out_invoice", "out_refund") and m["amount_residual"]]
+            if not ms:
+                raise HTTPException(400, "No hay facturas de cliente contabilizadas pendientes")
+            if len({m["commercial_partner_id"][0] for m in ms}) > 1:
+                raise HTTPException(400, "Las facturas marcadas son de clientes distintos: reclama cada cliente por separado")
+            m0 = ms[0]
             with con() as c:
-                if c.execute("SELECT 1 FROM no_reclamar WHERE partner_id IN (?,?)", (m["partner_id"][0], m["commercial_partner_id"][0])).fetchone():
+                if c.execute("SELECT 1 FROM no_reclamar WHERE partner_id IN (%s)" % ",".join("?" * len({m["partner_id"][0] for m in ms} | {m0["commercial_partner_id"][0]})),
+                             list({m["partner_id"][0] for m in ms} | {m0["commercial_partner_id"][0]})).fetchone():
                     raise HTTPException(400, "Este cliente está marcado como NO RECLAMAR")
-            ps = odoo.search_read("res.partner", [("id", "in", [m["partner_id"][0], m["commercial_partner_id"][0]])], ["email", "name"], company_ids=T)
-            email = next((p["email"] for p in ps if p["id"] == m["partner_id"][0] and p.get("email")), None) or next((p["email"] for p in ps if p.get("email")), None)
+            pids = list({m["partner_id"][0] for m in ms} | {m0["commercial_partner_id"][0]})
+            ps = {p["id"]: p for p in odoo.search_read("res.partner", [("id", "in", pids)], ["email", "name"], company_ids=T)}
+            email = next((ps[m["partner_id"][0]]["email"] for m in ms if ps.get(m["partner_id"][0], {}).get("email")), None) \
+                or (ps.get(m0["commercial_partner_id"][0]) or {}).get("email")
             if not email:
                 raise HTTPException(400, "El cliente no tiene email en su ficha")
-            # cuenta de la empresa: la de la factura o la primera de la empresa
-            iban = ""
-            if m.get("partner_bank_id"):
-                iban = odoo.search_read("res.partner.bank", [("id", "=", m["partner_bank_id"][0])], ["acc_number"], company_ids=[cid])[0]["acc_number"]
-            if not iban:
-                co = odoo.search_read("res.company", [("id", "=", cid)], ["partner_id"], company_ids=[cid])[0]
-                bs = odoo.search_read("res.partner.bank", [("partner_id", "=", co["partner_id"][0])], ["acc_number"], company_ids=[cid], limit=1)
-                iban = bs[0]["acc_number"] if bs else ""
-            # el PDF de la factura (si no estaba generado, se genera sin mandar nada)
-            att = odoo.search_read("ir.attachment", [("res_model", "=", "account.move"), ("res_id", "=", mid), ("mimetype", "=", "application/pdf")], ["id", "name"],
-                                   company_ids=[cid], order="id desc", limit=1)
-            if not att:
-                w = odoo.call("account.move.send.wizard", "create", [cid], vals_list=[{"move_id": mid, "sending_methods": []}], context={"active_model": "account.move", "active_ids": [mid]})
-                w = w[0] if isinstance(w, list) else w
-                odoo.call("account.move.send.wizard", "action_send_and_print", [cid], ids=[w])
-                att = odoo.search_read("ir.attachment", [("res_model", "=", "account.move"), ("res_id", "=", mid), ("mimetype", "=", "application/pdf")], ["id", "name"],
-                                       company_ids=[cid], order="id desc", limit=1)
-            fx = lambda d: f"{d[8:10]}/{d[5:7]}/{d[:4]}" if d else ""
-            eur = lambda x: f"{x:,.2f} €".replace(",", "X").replace(".", ",").replace("X", ".")
-            empresa = m["company_id"][1]
-            cuerpo = (f"<p>Buenos días,</p><p>Revisando nuestras cuentas, no nos consta el pago de la factura <b>{m['name']}</b> del {fx(m['invoice_date'])}, "
-                      f"por importe de <b>{eur(m['amount_residual'])}</b>, con vencimiento el {fx(m['invoice_date_due'])}.</p>"
-                      f"<p>Muchas veces es porque la factura no les ha llegado por correo, así que se la volvemos a adjuntar.</p>"
-                      + (f"<p>Pueden realizar el pago por transferencia a la cuenta de {empresa}:<br><b>{iban}</b></p>" if iban else "")
-                      + "<p>Si lo necesitan, les enviamos el certificado de titularidad de la cuenta.</p>"
-                      f"<p>Si ya lo han pagado, por favor no tengan en cuenta este correo.</p><p>Muchas gracias y un saludo,<br>{empresa}<br>info@foldercastellon.es</p>")
-            vals = {"subject": f"{empresa} · Factura {m['name']} pendiente de pago", "email_to": email, "email_from": "info@foldercastellon.es",
-                    "mail_server_id": 1, "body_html": cuerpo, "auto_delete": False, "model": "account.move", "res_id": mid}
-            if att:
-                vals["attachment_ids"] = [[6, 0, [att[0]["id"]]]]
-            mm = odoo.call("mail.mail", "create", [cid], vals_list=[vals])
-            mm = mm[0] if isinstance(mm, list) else mm
-            odoo.call("mail.mail", "send", [cid], ids=[mm])
-            st = odoo.search_read("mail.mail", [("id", "=", mm)], ["state", "failure_reason"], company_ids=[cid])
-            if st and st[0]["state"] == "exception":
-                raise HTTPException(502, "No se ha podido enviar: " + (st[0].get("failure_reason") or "")[:200])
-            try:
-                odoo.call("account.move", "message_post", [cid], ids=[mid], body=f"Reclamado el pago al cliente por email ({email}) desde el panel ({u}).",
-                          message_type="comment", subtype_xmlid="mail.mt_note")
-            except Exception:
-                pass
-            with lock, con() as c:
-                c.execute("INSERT INTO reclamos (move_id, email, usuario, cuando) VALUES (?,?,?,?)", (mid, email, u, time.time()))
-            return {"ok": True, "email": email, "iban": iban, "adjunto": bool(att)}
+            enviados = []
+            for cid in sorted({m["company_id"][0] for m in ms}):
+                grupo = sorted([m for m in ms if m["company_id"][0] == cid], key=lambda m: m["invoice_date_due"] or "")
+                empresa = grupo[0]["company_id"][1]
+                iban = ""
+                bk = next((m["partner_bank_id"][0] for m in grupo if m.get("partner_bank_id")), None)
+                if bk:
+                    iban = odoo.search_read("res.partner.bank", [("id", "=", bk)], ["acc_number"], company_ids=[cid])[0]["acc_number"]
+                if not iban:
+                    co = odoo.search_read("res.company", [("id", "=", cid)], ["partner_id"], company_ids=[cid])[0]
+                    bs = odoo.search_read("res.partner.bank", [("partner_id", "=", co["partner_id"][0])], ["acc_number"], company_ids=[cid], limit=1)
+                    iban = bs[0]["acc_number"] if bs else ""
+                sig = lambda m: -1 if m["move_type"] == "out_refund" else 1
+                total = round(sum(sig(m) * m["amount_residual"] for m in grupo), 2)
+                atts = [a for a in (pdf(m["id"], cid) for m in grupo) if a]
+                if len(grupo) == 1:
+                    m = grupo[0]
+                    intro = (f"<p>Revisando nuestras cuentas, no nos consta el pago de la factura <b>{m['name']}</b> del {fx(m['invoice_date'])}, "
+                             f"por importe de <b>{eur(m['amount_residual'])}</b>, con vencimiento el {fx(m['invoice_date_due'])}.</p>"
+                             "<p>Muchas veces es porque la factura no les ha llegado por correo, así que se la volvemos a adjuntar.</p>")
+                    asunto = f"{empresa} · Factura {m['name']} pendiente de pago"
+                else:
+                    filas = "".join(f"<tr><td style='padding:3px 10px 3px 0'>{'Abono ' if sig(m) < 0 else ''}{m['name']}</td><td style='padding:3px 10px'>{fx(m['invoice_date'])}</td>"
+                                    f"<td style='padding:3px 10px'>{fx(m['invoice_date_due'])}</td><td style='padding:3px 0 3px 10px;text-align:right'>{eur(sig(m) * m['amount_residual'])}</td></tr>"
+                                    for m in grupo)
+                    intro = ("<p>Revisando nuestras cuentas, no nos consta el pago de las siguientes facturas:</p>"
+                             "<table style='border-collapse:collapse;font-size:14px'><tr style='font-weight:bold'><td style='padding:3px 10px 3px 0'>Factura</td><td style='padding:3px 10px'>Fecha</td>"
+                             f"<td style='padding:3px 10px'>Vencimiento</td><td style='padding:3px 0 3px 10px;text-align:right'>Pendiente</td></tr>{filas}"
+                             f"<tr style='font-weight:bold;border-top:1px solid #999'><td colspan='3' style='padding:5px 10px 3px 0'>Total pendiente</td><td style='padding:5px 0 3px 10px;text-align:right'>{eur(total)}</td></tr></table>"
+                             "<p>Muchas veces es porque las facturas no les han llegado por correo, así que les adjuntamos las facturas pendientes.</p>")
+                    asunto = f"{empresa} · {len(grupo)} facturas pendientes de pago ({eur(total)})"
+                cuerpo = ("<p>Buenos días,</p>" + intro
+                          + (f"<p>Pueden realizar el pago por transferencia a la cuenta de {empresa}:<br><b>{iban}</b></p>" if iban else "")
+                          + "<p>Si lo necesitan, les enviamos el certificado de titularidad de la cuenta.</p>"
+                          f"<p>Si ya lo han pagado, por favor no tengan en cuenta este correo.</p><p>Muchas gracias y un saludo,<br>{empresa}<br>info@foldercastellon.es</p>")
+                vals = {"subject": asunto, "email_to": email, "email_from": "info@foldercastellon.es", "mail_server_id": 1, "body_html": cuerpo,
+                        "auto_delete": False, "model": "account.move", "res_id": grupo[0]["id"]}
+                if atts:
+                    vals["attachment_ids"] = [[6, 0, atts]]
+                mm = odoo.call("mail.mail", "create", [cid], vals_list=[vals])
+                mm = mm[0] if isinstance(mm, list) else mm
+                odoo.call("mail.mail", "send", [cid], ids=[mm])
+                st = odoo.search_read("mail.mail", [("id", "=", mm)], ["state", "failure_reason"], company_ids=[cid])
+                if st and st[0]["state"] == "exception":
+                    raise HTTPException(502, "No se ha podido enviar: " + (st[0].get("failure_reason") or "")[:200])
+                nombres = ", ".join(m["name"] for m in grupo)
+                for m in grupo:
+                    try:
+                        odoo.call("account.move", "message_post", [cid], ids=[m["id"]], body=f"Reclamado el pago al cliente por email ({email}) desde el panel ({u})"
+                                  + (f", junto con: {nombres}." if len(grupo) > 1 else "."), message_type="comment", subtype_xmlid="mail.mt_note")
+                    except Exception:
+                        pass
+                with lock, con() as c:
+                    for m in grupo:
+                        c.execute("INSERT INTO reclamos (move_id, email, usuario, cuando) VALUES (?,?,?,?)", (m["id"], email, u, time.time()))
+                enviados.append({"empresa": empresa, "facturas": len(grupo), "adjuntos": len(atts), "total": total, "iban": iban})
+            return {"ok": True, "email": email, "envios": enviados, "adjunto": all(e["adjuntos"] == e["facturas"] for e in enviados), "iban": enviados[0]["iban"]}
         return guard(run)

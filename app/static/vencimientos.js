@@ -251,7 +251,7 @@ function prevDetalle(m, x) {
 
 
 /* ---------- ⚠️ Vencidas sin cobrar: facturas de clientes que vencieron antes de empezar el panel (20/12/2026) ---------- */
-let VD = null, VD_OC = false, VD_EMP = 'all';
+let VD = null, VD_OC = false, VD_EMP = 'all', VD_CLI = true, VD_MARC = new Set();
 async function vdOpen() {
   const L = $('#ve-l'); L.innerHTML = '<p class="muted">Buscando facturas vencidas sin cobrar…</p>';
   try { VD = await api(`/api/vencimientos?company=${company}&tipo=cobros&vencidas=1&ocultas=${VD_OC ? 1 : 0}`); }
@@ -267,31 +267,74 @@ function vdPinta() {
   const vivas = ls.filter(v => !v.oculta), tot = x => x.reduce((a, v) => a + v.importe, 0);
   const enPrev = vivas.filter(v => v.prevista);
   const dias = d => d ? Math.round((new Date(hoy) - new Date(d)) / 864e5) : '';
+  const fila = v => `<tr data-id="${v.id}" style="${v.oculta ? 'opacity:.5' : ''}">
+      <td>${v.oculta ? '' : `<input type="checkbox" class="vd-ck" ${VD_MARC.has(v.id) ? 'checked' : ''}>`}</td>
+      <td>${f(v.vence)}</td><td style="color:#b00020;font-weight:700">${dias(v.vence)}</td><td><small>${escH(v.empresa_n)}</small></td>
+      <td style="text-align:left">${VD_CLI ? '' : `<b>${escH(v.tercero)}</b>${veMarcas(v)}<br>`}${v.oculta ? '<small style="font-weight:700">🙈 ESCONDIDA</small> ' : ''}<small class="${VD_CLI ? '' : 'muted'}">${escH(v.concepto)}</small>${VD_CLI && v.reclamada ? ` <small style="color:#1a73e8">✉️ ${v.reclamada.veces}×</small>` : ''} <a class="lnk" target="_blank" rel="noopener" href="${ODOO}/odoo/account.move/${v.move_id}">abrir ↗</a></td>
+      <td style="text-align:right;font-weight:700">${eur(v.importe)}</td>
+      <td style="text-align:left;white-space:nowrap">${v.oculta ? '' : `<input type="date" class="vd-f" value="${v.prevista || ''}" style="width:135px"> <button class="btn vd-p">${v.prevista ? 'Cambiar' : '📊 Meter'}</button>${v.prevista ? '<br><button class="lnk vd-q">quitar de la previsión</button>' : ''}`}</td>
+      <td style="text-align:left;white-space:nowrap">${v.oculta ? '<button class="lnk" data-g="oc">👁 volver a enseñar</button>'
+        : `${VD_CLI || v.no_reclamar ? '' : '<button class="lnk" data-g="rec" style="color:#1a73e8;font-weight:700">✉️ reclamar</button><br>'}${VD_CLI ? '' : `<button class="lnk" data-g="nr" style="color:#6a1b9a">${v.no_reclamar ? '✅ quitar NO RECLAMAR' : '🚫 no reclamar'}</button><br>`}<button class="lnk" data-g="oc">🙈 esconder (no se cobrará)</button>`}</td></tr>`;
+  const cab = `<thead><tr><th></th><th>Vence</th><th>Días</th><th>Empresa</th><th style="text-align:left">${VD_CLI ? 'Factura' : 'Cliente / factura'}</th><th style="text-align:right">Importe</th><th style="text-align:left">Previsión</th><th style="text-align:left">Acciones</th></tr></thead>`;
+  let cuerpo;
+  if (VD_CLI) {
+    const g = new Map(); ls.forEach(v => { const k = v.partner_id || v.tercero; if (!g.has(k)) g.set(k, []); g.get(k).push(v); });
+    const grupos = [...g.entries()].map(([k, x]) => ({ k, x, t: tot(x.filter(v => !v.oculta)) })).sort((a, b) => b.t - a.t);
+    cuerpo = grupos.map(({ k, x, t }, gi) => { const v0 = x[0], vv = x.filter(v => !v.oculta), mas = x.reduce((a, v) => v.vence < a ? v.vence : a, '9999');
+      return `<div class="card vd-cli" data-k="${escH(String(k))}" style="padding:10px 12px;margin-bottom:10px;${v0.no_reclamar ? 'border-left:4px solid #6a1b9a' : 'border-left:4px solid #b00020'}">
+        <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">
+          <label style="font-weight:700;font-size:1.05em"><input type="checkbox" class="vd-all"> ${escH(v0.tercero)}</label>${veMarcas(v0)}
+          <span class="muted">${vv.length} factura${vv.length === 1 ? '' : 's'} · la más antigua de hace <b style="color:#b00020">${dias(mas)} días</b></span>
+          <b style="margin-left:auto;font-size:1.1em;color:#b00020">${eur(t)}</b></div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:flex-start;margin:6px 0">
+          ${v0.no_reclamar ? '' : `<button class="ac-go vd-rec">✉️ Reclamar las marcadas (<span class="vd-n">0</span>)</button>`}
+          <button class="lnk vd-nr" style="color:#6a1b9a">${v0.no_reclamar ? '✅ quitar NO RECLAMAR' : '🚫 no reclamar a este cliente'}</button>
+          <div class="vd-tar" data-k="vd${gi}" style="min-width:300px;flex:1"></div></div>
+        <div style="overflow:auto"><table class="tbl" style="width:100%">${cab}<tbody>${x.map(fila).join('')}</tbody></table></div></div>`; }).join('');
+  } else cuerpo = `<div style="overflow:auto"><table class="tbl" style="width:100%">${cab}<tbody>${ls.map(fila).join('')}</tbody></table></div>`;
   L.innerHTML = `<div class="card" style="padding:10px 12px;margin-bottom:10px">
       <b>⚠️ Facturas de clientes vencidas antes del 20/12/2026 y todavía sin cobrar</b>
-      <p class="muted" style="margin:4px 0 8px">Desde aquí las puedes <b>reclamar</b>, <b>meter en la previsión</b> con la fecha en que crees que las van a pagar (pasan a salir en 📊 Previsión y en Cobros), o <b>esconder</b> las que no se van a cobrar (no salen más en el panel; en Odoo siguen pendientes).</p>
+      <p class="muted" style="margin:4px 0 8px">Marca las facturas que debe cada cliente y <b>✉️ Reclamar las marcadas</b>: le llega <b>un solo correo</b> con todas las facturas adjuntas y la lista de lo pendiente. También puedes <b>meter en la previsión</b> la fecha en que crees que pagará, <b>esconder</b> lo que no se va a cobrar, o mandar una <b>📝 tarea</b> a alguien del equipo.</p>
       <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
-        ${emps.length > 1 ? [{ id: 'all', nombre: 'Todas' }, ...emps].map(e => `<button class="btn vd-e ${String(e.id) === String(VD_EMP) ? 'on' : ''}" data-e="${e.id}" style="${String(e.id) === String(VD_EMP) ? 'background:#3A1F73;color:#fff' : ''}">${escH(e.nombre)} <small>${eur(tot(todas.filter(v => !v.oculta && (e.id === 'all' || v.empresa === e.id))))}</small></button>`).join('') : ''}
-        <label style="margin-left:auto"><input type="checkbox" id="vd-oc" ${VD_OC ? 'checked' : ''}> 🙈 ver también las escondidas</label></div></div>
+        ${emps.length > 1 ? [{ id: 'all', nombre: 'Todas' }, ...emps].map(e => `<button class="btn vd-e" data-e="${e.id}" style="${String(e.id) === String(VD_EMP) ? 'outline:3px solid #f39c12' : 'opacity:.75'}">${escH(e.nombre)} <small>${eur(tot(todas.filter(v => !v.oculta && (e.id === 'all' || v.empresa === e.id))))}</small></button>`).join('') : ''}
+        <label style="margin-left:auto"><input type="checkbox" id="vd-cli" ${VD_CLI ? 'checked' : ''}> 👥 agrupar por cliente</label>
+        <label><input type="checkbox" id="vd-oc" ${VD_OC ? 'checked' : ''}> 🙈 ver también las escondidas</label></div></div>
     <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px;margin-bottom:10px">
       <div class="card" style="padding:10px 12px"><small class="muted">Vencido sin cobrar</small><div style="font-size:22px;font-weight:700;color:#b00020">${eur(tot(vivas))}</div><small class="muted">${vivas.length} facturas</small></div>
       <div class="card" style="padding:10px 12px"><small class="muted">Metido en la previsión</small><div style="font-size:22px;font-weight:700;color:#1e8e3e">${eur(tot(enPrev))}</div><small class="muted">${enPrev.length} facturas</small></div>
       <div class="card" style="padding:10px 12px"><small class="muted">Sin fecha de cobro</small><div style="font-size:22px;font-weight:700">${eur(tot(vivas) - tot(enPrev))}</div></div></div>
-    ${!ls.length ? '<p class="empty">No hay facturas vencidas anteriores sin cobrar 🎉</p>' : `<div style="overflow:auto"><table class="tbl" style="width:100%"><thead><tr><th>Vence</th><th>Días</th><th>Empresa</th><th style="text-align:left">Cliente / factura</th><th style="text-align:right">Importe</th><th style="text-align:left">Previsión</th><th style="text-align:left">Acciones</th></tr></thead><tbody>
-    ${ls.map(v => `<tr data-id="${v.id}" style="${v.oculta ? 'opacity:.5' : ''}">
-      <td>${f(v.vence)}</td><td style="color:#b00020;font-weight:700">${dias(v.vence)}</td><td><small>${escH(v.empresa_n)}</small></td>
-      <td style="text-align:left"><b>${escH(v.tercero)}</b>${veMarcas(v)}${v.oculta ? ' <small style="font-weight:700">🙈 ESCONDIDA</small>' : ''}<br><small class="muted">${escH(v.concepto)}</small> <a class="lnk" target="_blank" rel="noopener" href="${ODOO}/odoo/account.move/${v.move_id}">abrir ↗</a></td>
-      <td style="text-align:right;font-weight:700">${eur(v.importe)}</td>
-      <td style="text-align:left;white-space:nowrap">${v.oculta ? '' : `<input type="date" class="vd-f" value="${v.prevista || ''}" style="width:135px"> <button class="btn vd-p">${v.prevista ? 'Cambiar' : '📊 Meter'}</button>${v.prevista ? '<br><button class="lnk vd-q">quitar de la previsión</button>' : ''}`}</td>
-      <td style="text-align:left;white-space:nowrap">${v.oculta ? '<button class="lnk" data-g="oc">👁 volver a enseñar</button>'
-        : `${v.no_reclamar ? '' : '<button class="lnk" data-g="rec" style="color:#1a73e8;font-weight:700">✉️ reclamar</button><br>'}<button class="lnk" data-g="nr" style="color:#6a1b9a">${v.no_reclamar ? '✅ quitar NO RECLAMAR' : '🚫 no reclamar'}</button><br><button class="lnk" data-g="oc">🙈 esconder (no se cobrará)</button>`}</td></tr>`).join('')}</tbody></table></div>`}`;
+    ${!ls.length ? '<p class="empty">No hay facturas vencidas anteriores sin cobrar 🎉</p>' : cuerpo}`;
   L.querySelectorAll('.vd-e').forEach(b => b.onclick = () => { VD_EMP = b.dataset.e === 'all' ? 'all' : +b.dataset.e; vdPinta(); });
   $('#vd-oc').onchange = e => { VD_OC = e.target.checked; vdOpen(); };
+  $('#vd-cli').onchange = e => { VD_CLI = e.target.checked; vdPinta(); };
   const de = b => ls.find(v => v.id === b.closest('tr').dataset.id);
-  L.querySelectorAll('[data-g]').forEach(b => b.onclick = () => veGestion(b.dataset.g, de(b), null, vdOpen));
+  L.querySelectorAll('tr [data-g]').forEach(b => b.onclick = () => veGestion(b.dataset.g, de(b), null, vdOpen));
   L.querySelectorAll('.vd-p').forEach(b => b.onclick = async () => { const v = de(b), fe = b.closest('tr').querySelector('.vd-f').value;
     if (!fe) return alertBox('Pon la fecha en que crees que la van a pagar');
     try { await jpost(`/api/vencimientos/odoo/${v.aml_id}`, { nota: v.nota || '', fecha_prevista: fe }); vdOpen(); } catch (e) { alertBox(e.message); } });
   L.querySelectorAll('.vd-q').forEach(b => b.onclick = async () => { const v = de(b);
     try { await jpost(`/api/vencimientos/odoo/${v.aml_id}`, { nota: v.nota || '', fecha_prevista: null }); vdOpen(); } catch (e) { alertBox(e.message); } });
+  // marcar facturas
+  const cuenta = blk => { const n = [...blk.querySelectorAll('.vd-ck')].filter(c => c.checked).length; const s = blk.querySelector('.vd-n'); if (s) s.textContent = n;
+    const a = blk.querySelector('.vd-all'); if (a) { const cs = blk.querySelectorAll('.vd-ck'); a.checked = cs.length && n === cs.length; } };
+  L.querySelectorAll('.vd-ck').forEach(c => c.onchange = () => { const id = c.closest('tr').dataset.id; c.checked ? VD_MARC.add(id) : VD_MARC.delete(id); const b = c.closest('.vd-cli'); if (b) cuenta(b); });
+  L.querySelectorAll('.vd-cli').forEach(blk => {
+    const xs = ls.filter(v => String(v.partner_id || v.tercero) === blk.dataset.k), v0 = xs[0];
+    cuenta(blk);
+    blk.querySelector('.vd-all').onchange = e => { blk.querySelectorAll('.vd-ck').forEach(c => { c.checked = e.target.checked; const id = c.closest('tr').dataset.id; c.checked ? VD_MARC.add(id) : VD_MARC.delete(id); }); cuenta(blk); };
+    blk.querySelector('.vd-nr').onclick = () => veGestion('nr', v0, null, vdOpen);
+    const rb = blk.querySelector('.vd-rec');
+    if (rb) rb.onclick = async () => {
+      const sel = xs.filter(v => !v.oculta && VD_MARC.has(v.id));
+      if (!sel.length) return alertBox('Marca primero las facturas que quieres reclamar');
+      const nEmp = new Set(sel.map(v => v.empresa)).size;
+      if (!confirm(`¿Mandar a ${v0.tercero} UN correo reclamando ${sel.length} factura${sel.length === 1 ? '' : 's'} por ${eur(tot(sel))}, con las facturas adjuntas y la cuenta para transferir?\n\n${sel.map(v => '· ' + String(v.concepto).split(' · ')[0] + '  ' + eur(v.importe)).join('\n')}` + (nEmp > 1 ? `\n\nOjo: son de ${nEmp} empresas distintas, así que saldrán ${nEmp} correos (uno por empresa, cada uno con su cuenta).` : ''))) return;
+      rb.disabled = true; rb.textContent = 'Enviando…';
+      try { const r = await jpost('/api/prevision/reclamar', { move_ids: sel.map(v => v.move_id) });
+        sel.forEach(v => VD_MARC.delete(v.id));
+        alertBox(`✅ Reclamación enviada a ${r.email}: ` + r.envios.map(e => `${e.empresa}, ${e.facturas} factura(s) por ${eur(e.total)}${e.adjuntos < e.facturas ? ` (ojo: solo ${e.adjuntos} PDF adjuntos)` : ''}`).join(' · ')); vdOpen(); }
+      catch (e) { alertBox(e.message); rb.disabled = false; rb.innerHTML = '✉️ Reclamar las marcadas (<span class="vd-n">0</span>)'; cuenta(blk); } };
+    if (typeof tareaRapida === 'function') { const vv = xs.filter(v => !v.oculta);
+      tareaRapida(blk.querySelector('.vd-tar'), `${v0.tercero} debe ${eur(tot(vv))} en facturas vencidas (${vv.map(v => String(v.concepto).split(' · ')[0]).join(', ')}):\n`, '', v0.partner_id ? 'cli:' + v0.partner_id : ''); }
+  });
 }
