@@ -526,17 +526,17 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard):
         eur = lambda x: f"{x:,.2f} €".replace(",", "X").replace(".", ",").replace("X", ".")
 
         def pdf(mid, cid):
-            q = lambda: odoo.search_read("ir.attachment", [("res_model", "=", "account.move"), ("res_id", "=", mid), ("mimetype", "=", "application/pdf")], ["id", "name"],
-                                         company_ids=[cid], order="id desc", limit=1)
-            att = q()
-            if not att:   # si no estaba generado, se genera sin mandar nada
-                try:
-                    w = odoo.call("account.move.send.wizard", "create", [cid], vals_list=[{"move_id": mid, "sending_methods": []}], context={"active_model": "account.move", "active_ids": [mid]})
-                    w = w[0] if isinstance(w, list) else w
-                    odoo.call("account.move.send.wizard", "action_send_and_print", [cid], ids=[w])
-                except Exception as ex:
-                    print("[reclamar] pdf", mid, ex, flush=True)
-                att = q()
+            """El PDF oficial de la factura como adjunto de Odoo (si no existe, se genera como «Imprimir» de Odoo, sin mandar nada)."""
+            from .odoo import pdf_oficial
+            lee = lambda: (odoo.search_read("account.move", [("id", "=", mid)], ["invoice_pdf_report_id"], [cid]) or [{}])[0].get("invoice_pdf_report_id")
+            a = lee()
+            if not a:
+                pdf_oficial(odoo, mid, cid)
+                a = lee()
+            if a:
+                return a[0]
+            att = odoo.search_read("ir.attachment", [("res_model", "=", "account.move"), ("res_id", "=", mid), ("mimetype", "=", "application/pdf")], ["id"],
+                                   company_ids=[cid], order="id desc", limit=1)
             return att[0]["id"] if att else None
 
         def run():
@@ -573,6 +573,8 @@ def setup(app, *, data_dir: Path, odoo, current_user, scope, guard):
                 sig = lambda m: -1 if m["move_type"] == "out_refund" else 1
                 total = round(sum(sig(m) * m["amount_residual"] for m in grupo), 2)
                 atts = [a for a in (pdf(m["id"], cid) for m in grupo) if a]
+                if len(atts) < len(grupo):
+                    raise HTTPException(502, "No he podido sacar el PDF de alguna factura; no se ha mandado nada para no enviar el correo sin la factura")
                 if len(grupo) == 1:
                     m = grupo[0]
                     intro = (f"<p>Revisando nuestras cuentas, no nos consta el pago de la factura <b>{m['name']}</b> del {fx(m['invoice_date'])}, "
